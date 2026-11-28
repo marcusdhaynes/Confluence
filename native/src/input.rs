@@ -200,6 +200,33 @@ mod tests{
         assert_eq!(h.backend.0,vec![(-12,20,1),(-12,20,1),(0,-120,2)]);
         b[4..6].copy_from_slice(&4097i16.to_be_bytes());assert!(State::decode_version(&b,true).is_err());
     }
+    #[derive(Clone,Default)]
+    struct WireMotion(Arc<Mutex<Vec<(i16,i16,u8)>>>);
+    impl Backend for WireMotion{
+        fn key(&mut self,_:u8,_:bool)->Result<()>{Ok(())}
+        fn button(&mut self,_:u8,_:bool)->Result<()>{Ok(())}
+        fn pointer(&mut self,_:u16,_:u16)->Result<()>{Ok(())}
+        fn relative(&mut self,x:i16,y:i16)->Result<()>{self.0.lock().unwrap().push((x,y,1));Ok(())}
+        fn wheel(&mut self,x:i16,y:i16)->Result<()>{self.0.lock().unwrap().push((x,y,2));Ok(())}
+    }
+    #[tokio::test]
+    async fn extended_mouse_over_authenticated_quic_stream(){
+        let (server,client)=crate::endpoints().unwrap();
+        let addr=server.local_addr().unwrap();
+        let (host,view)=tokio::join!(async{server.accept().await.unwrap().await.unwrap()},async{client.connect(addr,"localhost").unwrap().await.unwrap()});
+        let m=WireMotion::default();let backend=m.clone();
+        let task=tokio::spawn(async move{receive(&host,true,backend).await.unwrap()});
+        let (mut tx,mut rx)=view.open_bi().await.unwrap();
+        tx.write_all(MAGIC2).await.unwrap();
+        assert_eq!(rx.read_to_end(3).await.unwrap(),b"YES");
+        let mut b=[0u8;SIZE];b[0]=2;b[3]=1;b[4..6].copy_from_slice(&17i16.to_be_bytes());
+        tx.write_all(&b).await.unwrap();
+        b[4..8].fill(0);tx.write_all(&b).await.unwrap();
+        b[3]=2;b[6..8].copy_from_slice(&(-120i16).to_be_bytes());tx.write_all(&b).await.unwrap();
+        tx.finish().unwrap();
+        timeout(Duration::from_secs(4),task).await.unwrap().unwrap();
+        assert_eq!(*m.0.lock().unwrap(),vec![(17,0,1),(0,-120,2)]);
+    }
     fn packet()->[u8;SIZE]{let mut b=[0;SIZE];b[0]=1;b[8+65/8]=1<<(65%8);b}
     #[test] fn reject_invalid(){let mut b=packet();b[8]=1;assert!(State::decode(&b).is_err());b=packet();b[2]=1;assert!(State::decode(&b).is_err());assert!(State::decode(&b[..39]).is_err());}
     #[test] fn deduplicate_and_release(){let m=Mock::default();{let mut h=Held::new(m.clone());let s=State::decode(&packet()).unwrap();h.apply(s).unwrap();h.apply(s).unwrap();}assert_eq!(*m.0.lock().unwrap(),vec![(65,true),(65,false)]);}

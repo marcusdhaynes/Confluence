@@ -149,6 +149,9 @@ def run_panel(native, recover=False, extended=False):
             pad.focus_set();focus()
             if not relative:move(event)
         if not active or not granted or (pointer is None and not relative): return
+        if relative and (dx or dy):
+            publish(critical=True)
+            if done.is_set():return
         bit={1:1,3:2,2:4}.get(event.num,0)
         buttons=(buttons|bit) if down else (buttons&~bit)
         publish(critical=True)
@@ -164,7 +167,7 @@ def run_panel(native, recover=False, extended=False):
         pad.configure(cursor='none');pad.event_generate('<Motion>',x=center[0],y=center[1],warp=True)
         status.set('Relative mouse • Esc or focus loss releases capture')
     def scroll(event):
-        if not extended or not active or not granted:return
+        if not extended or not active or not granted or video_rect is None:return
         if not relative and map_pointer(event.x,event.y,video_rect) is None:return
         if not relative:move(event);publish(critical=True)
         delta=120 if getattr(event,'num',None)==4 else -120 if getattr(event,'num',None)==5 else int(getattr(event,'delta',0))
