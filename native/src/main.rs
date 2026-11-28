@@ -4,6 +4,7 @@ mod feedback;
 mod recovery;
 mod gamepad;
 mod audio;
+mod identity;
 struct AbortInput(tokio::task::JoinHandle<()>);
 impl Drop for AbortInput {fn drop(&mut self){self.0.abort();}}
 use anyhow::{ensure, Context, Result};
@@ -76,11 +77,11 @@ async fn queue_before(c:&quinn::Connection,data:Bytes,deadline:TokioInstant)->Re
   Err(_)=>Ok(false),
  }
 }
-async fn remote_host(bind:&str,cert_path:&str,key_path:&str,drop_first:bool,allow_input:bool,drop_burst:bool,frame_budget_ms:u64,gamepad_path:Option<String>)->Result<()>{
+async fn remote_host(bind:&str,cert_path:&str,key_path:&str,drop_first:bool,allow_input:bool,drop_burst:bool,frame_budget_ms:u64,gamepad_path:Option<String>,trusted_viewer:Option<&str>)->Result<()>{
  ensure!(!allow_input||input::supported(),"remote input is currently supported only on Windows hosts");
- let certs=load_certs(cert_path)?;let key=load_key(key_path)?;
+ let viewer_pin=trusted_viewer.map(identity::pin).transpose()?;
  ensure!((10..=250).contains(&frame_budget_ms),"frame budget must be 10–250 ms");
- let mut config=ServerConfig::with_single_cert(certs,key)?;
+ let mut config=identity::server(cert_path,key_path,viewer_pin.as_ref())?;
  let mut transport=quinn::TransportConfig::default();
  transport.datagram_send_buffer_size(128*1024);
  config.transport_config(Arc::new(transport));
@@ -91,8 +92,10 @@ async fn remote_host(bind:&str,cert_path:&str,key_path:&str,drop_first:bool,allo
  eprintln!("LISTENING {}",endpoint.local_addr()?);eprintln!("CERTIFICATE {cert_path}");eprintln!("PAIRING TOKEN {token_hex}");
  let incoming=endpoint.accept().await.context("QUIC endpoint closed")?;
  let connection=timeout(Duration::from_secs(60),incoming).await.context("connection timed out")??;
+ if let Some(pin)=viewer_pin.as_ref(){if let Err(error)=identity::check(&connection,pin){connection.close(1u32.into(),b"device rejected");return Err(error);}}
  if let Err(error)=authenticate_host(&connection,token_hex.as_bytes()).await{connection.close(1u32.into(),b"pairing rejected");return Err(error);}
  eprintln!("CONNECTED {}",connection.remote_address());
+ if viewer_pin.is_some(){eprintln!("DEVICE VERIFIED viewer certificate and private key");}
  let _input_task=AbortInput(tokio::spawn(input::host(connection.clone(),allow_input,gamepad_path)));
  connection.max_datagram_size().context("QUIC datagrams unavailable")?;
  let mut input=tokio::io::stdin();let mut frame_id=1u64;
@@ -127,14 +130,14 @@ async fn remote_host(bind:&str,cert_path:&str,key_path:&str,drop_first:bool,allo
  }
  connection.close(0u32.into(),b"host stopped");endpoint.wait_idle().await;Ok(())
 }
-async fn remote_view(address:&str,cert_path:&str,control:bool,extended:bool,controller:bool)->Result<()>{
- let certs=load_certs(cert_path)?;let mut roots=rustls::RootCertStore::empty();
- for cert in certs{roots.add(cert)?;}
- let config=ClientConfig::with_root_certificates(Arc::new(roots))?;
+async fn remote_view(address:&str,cert_path:&str,control:bool,extended:bool,controller:bool,viewer_identity:Option<(&str,&str)>)->Result<()>{
+ let host_pin=identity::pin(cert_path)?;
+ let config=identity::client(&host_pin,viewer_identity)?;
  let bind:SocketAddr="0.0.0.0:0".parse()?;let mut endpoint=Endpoint::client(bind)?;
  endpoint.set_default_client_config(config);
  let remote:SocketAddr=address.parse().context("invalid --address; use IP:port")?;
  let connection=timeout(Duration::from_secs(30),endpoint.connect(remote,"confluence-host")?).await.context("connection timed out")??;
+ identity::check(&connection,&host_pin)?;
  let token=std::env::var("CONFLUENCE_TOKEN").context("set CONFLUENCE_TOKEN to the host pairing token")?;
  authenticate_viewer(&connection,token.as_bytes()).await?;
  eprintln!("CONNECTED securely to {}",connection.remote_address());
@@ -240,6 +243,14 @@ async fn probe()->Result<()>{
 #[tokio::main]
 async fn main()->Result<()>{
  let args=std::env::args().skip(1).collect::<Vec<_>>();
+ let trust_viewer=if args.iter().any(|x|x=="--trust-viewer-cert"){
+  ensure!(args.iter().any(|x|x=="--host"),"--trust-viewer-cert requires --host");Some(flag_value(&args,"--trust-viewer-cert")?)
+ }else{None};
+ let viewer_cert=if args.iter().any(|x|x=="--viewer-cert"){Some(flag_value(&args,"--viewer-cert")?)}else{None};
+ let viewer_key=if args.iter().any(|x|x=="--viewer-key"){Some(flag_value(&args,"--viewer-key")?)}else{None};
+ ensure!(viewer_cert.is_some()==viewer_key.is_some(),"viewer certificate and key must be supplied together");
+ ensure!(viewer_cert.is_none()||args.iter().any(|x|x=="--view"),"viewer identity requires --view");
+ let viewer_identity=viewer_cert.as_deref().zip(viewer_key.as_deref());
  let gamepad_path=if args.iter().any(|x|x=="--gamepad-dll"){
   ensure!(cfg!(windows)&&args.iter().any(|x|x=="--host")&&args.iter().any(|x|x=="--allow-input"),"--gamepad-dll requires explicit Windows host input authorization");
   let p=flag_value(&args,"--gamepad-dll")?;
@@ -253,12 +264,12 @@ async fn main()->Result<()>{
  if args.iter().any(|x|x=="--generate-identity"){return generate_identity(&flag_value(&args,"--cert")?,&flag_value(&args,"--key")?);}
  if args.iter().any(|x|x=="--recover"){
   ensure!(!args.iter().any(|x|matches!(x.as_str(),"--drop-first-shard"|"--drop-burst")),"recovery does not support diagnostic shard dropping");
-  if args.iter().any(|x|x=="--host"){return recovery::host(&flag_value(&args,"--bind")?,&flag_value(&args,"--cert")?,&flag_value(&args,"--key")?,optional_budget(&args)?,args.iter().any(|x|x=="--allow-input"),gamepad_path,audio_enabled).await;}
-  if args.iter().any(|x|x=="--view"){return recovery::viewer(&flag_value(&args,"--address")?,&flag_value(&args,"--trust-cert")?,args.iter().any(|x|x=="--control"),args.iter().any(|x|x=="--extended-input"),controller,audio_enabled).await;}
+  if args.iter().any(|x|x=="--host"){return recovery::host(&flag_value(&args,"--bind")?,&flag_value(&args,"--cert")?,&flag_value(&args,"--key")?,optional_budget(&args)?,args.iter().any(|x|x=="--allow-input"),gamepad_path,audio_enabled,trust_viewer.as_deref()).await;}
+  if args.iter().any(|x|x=="--view"){return recovery::viewer(&flag_value(&args,"--address")?,&flag_value(&args,"--trust-cert")?,args.iter().any(|x|x=="--control"),args.iter().any(|x|x=="--extended-input"),controller,audio_enabled,viewer_identity).await;}
   anyhow::bail!("--recover requires --host or --view");
  }
- if args.iter().any(|x|x=="--host"){return remote_host(&flag_value(&args,"--bind")?,&flag_value(&args,"--cert")?,&flag_value(&args,"--key")?,args.iter().any(|x|x=="--drop-first-shard"),args.iter().any(|x|x=="--allow-input"),args.iter().any(|x|x=="--drop-burst"),optional_budget(&args)?,gamepad_path).await;}
- if args.iter().any(|x|x=="--view"){return remote_view(&flag_value(&args,"--address")?,&flag_value(&args,"--trust-cert")?,args.iter().any(|x|x=="--control"),args.iter().any(|x|x=="--extended-input"),controller).await;}
+ if args.iter().any(|x|x=="--host"){return remote_host(&flag_value(&args,"--bind")?,&flag_value(&args,"--cert")?,&flag_value(&args,"--key")?,args.iter().any(|x|x=="--drop-first-shard"),args.iter().any(|x|x=="--allow-input"),args.iter().any(|x|x=="--drop-burst"),optional_budget(&args)?,gamepad_path,trust_viewer.as_deref()).await;}
+ if args.iter().any(|x|x=="--view"){return remote_view(&flag_value(&args,"--address")?,&flag_value(&args,"--trust-cert")?,args.iter().any(|x|x=="--control"),args.iter().any(|x|x=="--extended-input"),controller,viewer_identity).await;}
  if args.iter().any(|x|x=="--media"){return media_session().await;}
  timeout(Duration::from_secs(15),probe()).await.context("diagnostic timed out")??;Ok(())
 }

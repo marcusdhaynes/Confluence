@@ -76,6 +76,9 @@ class Options:
     fullscreen:bool=False
     screen_device:str=''
     token:str=''
+    trust_viewer_cert:str=''
+    viewer_cert:str=''
+    viewer_key:str=''
 
 def build(o,mode,system=None,which=shutil.which):
     system=system or platform.system()
@@ -100,6 +103,7 @@ def build(o,mode,system=None,which=shutil.which):
         if cert==private:raise ValueError('Public certificate and private key must be different files.')
         cmd+=['--serve','--bind',endpoint(o.address,True),'--cert',cert,'--key',private,
               '--source',o.source,'--encoder',o.encoder,'--width',str(width),'--bitrate',str(kbps)]
+        if o.trust_viewer_cert:cmd+=['--trust-viewer-cert',existing(o.trust_viewer_cert,'Approved viewer certificate')]
         if o.source=='screen':
             cmd+=['--allow-screen-capture']
             if system=='Darwin':
@@ -122,6 +126,11 @@ def build(o,mode,system=None,which=shutil.which):
         if not TOKEN.fullmatch(o.token):raise ValueError('Enter the 64-character host pairing token.')
         env['CONFLUENCE_TOKEN']=o.token
         cmd+=['--view','--address',endpoint(o.address),'--trust-cert',cert]
+        if bool(o.viewer_cert)!=bool(o.viewer_key):raise ValueError('Viewer certificate and private key must be provided together.')
+        if o.viewer_cert:
+            vc=existing(o.viewer_cert,'Viewer public certificate');vk=existing(o.viewer_key,'Viewer private key')
+            if vc==vk:raise ValueError('Viewer certificate and private key must differ.')
+            cmd+=['--viewer-cert',vc,'--viewer-key',vk]
         if o.control:
             cmd+=['--control']
             if o.extended:cmd+=['--extended-input']
@@ -311,6 +320,12 @@ def main():
     launch_button=ttk.Button(updates,text='Launch Staged Preview',command=lambda:launch_build(staged));launch_button.grid(row=4,column=0,sticky='w',pady=4)
     rollback_button=ttk.Button(updates,text='Open Previous Version',command=rollback);rollback_button.grid(row=4,column=1,sticky='w',pady=4)
     ttk.Button(updates,text='Release Downloads',command=lambda:webbrowser.open('https://github.com/marcusdhaynes/Confluence/releases')).grid(row=5,column=0,sticky='w',pady=4)
+    devices=panel('Device Identity')
+    ttk.Label(devices,text='Optional mutual TLS: exchange public certificates privately and verify their fingerprints. The host requires the approved viewer certificate plus the existing pairing token. Never share private keys.',wraplength=620).grid(row=0,column=0,columnspan=3,sticky='w',pady=8)
+    field(devices,1,'Host: approved viewer certificate','trust_viewer_cert',browse=True)
+    field(devices,2,'Viewer: own public certificate','viewer_cert',browse=True)
+    field(devices,3,'Viewer: own private key','viewer_key',browse=True)
+    ttk.Label(devices,text='Create a separate identity via Create New Host Identity on the other device, then use its public/private files here. Clear these fields to use legacy token-only viewer authorization.',wraplength=620).grid(row=4,column=0,columnspan=3,sticky='w',pady=8)
     diagnostics=panel('Diagnostics')
     log=tk.Text(diagnostics,height=16,bg='#101a26',fg='#c4e1ef',wrap='word',state='disabled');log.grid(row=0,column=0,columnspan=3,sticky='nsew')
     diagnostics.rowconfigure(0,weight=1)
@@ -322,13 +337,14 @@ def main():
     def options(mode):
         common=dict(native=get('native'),opus_library=get('opus_library'),volume=int(get('volume')))
         if mode=='host':
-            return Options(**common,address=get('h_address'),cert=get('h_cert'),key=get('h_key'),source=get('source'),profile=get('h_profile'),encoder=get('encoder'),adaptive=get('adaptive'),control=get('h_control'),recover=get('h_recover'),gamepad_dll=get('gamepad_dll'),audio=get('h_audio'),audio_source=get('audio_source'),audio_device=get('audio_device'),screen_device=get('screen_device'))
-        return Options(**common,address=get('v_address'),cert=get('v_cert'),token=get('token'),profile=get('v_profile'),control=get('v_control'),extended=get('extended'),gamepad=get('gamepad'),recover=get('v_recover'),renderer=get('renderer'),hwdec=get('hwdec'),fullscreen=get('fullscreen'),audio=get('v_audio'))
+            return Options(**common,address=get('h_address'),cert=get('h_cert'),key=get('h_key'),source=get('source'),profile=get('h_profile'),encoder=get('encoder'),adaptive=get('adaptive'),control=get('h_control'),recover=get('h_recover'),gamepad_dll=get('gamepad_dll'),audio=get('h_audio'),audio_source=get('audio_source'),audio_device=get('audio_device'),screen_device=get('screen_device'),trust_viewer_cert=get('trust_viewer_cert'))
+        return Options(**common,address=get('v_address'),cert=get('v_cert'),token=get('token'),profile=get('v_profile'),control=get('v_control'),extended=get('extended'),gamepad=get('gamepad'),recover=get('v_recover'),renderer=get('renderer'),hwdec=get('hwdec'),fullscreen=get('fullscreen'),audio=get('v_audio'),viewer_cert=get('viewer_cert'),viewer_key=get('viewer_key'))
     def start(mode):
         try:
             o=options(mode);args,env=build(o,mode)
             if mode=='host':
                 consent='Start '+o.source+' sharing on '+o.address+'?'
+                if o.trust_viewer_cert:consent+='\nRequire approved viewer fingerprint: '+certificate(o.trust_viewer_cert)
                 if o.control:consent+='\nThe paired viewer can control this desktop until you stop sharing.'
                 if o.audio:consent+='\nAudio capture is enabled.'
                 if not messagebox.askyesno('Explicit sharing permission',consent,parent=root):return

@@ -148,6 +148,7 @@ def serve(args):
             capture_base.insert(capture_base.index('-i'), '-re')
         return encoder_command(capture_base, encoder, p.kbps)
     native_cmd = [args.native,'--host','--bind',args.bind,'--cert',args.cert,'--key',args.key,'--frame-budget-ms',str(args.frame_budget_ms)]
+    if args.trust_viewer_cert:native_cmd.extend(['--trust-viewer-cert',args.trust_viewer_cert])
     if args.recover:
         native_cmd.append('--recover')
     if args.audio:
@@ -272,6 +273,8 @@ def view(args):
     env = os.environ.copy()
     env['CONFLUENCE_TOKEN'] = args.token or env.get('CONFLUENCE_TOKEN') or getpass.getpass('Host pairing token: ')
     cmd=[args.native,'--view','--address',args.address,'--trust-cert',args.trust_cert]
+    if bool(args.viewer_cert)!=bool(args.viewer_key):raise ValueError('Viewer certificate and key must be supplied together')
+    if args.viewer_cert:cmd.extend(['--viewer-cert',args.viewer_cert,'--viewer-key',args.viewer_key])
     if args.recover:
         cmd.append('--recover')
     if args.audio:
@@ -372,6 +375,9 @@ def main():
     parser.add_argument('--cert', help='Host certificate DER')
     parser.add_argument('--key', help='Host private key DER')
     parser.add_argument('--trust-cert', help='Trusted host certificate DER on viewer')
+    parser.add_argument('--trust-viewer-cert',help='Require this exact viewer public DER certificate and its private-key proof')
+    parser.add_argument('--viewer-cert',help='Viewer public DER certificate')
+    parser.add_argument('--viewer-key',help='Viewer private DER key; never share')
     parser.add_argument('--token', help='Host pairing token; keep it private')
     parser.add_argument('--source', choices=['synthetic', 'screen'], default='synthetic')
     parser.add_argument('--allow-screen-capture', action='store_true')

@@ -16,3 +16,4 @@ jobs:
       - run: python3 -m unittest discover -s native -p test_quic_session.py -v
       - run: timeout 90 python3 -m unittest discover -s native -p test_recovery.py -v
       - run: timeout 90 python3 -m unittest discover -s native -p test_relay.py -v
+      - run: timeout 90 python3 -m unittest discover -s native -p test_identity.py -v

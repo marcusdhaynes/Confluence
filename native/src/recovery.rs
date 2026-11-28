@@ -1,10 +1,11 @@
 //! Opt-in bounded recovery. Capture survives a network outage.
 use crate::audio;
-use super::{authenticate_host,authenticate_viewer,feedback,load_certs,load_key,queue_before,AbortInput};
+use super::{authenticate_host,authenticate_viewer,feedback,identity,queue_before,AbortInput};
+use rustls::pki_types::CertificateDer;
 use anyhow::{ensure,Context,Result};
 use bytes::Bytes;
 use confluence_engine::packet::{fragment_resilient,Assembler,Packet,MAX_FRAME};
-use quinn::{ClientConfig,Connection,ConnectionError,Endpoint,ServerConfig,TransportConfig};
+use quinn::{Connection,ConnectionError,Endpoint,TransportConfig};
 use rand::RngCore;
 use std::{io::Read,net::SocketAddr,sync::{Arc,Mutex,atomic::{AtomicU64,Ordering}},time::{Duration,Instant}};
 use tokio::{io::AsyncWriteExt,sync::watch,time::{timeout_at,Instant as Clock}};
@@ -56,11 +57,12 @@ async fn capture_ended(rx:&mut watch::Receiver<Capture>)->Result<()>{
     let state=rx.wait_for(|s|matches!(s,Capture::End|Capture::Error(_))).await?;
     match &*state{Capture::Error(e)=>anyhow::bail!("capture: {e}"),_=>Ok(())}
 }
-async fn accept(endpoint:&Endpoint,token:&[u8],deadline:Clock)->Result<Connection>{
+async fn accept(endpoint:&Endpoint,token:&[u8],deadline:Clock,viewer_pin:Option<&CertificateDer<'static>>)->Result<Connection>{
     loop{
         let incoming=timeout_at(deadline,endpoint.accept()).await?.context("endpoint closed")?;
         let attempt=deadline.min(Clock::now()+HANDSHAKE);
         let c=match timeout_at(attempt,incoming).await{Ok(Ok(c))=>c,_=>continue};
+        if let Some(pin)=viewer_pin{if identity::check(&c,pin).is_err(){c.close(1u32.into(),b"device rejected");continue;}}
         match timeout_at(attempt,authenticate_host(&c,token)).await{
             Ok(Ok(()))=>return Ok(c),
             _=>{c.close(1u32.into(),b"pairing rejected");}
@@ -108,10 +110,11 @@ async fn send_session(c:&Connection,rx:&mut watch::Receiver<Capture>,budget:Dura
     }
 }
 
-pub async fn host(bind:&str,cert:&str,key:&str,budget_ms:u64,allow_input:bool,gamepad_path:Option<String>,audio_enabled:bool)->Result<()>{
+pub async fn host(bind:&str,cert:&str,key:&str,budget_ms:u64,allow_input:bool,gamepad_path:Option<String>,audio_enabled:bool,trusted_viewer:Option<&str>)->Result<()>{
     ensure!(!allow_input||super::input::supported(),"recoverable remote input is supported only on Windows hosts");
     if allow_input{eprintln!("WARNING: remote control authorized for authenticated reconnects until host stops");}
-    let mut cfg=ServerConfig::with_single_cert(load_certs(cert)?,load_key(key)?)?;
+    let viewer_pin=trusted_viewer.map(identity::pin).transpose()?;
+    let mut cfg=identity::server(cert,key,viewer_pin.as_ref())?;
     cfg.transport_config(transport());
     let endpoint=Endpoint::server(cfg,bind.parse::<SocketAddr>()?)?;
     let mut secret=[0u8;32];rand::rngs::OsRng.fill_bytes(&mut secret);
@@ -124,13 +127,14 @@ pub async fn host(bind:&str,cert:&str,key:&str,budget_ms:u64,allow_input:bool,ga
     let mut paired=false;
     loop{
         let c=tokio::select!{
-            result=accept(&endpoint,token.as_bytes(),deadline)=>match result{
+            result=accept(&endpoint,token.as_bytes(),deadline,viewer_pin.as_ref())=>match result{
                 Ok(c)=>c,
                 Err(e)=>{if paired{eprintln!("RECOVERY expired");return Ok(());}return Err(e);}
             },
             result=capture_ended(&mut end_rx)=>{result?;return Ok(());}
         };
         eprintln!("CONNECTED {}",c.remote_address());
+        if viewer_pin.is_some(){eprintln!("DEVICE VERIFIED viewer certificate and private key");}
         if paired{eprintln!("RECOVERY host resumed");}
         paired=true;
         // Join the cancelled input task before accepting another connection.
@@ -165,8 +169,9 @@ pub async fn host(bind:&str,cert:&str,key:&str,budget_ms:u64,allow_input:bool,ga
     }
 }
 
-async fn connect(endpoint:&Endpoint,address:SocketAddr,token:&[u8],deadline:Clock)->Result<Connection>{
+async fn connect(endpoint:&Endpoint,address:SocketAddr,token:&[u8],deadline:Clock,host_pin:&CertificateDer<'static>)->Result<Connection>{
     let c=timeout_at(deadline,endpoint.connect(address,"confluence-host")?).await??;
+    if let Err(e)=identity::check(&c,host_pin){c.close(1u32.into(),b"device rejected");return Err(e);}
     match timeout_at(deadline,authenticate_viewer(&c,token)).await{
         Ok(Ok(()))=>Ok(c),
         Ok(Err(e))=>{c.close(1u32.into(),b"pairing rejected");Err(e)},
@@ -174,17 +179,16 @@ async fn connect(endpoint:&Endpoint,address:SocketAddr,token:&[u8],deadline:Cloc
     }
 }
 
-pub async fn viewer(address:&str,cert:&str,control:bool,extended:bool,controller:bool,audio_enabled:bool)->Result<()>{
-    let mut roots=rustls::RootCertStore::empty();
-    for c in load_certs(cert)?{roots.add(c)?;}
-    let mut cfg=ClientConfig::with_root_certificates(Arc::new(roots))?;
+pub async fn viewer(address:&str,cert:&str,control:bool,extended:bool,controller:bool,audio_enabled:bool,viewer_identity:Option<(&str,&str)>)->Result<()>{
+    let host_pin=identity::pin(cert)?;
+    let mut cfg=identity::client(&host_pin,viewer_identity)?;
     cfg.transport_config(transport());
     let mut endpoint=Endpoint::client("0.0.0.0:0".parse()?)?;
     endpoint.set_default_client_config(cfg);
     let addr:SocketAddr=address.parse()?;
     let token=std::env::var("CONFLUENCE_TOKEN").context("set CONFLUENCE_TOKEN")?;
     ensure!(token.len()==64&&token.bytes().all(|b|b.is_ascii_hexdigit()),"invalid token");
-    let mut c=connect(&endpoint,addr,token.as_bytes(),Clock::now()+if control{HANDSHAKE}else{Duration::from_secs(15)}).await?;
+    let mut c=connect(&endpoint,addr,token.as_bytes(),Clock::now()+if control{HANDSHAKE}else{Duration::from_secs(15)},&host_pin).await?;
     let mut output=tokio::io::stdout();
     let mut recovery_deadline:Option<Clock>=None;
     let mut delay=Duration::from_millis(250);
@@ -236,7 +240,7 @@ pub async fn viewer(address:&str,cert:&str,control:bool,extended:bool,controller
             ensure!(Clock::now()<deadline,"recovery window expired");
             tokio::time::sleep_until((Clock::now()+delay).min(deadline)).await;
             ensure!(Clock::now()<deadline,"recovery window expired");
-            match connect(&endpoint,addr,token.as_bytes(),deadline.min(Clock::now()+HANDSHAKE)).await{
+            match connect(&endpoint,addr,token.as_bytes(),deadline.min(Clock::now()+HANDSHAKE),&host_pin).await{
                 Ok(next)=>{c=next;break;}
                 Err(_)=>{delay=(delay*2).min(Duration::from_secs(2));}
             }
