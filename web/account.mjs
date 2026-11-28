@@ -1,0 +1,74 @@
+// Public client configuration. No privileged service key or persistent credentials.
+export const PROJECT='https://tbrqqjrzknhdnwcpkqro.supabase.co';
+export const PUBLIC_KEY="sb_publishable_BlALANbrrBPf_0IHiuL7HQ_55P6XiTS";
+const RPC=new Set(['confluence_list_devices','confluence_register_device','confluence_revoke_device']);
+export class Account {
+  #token=null; #refresh=null; #expires=0; #generation=0;
+  constructor(fetcher=globalThis.fetch,clock=Date.now){this.fetcher=fetcher;this.clock=clock;}
+  get signedIn(){return !!this.#token;}
+  async request(path,body,token=null){
+    const headers={apikey:PUBLIC_KEY,'Content-Type':'application/json'};
+    if(token)headers.Authorization='Bearer '+token;
+    const response=await this.fetcher(PROJECT+path,{method:'POST',headers,body:JSON.stringify(body),cache:'no-store',redirect:'error',credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(15000)});
+    let data=null;
+    try{data=await response.json();}catch{}
+    if(!response.ok)throw Error(response.status===401?'Sign in again.':response.status===409?'Device already registered.':response.status===429?'Too many requests. Try again later.':'Account request failed ('+response.status+').');
+    return data;
+  }
+  #set(data){
+    if(!data?.access_token||!data?.refresh_token||!Number.isFinite(data.expires_in)||data.expires_in<=0)throw Error('Invalid authentication response.');
+    this.#token=data.access_token;this.#refresh=data.refresh_token;this.#expires=this.clock()+data.expires_in*1000;
+  }
+  async signIn(email,password){
+    if(!email||!password)throw Error('Email and password required.');
+    this.clear();const gen=this.#generation;
+    const data=await this.request('/auth/v1/token?grant_type=password',{email,password});
+    if(gen!==this.#generation)throw Error('Sign-in cancelled.');
+    this.#set(data);
+  }
+  async signUp(email,password){
+    if(!email||password.length<12)throw Error('Use an email and a password of at least 12 characters.');
+    this.clear();const gen=this.#generation;
+    const data=await this.request('/auth/v1/signup',{email,password});
+    if(gen!==this.#generation)throw Error('Registration cancelled.');
+    if(data?.access_token){this.#set(data);return true;}return false;
+  }
+  clear(){this.#generation++;this.#token=null;this.#refresh=null;this.#expires=0;}
+  async signOut(){
+    const token=this.#token;this.clear();
+    if(token)await this.request('/auth/v1/logout?scope=local',{},token);
+  }
+  async rpc(name,args={}){
+    if(!RPC.has(name))throw Error('Unsupported operation.');
+    if(!this.#token)throw Error('Sign in first.');
+    const gen=this.#generation;
+    if(this.clock()+30000>=this.#expires){
+      try{
+        const data=await this.request('/auth/v1/token?grant_type=refresh_token',{refresh_token:this.#refresh});
+        if(gen!==this.#generation)throw Error('Session ended.');
+        this.#set(data);
+      }catch(e){if(gen===this.#generation)this.clear();throw e;}
+    }
+    const result=await this.request('/rest/v1/rpc/'+name,args,this.#token);
+    if(gen!==this.#generation)throw Error('Session ended.');
+    return result;
+  }
+  list(){return this.rpc('confluence_list_devices');}
+  register(name,fingerprint){
+    name=name.trim();fingerprint=fingerprint.trim().toLowerCase().replaceAll(':','');
+    if(!name||name.length>120||!/^[0-9a-f]{64}$/.test(fingerprint))throw Error('Enter a device name and SHA-256 certificate fingerprint.');
+    return this.rpc('confluence_register_device',{p_name:name,p_fingerprint:fingerprint});
+  }
+  revoke(id){
+    if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))throw Error('Invalid device identifier.');
+    return this.rpc('confluence_revoke_device',{p_id:id});
+  }
+}
+export async function certificateFingerprint(file,crypto=globalThis.crypto){
+  if(!file||file.size<1||file.size>65536)throw Error('Choose a DER public certificate (maximum 64 KiB).');
+  const data=await file.arrayBuffer();
+  // Native identities are DER certificates, not PEM keys. This is a fingerprint,
+  // not certificate validation or cryptographic proof of possession.
+  if(new Uint8Array(data)[0]!==0x30)throw Error('Expected a DER-encoded public certificate.');
+  return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',data)),x=>x.toString(16).padStart(2,'0')).join('');
+}
