@@ -2,7 +2,8 @@ name: Desktop preview packages
 on:
   push:
     branches: [main]
-    paths: ['native/**', 'distbuild/**', '.github/workflows/desktop-packages.yml', 'engine/**', 'Cargo.toml']
+    # Ordinary development commits must not restart a release candidate.
+    paths: ['distbuild/RELEASE-CHECKPOINT.txt', '.github/workflows/desktop-packages.yml']
   workflow_dispatch:
     inputs:
       publish:
@@ -12,8 +13,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: confluence-packages-${{ github.ref }}
-  cancel-in-progress: true
+  group: confluence-release-${{ github.sha }}
+  cancel-in-progress: false
 jobs:
   package:
     strategy:
@@ -62,13 +63,40 @@ jobs:
       - run: python -m unittest discover -s native -p test_update.py -v
       - run: cargo test --manifest-path native/Cargo.toml
       - run: python distbuild/build.py --expected-arch ${{ matrix.arch }} --installer
+      - run: python distbuild/verify_package.py --expected-arch ${{ matrix.arch }}
       - uses: actions/upload-artifact@v4
         with:
           name: Confluence-${{ matrix.platform }}-${{ matrix.arch }}
           path: release-out/*
           if-no-files-found: error
+  release-validation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: dtolnay/rust-toolchain@stable
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg libopus0 mpv
+      - run: node --test web/*.test.mjs
+      - run: cargo test --all-targets
+      - run: cargo build --release --manifest-path native/Cargo.toml
+      - name: Native integration regression suite
+        run: timeout 600 python -m unittest discover -s native -p 'test_*.py' -v
+      - name: Transport regression measurement
+        run: timeout 300 python native/benchmark.py --suite quick --seconds 8 --output benchmark.json --gate
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: release-validation-benchmark
+          path: benchmark.json
+          if-no-files-found: warn
   publish-preview:
-    needs: package
+    needs: [package, release-validation]
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish == true)
     runs-on: ubuntu-latest
     permissions:
@@ -86,12 +114,18 @@ jobs:
         run: |
           set -euo pipefail
           cd packages
-          test "$(find . -maxdepth 1 -type f | wc -l)" -eq 8
+          python - <<'PY'
+          import pathlib
+          base='Confluence-0.1.0-alpha-'
+          expected={base+x for x in ('windows-x64-portable.zip','windows-x64-setup.exe','linux-x64-portable.tar.gz','linux-x64.deb','macos-arm64-portable.tar.gz','macos-arm64.dmg','macos-x64-portable.tar.gz','macos-x64.dmg')}
+          found={p.name for p in pathlib.Path('.').iterdir() if p.is_file() and p.stat().st_size>0}
+          if found!=expected:raise SystemExit(f'Incorrect release inventory: missing {expected-found}, extra {found-expected}')
+          PY
           sha256sum Confluence-* > SHA256SUMS.txt
           tag="preview-${GITHUB_SHA:0:12}"
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "Existing release; refusing to overwrite."
             exit 1
           fi
-          gh release create "$tag" --target "$GITHUB_SHA" --draft --prerelease --title "Confluence desktop preview ${GITHUB_SHA:0:12}" --notes "Experimental unsigned desktop preview. All four packaging jobs passed runtime smoke checks. External FFmpeg/mpv/Opus and optional controller drivers are required. No production security, device, WAN, or latency certification. SHA256SUMS.txt provides integrity checks, not publisher authentication." Confluence-* SHA256SUMS.txt
+          gh release create "$tag" --target "$GITHUB_SHA" --draft --prerelease --title "Confluence desktop preview ${GITHUB_SHA:0:12}" --notes "Experimental unsigned desktop preview. All four packaging jobs passed extracted portable-package runtime smoke checks and the release validation job passed browser/native regressions and transport sanity gates. External FFmpeg/mpv/Opus and optional controller drivers are required. No production security, device, WAN, or latency certification. SHA256SUMS.txt provides integrity checks, not publisher authentication." Confluence-* SHA256SUMS.txt
           gh release edit "$tag" --draft=false --prerelease --latest=false

@@ -13,8 +13,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: confluence-benchmark-${{ github.ref }}
-  cancel-in-progress: true
+  group: confluence-benchmark-${{ github.sha }}
+  cancel-in-progress: false
 jobs:
   benchmark:
     runs-on: ubuntu-latest

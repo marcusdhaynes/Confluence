@@ -1,0 +1,3 @@
+Desktop preview candidate 001
+Explicit checkpoint: validate the immutable commit containing this marker.
+Change this marker or dispatch the packaging workflow to request another candidate.
