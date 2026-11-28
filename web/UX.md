@@ -1,0 +1,2 @@
+# Three-click design
+One click to any of five main areas. People → Search → Add. People → Share → Share my screen. Permissions inline; select a permission and save. OS capture confirmation and account email verification are mandatory and not counted as app navigation. Browser is view only; preferences are not native authorization. Parsec parity is unverified.

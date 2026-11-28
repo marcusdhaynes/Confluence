@@ -20,7 +20,7 @@ async function run(action){
 async function refresh(){
   const rows=await account.list();
   if(!Array.isArray(rows))throw Error('Invalid device list.');
-  const list=$('deviceList');list.replaceChildren();
+  const list=$('deviceList');list.replaceChildren();$('deviceCount').textContent=String(rows.filter(r=>!r.revoked_at).length);
   for(const row of rows){
     const item=document.createElement('li'),name=document.createElement('strong'),meta=document.createElement('p');
     name.textContent=row.display_name;meta.textContent=row.public_key_fingerprint+' · '+(row.revoked_at?'Revoked':'Registered (unverified)');

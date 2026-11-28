@@ -1,7 +1,8 @@
+import {FriendSignaling} from './friends.mjs';
 import {Adaptive} from './adaptive.mjs';
 import {account} from './account.mjs';
 import {Signaling,validId} from './signaling.mjs';
-const signaling=new Signaling(account);
+const signaling=new Signaling(account), friends=new FriendSignaling(account);let activeSignaling=signaling;
 import {DEFAULT_ICE_SERVERS, parseIceServers} from './ice.mjs';
 const $=id=>document.getElementById(id);
 const video=$('video'), incoming=$('incoming'), outgoing=$('outgoing');
@@ -12,8 +13,8 @@ function currentIceServers(){try{const raw=sessionStorage.getItem(ICE_KEY);retur
 function loadIceSettings(){try{$('iceConfig').value=JSON.stringify(currentIceServers(),null,2);}catch{$('iceConfig').value=JSON.stringify(DEFAULT_ICE_SERVERS,null,2);}}
 const status=m=>{$('status').textContent=m;};
 function stop(){
- const cancelled=invite;invite=null;cloud=false;clearInterval(pollTimer);pollTimer=null;polling=false;
- if(cancelled&&account.signedIn)signaling.cancel(cancelled).catch(()=>{});
+ const cancelled=invite, service=activeSignaling;invite=null;cloud=false;clearInterval(pollTimer);pollTimer=null;polling=false;
+ if(cancelled&&account.signedIn)service.cancel(cancelled).catch(()=>{});
  epoch++;clearInterval(timer);timer=null;capture?.getTracks().forEach(t=>t.stop());capture=null;
  pc?.close();pc=null;role=null;video.srcObject=null;video.muted=false;incoming.value='';outgoing.value='';
  $('connection').textContent='Disconnected';$('stats').textContent='No metrics yet';previous=null;applied=null;sampling=false;busy=false;controls();status('Disconnected.');
@@ -82,7 +83,7 @@ async function sample(peer,myEpoch){
  finally{if(epoch===myEpoch)sampling=false;}
 }
 async function run(fn){if(busy)return;busy=true;controls();const id=epoch;try{await fn(id);}catch(e){if(id===epoch){stop();status(e.message);}}finally{if(id===epoch){busy=false;controls();}}}
-async function startHost(id,useCloud=false){
+async function startHost(id,useCloud=false){const service=activeSignaling, recipient=$('shareRecipient').value;
  if(!navigator.mediaDevices?.getDisplayMedia)throw Error('Screen capture requires HTTPS or localhost and a supported browser.');
  const stream=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:{ideal:60}},audio:true});
  if(id!==epoch){stream.getTracks().forEach(t=>t.stop());return;}
@@ -91,41 +92,41 @@ async function startHost(id,useCloud=false){
  await peer.setLocalDescription(await peer.createOffer());await gather(peer);if(id!==epoch)return;
  outgoing.value=JSON.stringify(peer.localDescription);timer=setInterval(()=>sample(peer,id),1000);
  if(!useCloud){status('Send offer privately to viewer, then paste their answer.');return;}
- const created=await signaling.create($('cloudLabel').value,peer.localDescription.sdp);
- if(id!==epoch){if(account.signedIn)signaling.cancel(created).catch(()=>{});return;}
- invite=created;outgoing.value='';status('Invitation published for your signed-in devices. Expires in five minutes.');
- pollTimer=setInterval(()=>pollAnswer(peer,id,created),1500);
+ const created=await service.create($('cloudLabel').value,peer.localDescription.sdp,recipient);
+ if(id!==epoch){if(account.signedIn)service.cancel(created).catch(()=>{});return;}
+ invite=created;outgoing.value='';status('Private invitation published. Expires in five minutes.');
+ pollTimer=setInterval(()=>pollAnswer(peer,id,created,service),1500);
 }
 async function startViewer(id,offer,inviteId=null){
  role='viewer';pc=makePeer(id);const peer=pc;
  await peer.setRemoteDescription(offer);await peer.setLocalDescription(await peer.createAnswer());await gather(peer);if(id!==epoch)return;
- if(inviteId){await signaling.answer(inviteId,peer.localDescription.sdp);if(id!==epoch)return;status('Invitation answered; establishing encrypted connection.');}
+ if(inviteId){await activeSignaling.answer(inviteId,peer.localDescription.sdp);if(id!==epoch)return;status('Invitation answered; establishing encrypted connection.');}
  else{outgoing.value=JSON.stringify(peer.localDescription);status('Send answer privately to host.');}
  timer=setInterval(()=>sample(peer,id),1000);
 }
-async function pollAnswer(peer,id,code){
+async function pollAnswer(peer,id,code,service){
  if(polling||id!==epoch||invite!==code)return;polling=true;
  try{
-  const row=await signaling.read(code);if(id!==epoch||invite!==code)return;
+  const row=await service.read(code);if(id!==epoch||invite!==code)return;
   if(!row){stop();status('Invitation expired or cancelled.');return;}
   if(row.answer){
    clearInterval(pollTimer);pollTimer=null;
    await peer.setRemoteDescription(row.answer);if(id!==epoch)return;
-   invite=null;await signaling.cancel(code).catch(()=>{});if(id===epoch)status('Answer applied; establishing connection.');
+   invite=null;await service.cancel(code).catch(()=>{});if(id===epoch)status('Answer applied; establishing connection.');
   }
  }catch(e){if(id===epoch){stop();status('Signaling stopped: '+e.message);}}
  finally{if(id===epoch)polling=false;}
 }
 $('host').onclick=()=>run(id=>startHost(id));
 $('viewer').onclick=()=>run(id=>startViewer(id,parse('offer')));
-$('cloudHost').onclick=()=>run(async id=>{if(!account.signedIn)throw Error('Sign in first.');cloud=true;await startHost(id,true);});
+$('cloudHost').onclick=()=>run(async id=>{if(!account.signedIn)throw Error('Sign in first.');activeSignaling=$('shareRecipient').value?friends:signaling;cloud=true;await startHost(id,true);});
 $('cloudRefresh').onclick=()=>run(async id=>{
- const rows=await signaling.list();if(id!==epoch)return;const list=$('cloudInvites');list.replaceChildren();
- for(const r of rows){const option=document.createElement('option');option.value=r.id;option.textContent=r.label;list.append(option);}
- status(rows.length?'Choose a screen invitation from your account.':'No pending invitations. Start sharing on your other device.');
+ const [mine,contacts]=await Promise.all([signaling.list(),friends.list()]);const rows=[...mine.map(r=>({...r,kind:'self'})),...contacts.map(r=>({...r,kind:'friend'}))];if(id!==epoch)return;const list=$('cloudInvites');list.replaceChildren();
+ for(const r of rows){const option=document.createElement('option');option.value=r.kind+':'+r.id;option.textContent=r.label;list.append(option);}
+ status(rows.length?'Choose a private screen invitation.':'No pending invitations. Start sharing on your other device.');
 });
 $('cloudJoin').onclick=()=>run(async id=>{
- const code=validId($('cloudInvites').value);cloud=true;const row=await signaling.read(code);if(id!==epoch)return;
+ const [kind,raw]=$('cloudInvites').value.split(':');const code=validId(raw);activeSignaling=kind==='friend'?friends:signaling;cloud=true;const row=await activeSignaling.read(code);if(id!==epoch)return;
  if(!row||row.answer)throw Error('Invitation expired or already answered.');await startViewer(id,row.offer,code);
 });
 window.addEventListener('confluence-account-state',()=>{if(!account.signedIn){$('cloudInvites').replaceChildren();if(cloud)stop();}controls();});

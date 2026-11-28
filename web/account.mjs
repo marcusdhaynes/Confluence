@@ -1,7 +1,7 @@
 // Public client configuration. No privileged service key or persistent credentials.
 export const PROJECT='https://tbrqqjrzknhdnwcpkqro.supabase.co';
 export const PUBLIC_KEY="sb_publishable_BlALANbrrBPf_0IHiuL7HQ_55P6XiTS";
-const RPC=new Set(['confluence_list_devices','confluence_register_device','confluence_revoke_device','confluence_create_invite','confluence_list_invites','confluence_read_invite','confluence_answer_invite','confluence_cancel_invite']);
+const RPC=new Set(['confluence_profile','confluence_save_profile','confluence_find_contact','confluence_contacts','confluence_request_contact','confluence_accept_contact','confluence_remove_contact','confluence_save_permissions','confluence_friend_invite_create','confluence_friend_invite_list','confluence_friend_invite_read','confluence_friend_invite_answer','confluence_friend_invite_cancel','confluence_list_devices','confluence_register_device','confluence_revoke_device','confluence_create_invite','confluence_list_invites','confluence_read_invite','confluence_answer_invite','confluence_cancel_invite']);
 export class Account {
   #token=null; #refresh=null; #expires=0; #generation=0; #refreshing=null;
   constructor(fetcher=globalThis.fetch,clock=Date.now){this.fetcher=fetcher;this.clock=clock;}
