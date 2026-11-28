@@ -52,6 +52,9 @@ final class OpusAudio implements AutoCloseable {
     static final class Queue {
         private final TreeMap<Long,byte[]> packets=new TreeMap<>();
         private long next;private boolean started;private int generation;
+        private final int startup;
+        Queue(){this(false);}
+        Queue(boolean timed){startup=timed?1:3;}
         synchronized void push(byte[] body){
             if(body.length<=8||body.length>1000)return;
             long seq=ByteBuffer.wrap(body).getLong();if(seq<=0||seq>Long.MAX_VALUE-100||started&&seq<next)return;
@@ -60,7 +63,7 @@ final class OpusAudio implements AutoCloseable {
             if(packets.size()>5){while(packets.size()>3)packets.pollFirstEntry();started=false;generation++;}
         }
         synchronized byte[] pop(){
-            if(!started){if(packets.size()<3)return null;next=packets.firstKey();started=true;}
+            if(!started){if(packets.size()<startup)return null;next=packets.firstKey();started=true;}
             if(!packets.isEmpty()&&packets.firstKey()>=next+8){started=false;generation++;return null;}
             byte[] data=packets.remove(next++);if(data==null&&packets.isEmpty()){started=false;generation++;}
             return data;
@@ -68,10 +71,10 @@ final class OpusAudio implements AutoCloseable {
         synchronized void clear(){packets.clear();started=false;generation++;}
         synchronized int generation(){return generation;}
     }
-    private final Queue queue=new Queue();private final Thread worker;
+    private final Queue queue;private final Thread worker;
     private volatile boolean stop;private final BooleanSupplier videoFresh;private final Consumer<String> failure;
-    OpusAudio(BooleanSupplier fresh,Consumer<String> failure){
-        videoFresh=fresh;this.failure=failure;worker=new Thread(this::run,"confluence-opus");worker.start();
+    OpusAudio(boolean timed,BooleanSupplier fresh,Consumer<String> failure){
+        queue=new Queue(timed);videoFresh=fresh;this.failure=failure;worker=new Thread(this::run,"confluence-opus");worker.start();
     }
     void push(byte[] body){if(!stop)queue.push(body);}
     void reset(){queue.clear();}

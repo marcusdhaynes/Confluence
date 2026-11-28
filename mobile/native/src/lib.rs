@@ -6,6 +6,7 @@ use quinn::{ClientConfig,Connection,ConnectionError,Endpoint,TransportConfig,cry
 use rustls::{RootCertStore,pki_types::{CertificateDer,PrivateKeyDer,PrivatePkcs8KeyDer}};
 use std::{net::SocketAddr,sync::Arc,time::{Duration,Instant}};
 use tokio::time::timeout;
+use confluence_engine::mobile_sync::{self,Playout};
 mod relay;
 mod host;
 
@@ -131,6 +132,9 @@ async fn session(env:&mut JNIEnv<'_>,cb:&JObject<'_>,address:String,token:String
         status(env,cb,if adapter.as_ref().is_some_and(|a|a.address==routes[route]){"Connected via relay — waiting for video"}else{"Connected directly — waiting for video"})?;
         let pad=env.call_method(cb,"wantsGamepad","()Z",&[])?.z()?;
         let audio=env.call_method(cb,"wantsAudio","()Z",&[])?.z()?;
+        let timed=env.call_method(cb,"wantsSync","()Z",&[])?.z()?;
+        ensure!(!timed||audio,"Timestamped mode requires audio enabled");
+        let mut playout=Playout::default();
         let mut input=if control_enabled(env,cb)?{input_channel(&c,pad).await.unwrap_or(None)}else{None};
         control_state(env,cb,input.is_some())?;
         let mut assembler=Assembler::new(250);let started=Instant::now();
@@ -143,18 +147,31 @@ async fn session(env:&mut JNIEnv<'_>,cb:&JObject<'_>,address:String,token:String
                     if !matches!(timeout(Duration::from_millis(250),tx.write_all(&data)).await,Ok(Ok(()))){c.close(1u32.into(),b"input stalled");break;}
                 }
             }
-            match timeout(Duration::from_millis(16),c.read_datagram()).await{
+            if timed{
+                let now=started.elapsed().as_micros() as u64;
+                if let Some(body)=playout.pop_video(now){payload(env,cb,"onFrame",&body)?;}
+                for _ in 0..4{if let Some(body)=playout.pop_audio(now){payload(env,cb,"onAudio",&body)?;}else{break;}}
+            }
+            match timeout(Duration::from_millis(if timed{5}else{16}),c.read_datagram()).await{
                 Ok(Ok(d))=>{
                     if d.starts_with(b"CFA1"){
                         let body=&d[4..];
                         if audio&&body.len()>8&&body.len()<=1000&&body[..8]!=[0;8]{
-                            payload(env,cb,"onAudio",body)?;
+                            if timed{if let Some((at,raw))=mobile_sync::audio(body){playout.push_audio(at,raw,started.elapsed().as_micros() as u64);}}
+                            else if !body[8..].starts_with(b"CFA2"){payload(env,cb,"onAudio",body)?;}
                         }
                     }else if let Ok(p)=Packet::decode(&d){
                         let id=p.frame;
                         if let Ok(Some(body))=assembler.push(p,started.elapsed().as_millis() as u64){
-                            ensure!(supported_video(&body),"Unsupported video; use independent H.264 or MJPEG and disable timestamped A/V");
-                            payload(env,cb,"onFrame",&body)?;last_frame=Instant::now();
+                            if timed{
+                                let (at,raw)=mobile_sync::video(&body).context("Enable timestamped A/V on the desktop host")?;
+                                ensure!(supported_video(raw),"Unsupported video codec");
+                                playout.push_video(at,raw,started.elapsed().as_micros() as u64);
+                            }else{
+                                ensure!(supported_video(&body),"Unsupported video; select matching timestamped A/V mode");
+                                payload(env,cb,"onFrame",&body)?;
+                            }
+                            last_frame=Instant::now();
                             if id>highest{highest=id;delivered=delivered.saturating_add(1);}
                             if feedback_at.elapsed()>=Duration::from_secs(2){
                                 let mut report=b"CFR1".to_vec();report.extend_from_slice(&highest.to_be_bytes());report.extend_from_slice(&delivered.to_be_bytes());

@@ -5,6 +5,7 @@ use quinn::{ClientConfig,Connection,ConnectionError,Endpoint,TransportConfig,cry
 use rustls::{RootCertStore,pki_types::{CertificateDer,PrivateKeyDer,PrivatePkcs8KeyDer}};
 use std::{ffi::{c_void,CStr,c_char},net::SocketAddr,sync::Arc,time::{Duration,Instant}};
 use tokio::time::timeout;
+use confluence_engine::mobile_sync::{self,Playout};
 #[path="../../../mobile/native/src/relay.rs"]
 mod relay;
 mod host;
@@ -50,6 +51,7 @@ pub struct Callbacks{
     pub poll_input:extern "C" fn(*mut c_void,*mut u8,usize)->i32,
     pub wants_gamepad:extern "C" fn(*mut c_void)->i32,
     pub audio:extern "C" fn(*mut c_void,*const u8,usize),
+    pub wants_sync:extern "C" fn(*mut c_void)->i32,
 }
 impl Callbacks{
     fn status(&self,s:&str){(self.status)(self.context,s.as_ptr(),s.len());}
@@ -106,6 +108,7 @@ async fn receive(cb:&Callbacks,address:String,token:String,host:Vec<u8>,cert:Vec
         let pad=(cb.wants_gamepad)(cb.context)!=0;
         let mut input=if (cb.wants_control)(cb.context)!=0{input_channel(&c,pad).await.unwrap_or(None)}else{None};
         (cb.control)(cb.context,input.is_some() as i32);
+        let timed=(cb.wants_sync)(cb.context)!=0;let mut playout=Playout::default();
         let mut assembler=Assembler::new(250);
         let started=Instant::now();let mut last=started;let mut feedback=started;let mut highest=0u64;let mut delivered=0u64;
         loop{
@@ -115,14 +118,26 @@ async fn receive(cb:&Callbacks,address:String,token:String,host:Vec<u8>,cert:Vec
                 ensure!(n==0||n==40&&input_valid(&state,pad),"Invalid local input state");
                 if n==40&&!matches!(timeout(Duration::from_millis(250),tx.write_all(&state)).await,Ok(Ok(()))){break;}
             }
-            match timeout(Duration::from_millis(16),c.read_datagram()).await{
+            if timed{
+                let now=started.elapsed().as_micros() as u64;
+                if let Some(body)=playout.pop_video(now){cb.frame(&body);}
+                for _ in 0..4{if let Some(body)=playout.pop_audio(now){(cb.audio)(cb.context,body.as_ptr(),body.len());}else{break;}}
+            }
+            match timeout(Duration::from_millis(if timed{5}else{16}),c.read_datagram()).await{
                 Ok(Ok(d))=>if d.starts_with(b"CFA1"){
-                    let body=&d[4..];if body.len()>8&&body.len()<=1000&&body[..8]!=[0;8]{(cb.audio)(cb.context,body.as_ptr(),body.len());}
+                    let body=&d[4..];if body.len()>8&&body.len()<=1000&&body[..8]!=[0;8]{
+                        if timed{if let Some((at,raw))=mobile_sync::audio(body){playout.push_audio(at,raw,started.elapsed().as_micros() as u64);}}
+                        else if !body[8..].starts_with(b"CFA2"){(cb.audio)(cb.context,body.as_ptr(),body.len());}
+                    }
                 }else if let Ok(p)=Packet::decode(&d){
                     let id=p.frame;
                     if let Ok(Some(body))=assembler.push(p,started.elapsed().as_millis() as u64){
-                        ensure!(body.starts_with(&[255,216])&&body.ends_with(&[255,217])||independent_avc(&body),"Select independent H.264 or MJPEG and disable timestamped A/V");
-                        cb.frame(&body);last=Instant::now();recovery=None;
+                        let valid=|raw:&[u8]|raw.starts_with(&[255,216])&&raw.ends_with(&[255,217])||independent_avc(raw);
+                        if timed{
+                            let (at,raw)=mobile_sync::video(&body).context("Enable timestamped A/V on the desktop host")?;
+                            ensure!(valid(raw),"Unsupported video codec");playout.push_video(at,raw,started.elapsed().as_micros() as u64);
+                        }else{ensure!(valid(&body),"Unsupported video; select matching timestamped A/V mode");cb.frame(&body);}
+                        last=Instant::now();recovery=None;
                         if id>highest{highest=id;delivered=delivered.saturating_add(1);}
                         if feedback.elapsed()>=Duration::from_secs(2){
                             let mut report=b"CFR1".to_vec();report.extend_from_slice(&highest.to_be_bytes());report.extend_from_slice(&delivered.to_be_bytes());

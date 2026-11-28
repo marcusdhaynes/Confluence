@@ -9,6 +9,7 @@ public final class NativeClient {
         default boolean wantsControl(){return false;}
         default boolean wantsGamepad(){return false;}
         default boolean wantsAudio(){return false;}
+        default boolean wantsSync(){return false;}
         default String relayAddress(){return "";}
         default String relayKey(){return "";}
         default String relayMode(){return "direct";}

@@ -24,7 +24,7 @@ import java.util.concurrent.atomic.*;
 
 public final class MainActivity extends Activity {
     private EditText address,token,relayAddress,relayKey;private Spinner routeMode;private TextView status,hostLabel;private Button connect,disconnect,choose,identity;
-    private ImageView screen;private TextureView video;private FrameLayout display;private CheckBox mutual,control,audio,gamepad;private LinearLayout setup,root;private Button arm,fullscreen;private boolean immersive;private volatile SurfaceTexture texture;
+    private ImageView screen;private TextureView video;private FrameLayout display;private CheckBox mutual,control,audio,gamepad,sync;private LinearLayout setup,root;private Button arm,fullscreen;private boolean immersive;private volatile SurfaceTexture texture;
     private byte[] hostCert;private Session active;private File certFile,keyFile;
     private final CloudAccount account=new CloudAccount();private boolean cloudBusy,destroyed;private long cloudUntil;private Button cloud;private ScrollView scroll;
     private static final int OPEN=11,EXPORT=12;
@@ -50,10 +50,12 @@ public final class MainActivity extends Activity {
         control=new CheckBox(this);control.setText("Request touch / physical keyboard control (Windows host)");setup.addView(control);
         gamepad=new CheckBox(this);gamepad.setText("Request controller (requires host virtual gamepad driver)");setup.addView(gamepad);
         audio=new CheckBox(this);audio.setText("Receive host audio");setup.addView(audio);
+        sync=new CheckBox(this);sync.setText("Timestamped A/V (match desktop host)");setup.addView(sync);
+        sync.setOnCheckedChangeListener((v,on)->{if(on)audio.setChecked(true);});audio.setOnCheckedChangeListener((v,on)->{if(!on)sync.setChecked(false);});
         routeMode=new Spinner(this);routeMode.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Direct","Auto (direct then relay)","Relay only"}));setup.addView(routeMode);
         relayAddress=input("Authorized relay IPv4:port",false);relayKey=input("Private viewer relay key (64 hex)",true);setup.addView(relayAddress);setup.addView(relayKey);
         setup.addView(text("Relay requires an operator-configured relay, fresh viewer key, mutual TLS and view-only mode."));
-        setup.addView(text("Host: independent H.264 or MJPEG, recovery enabled, timestamped A/V disabled. For mutual TLS, approve this device's exported public certificate."));
+        setup.addView(text("Host: independent H.264 or MJPEG, recovery enabled. Match timestamped A/V on both peers. For mutual TLS, approve this device's exported public certificate."));
         connect=button("Connect",this::confirm);setup.addView(connect);
         disconnect=button("Disconnect",this::stop);root.addView(disconnect);disconnect.setEnabled(false);
         screen=new ImageView(this);screen.setScaleType(ImageView.ScaleType.FIT_CENTER);screen.setBackgroundColor(Color.BLACK);
@@ -180,9 +182,9 @@ public final class MainActivity extends Activity {
     }
     private void start(String endpoint,String secret,byte[] pin,byte[] cert,byte[] key,int routing,String remote,String relaySecret){
         if(active!=null){Arrays.fill(key,(byte)0);return;}
-        Session s=new Session(control.isChecked()||gamepad.isChecked(),gamepad.isChecked());active=s;scroll.setVisibility(View.GONE);disconnect.setEnabled(true);fullscreen.setEnabled(true);
+        Session s=new Session(control.isChecked()||gamepad.isChecked(),gamepad.isChecked(),sync.isChecked());active=s;scroll.setVisibility(View.GONE);disconnect.setEnabled(true);fullscreen.setEnabled(true);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        if(audio.isChecked())s.audio=new OpusAudio(s::fresh,message->runOnUiThread(()->{if(active==s)status.setText(message);}));
+        if(audio.isChecked())s.audio=new OpusAudio(s.timed,s::fresh,message->runOnUiThread(()->{if(active==s)status.setText(message);}));
         Surface surface=new Surface(texture);
         Thread decoder=new Thread(()->{
             AvcDecoder avc=new AvcDecoder(surface,new AvcDecoder.Listener(){
@@ -208,6 +210,7 @@ public final class MainActivity extends Activity {
                 public boolean wantsControl(){return s.requestControl;}
                 public boolean wantsGamepad(){return s.requestGamepad;}
                 public boolean wantsAudio(){return s.audio!=null;}
+                public boolean wantsSync(){return s.timed;}
                 public String relayMode(){return routing==1?"auto":routing==2?"relay-only":"direct";}
                 public String relayAddress(){return remote;}
                 public String relayKey(){return relaySecret;}
@@ -286,8 +289,8 @@ public final class MainActivity extends Activity {
         final AtomicBoolean stop=new AtomicBoolean(),posted=new AtomicBoolean();
         final AtomicReference<byte[]> encoded=new AtomicReference<>();
         final AtomicReference<Bitmap> decoded=new AtomicReference<>();
-        final TouchInput input;final boolean requestControl,requestGamepad;volatile int width,height;volatile long lastFrame;OpusAudio audio;
-        Session(boolean control,boolean pad){requestControl=control;requestGamepad=pad;input=new TouchInput(pad);}
+        final TouchInput input;final boolean requestControl,requestGamepad,timed;volatile int width,height;volatile long lastFrame;OpusAudio audio;
+        Session(boolean control,boolean pad,boolean timed){requestControl=control;requestGamepad=pad;this.timed=timed;input=new TouchInput(pad);}
         boolean fresh(){return lastFrame>0&&SystemClock.elapsedRealtime()-lastFrame<500;}
     }
 }

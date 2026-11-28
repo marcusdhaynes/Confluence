@@ -69,10 +69,10 @@ final class Session: @unchecked Sendable {
     private let decoder = DispatchQueue(label:"confluence.decode",qos:.userInitiated)
     var publish: ((VideoFrame)->Void)?
     let input:TouchState
-    let wantsControl:Bool,wantsGamepad:Bool
+    let wantsControl:Bool,wantsGamepad:Bool,wantsSync:Bool
     var audio:MobileAudio?
     var onControl:((Bool)->Void)?
-    init(control:Bool=false,gamepad:Bool=false){wantsControl=control||gamepad;wantsGamepad=gamepad;input=TouchState(gamepad:gamepad)}
+    init(control:Bool=false,gamepad:Bool=false,sync:Bool=false){wantsControl=control||gamepad;wantsGamepad=gamepad;wantsSync=sync;input=TouchState(gamepad:gamepad)}
     var report: ((String)->Void)?
     func stop() { input.release();audio?.close();lock.lock(); stopped=true;encoded=nil;decoded=nil;lock.unlock() }
     func isStopped() -> Bool { lock.lock(); defer { lock.unlock() }; return stopped || input.failed }
@@ -138,10 +138,13 @@ private let wantsGamepadCallback:@convention(c)(UnsafeMutableRawPointer?)->Int32
 private let audioCallback:@convention(c)(UnsafeMutableRawPointer?,UnsafePointer<UInt8>?,Int)->Void = { ctx,p,n in
     guard let ctx,let p,n>8,n<=1000 else{return};Unmanaged<Session>.fromOpaque(ctx).takeUnretainedValue().audio?.push(Data(bytes:p,count:n))
 }
+private let syncCallback:@convention(c)(UnsafeMutableRawPointer?)->Int32 = { ctx in
+    guard let ctx else{return 0};return Unmanaged<Session>.fromOpaque(ctx).takeUnretainedValue().wantsSync ? 1:0
+}
 enum Native {
     static func run(address:String,token:String,pin:Data,cert:Data,key:Data,session:Session,route:Int32=0,relayAddress:String="",relayKey:String="") -> Int32 {
         let retained=Unmanaged.passRetained(session);defer { retained.release() }
-        var cb=CFCallbacks(context:retained.toOpaque(),status:statusCallback,frame:frameCallback,stopped:stopCallback,wants_control:wantsControlCallback,control:controlCallback,poll_input:pollCallback,wants_gamepad:wantsGamepadCallback,audio:audioCallback)
+        var cb=CFCallbacks(context:retained.toOpaque(),status:statusCallback,frame:frameCallback,stopped:stopCallback,wants_control:wantsControlCallback,control:controlCallback,poll_input:pollCallback,wants_gamepad:wantsGamepadCallback,audio:audioCallback,wants_sync:syncCallback)
         return pin.withUnsafeBytes { h in cert.withUnsafeBytes { c in key.withUnsafeBytes { k in
             cf_ios_view(address,token,h.bindMemory(to:UInt8.self).baseAddress,h.count,c.bindMemory(to:UInt8.self).baseAddress,c.count,k.bindMemory(to:UInt8.self).baseAddress,k.count,route,relayAddress,relayKey,&cb)
         }}}
@@ -155,14 +158,14 @@ enum Native {
     @Published var connected=false
     private var session:Session?
     private var physical:PhysicalInput?
-    func start(address:String,token:String,pin:Data,mutual:Bool,control:Bool=false,gamepad:Bool=false,audio:Bool=false,route:Int32=0,relayAddress:String="",relayKey:String="") {
+    func start(address:String,token:String,pin:Data,mutual:Bool,control:Bool=false,gamepad:Bool=false,audio:Bool=false,sync:Bool=false,route:Int32=0,relayAddress:String="",relayKey:String="") {
         guard session==nil else { return }
         guard route==0 || (mutual && !control && !gamepad && relayKey.count==64 && !relayAddress.isEmpty) else{status="Relay requires mutual TLS, view-only mode and a fresh viewer key";return}
         let identity:(Data,Data)
         do { identity = mutual ? try DeviceIdentity.load() : (Data(),Data()) }
         catch { status="Device identity unavailable";return }
-        let s=Session(control:control,gamepad:gamepad);session=s;connected=true;frame=nil;controlGranted=false;armed=false
-        if audio{s.audio=MobileAudio(fresh:{[weak s] in s?.input.fresh() ?? false},failure:{[weak self,weak s] in DispatchQueue.main.async{guard let self,let s,self.session===s else{return};self.status="Audio unavailable; video continues"}});s.audio?.start()}
+        let s=Session(control:control,gamepad:gamepad,sync:sync);session=s;connected=true;frame=nil;controlGranted=false;armed=false
+        if audio||sync{s.audio=MobileAudio(timed:sync,fresh:{[weak s] in s?.input.fresh() ?? false},failure:{[weak self,weak s] in DispatchQueue.main.async{guard let self,let s,self.session===s else{return};self.status="Audio unavailable; video continues"}});s.audio?.start()}
         if control||gamepad{physical=PhysicalInput(state:s.input,pad:gamepad);physical?.start()}
         s.publish={ [weak self,weak s] frame in guard let self,let s,self.session===s,!s.isStopped() else { return }; self.frame=frame;self.armed=s.input.isArmed;if frame.image != nil{s.input.presented()} }
         s.report={ [weak self,weak s] message in guard let self,let s,self.session===s else { return };self.status=message;if message=="Reconnecting" { self.frame=nil;self.armed=false;self.controlGranted=false } }
@@ -194,6 +197,7 @@ struct Viewer: View {
     @State private var requestControl=false
     @State private var requestGamepad=false
     @State private var receiveAudio=false
+    @State private var syncAV=false
     @StateObject private var cloud=CloudModel()
     @State private var showCloud=false
     @State private var showHost=false
@@ -219,14 +223,15 @@ struct Viewer: View {
                     Toggle("Use approved device identity",isOn:$mutual).disabled(inviteDeadline>0)
                     Toggle("Request touch / keyboard control (Windows host)",isOn:$requestControl)
                     Toggle("Request physical controller (host virtual driver)",isOn:$requestGamepad)
-                    Toggle("Receive host audio",isOn:$receiveAudio)
+                    Toggle("Receive host audio",isOn:$receiveAudio).onChange(of:receiveAudio){if !$0{syncAV=false}}
+                    Toggle("Timestamped A/V (match desktop host)",isOn:$syncAV).onChange(of:syncAV){if $0{receiveAudio=true}}
                     Picker("Connection route",selection:$route){Text("Direct").tag(Int32(0));Text("Auto").tag(Int32(1));Text("Relay only").tag(Int32(2))}
                     if route != 0{TextField("Authorized relay IPv4:port",text:$relayAddress).textInputAutocapitalization(.never);SecureField("Fresh viewer relay key",text:$relayKey);Text("Operator-configured relay · mutual TLS · view-only").font(.caption)}
                     Button("Create / export my public certificate") {
                         do { certificate=PublicCertificate(data:try DeviceIdentity.load().0);exporting=true }
                         catch { model.status="Identity creation failed" }
                     }
-                    Text("Host: independent H.264 or MJPEG, recovery enabled, no timestamped A/V. Approve this device’s certificate when mutual authentication is enabled.").font(.caption)
+                    Text("Host: independent H.264 or MJPEG, recovery enabled. Match timestamped A/V mode on both peers. Approve this device’s certificate when mutual authentication is enabled.").font(.caption)
                     Button("Connect") { if inviteDeadline>0 && ProcessInfo.processInfo.systemUptime>=inviteDeadline{clearInvite();model.status="Invitation expired"}else{confirm=true} }.buttonStyle(.borderedProminent)
                         .disabled(pin==nil || address.isEmpty || token.count != 64)
                 }.padding() }
@@ -260,7 +265,7 @@ struct Viewer: View {
         }}
         .alert("Verify host identity",isPresented:$confirm) {
             Button("Cancel",role:.cancel) {}
-            Button("Connect") { if inviteDeadline>0 && ProcessInfo.processInfo.systemUptime>=inviteDeadline{clearInvite();return};if let pin { let secret=token,key=relayKey;token="";relayKey="";inviteDeadline=0;model.start(address:address,token:secret,pin:pin,mutual:mutual,control:requestControl,gamepad:requestGamepad,audio:receiveAudio,route:route,relayAddress:relayAddress,relayKey:key) } }
+            Button("Connect") { if inviteDeadline>0 && ProcessInfo.processInfo.systemUptime>=inviteDeadline{clearInvite();return};if let pin { let secret=token,key=relayKey;token="";relayKey="";inviteDeadline=0;model.start(address:address,token:secret,pin:pin,mutual:mutual,control:requestControl,gamepad:requestGamepad,audio:receiveAudio,sync:syncAV,route:route,relayAddress:relayAddress,relayKey:key) } }
         } message: { Text("Independently confirm the host SHA-256 fingerprint:\n\n"+(pin.map(DeviceIdentity.fingerprint) ?? "")) }
         .onChange(of:phase) { state in if state != .active { model.stop();clearInvite();cloud.cancel();token="";relayKey="";fullscreen=false } }
         .onChange(of:model.connected) { active in if !active { fullscreen=false } }

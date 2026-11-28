@@ -30,6 +30,8 @@ final class OpusDecoder {
 final class AudioMailbox {
     private let lock=NSLock()
     private var packets=[UInt64:Data](),next:UInt64?,epoch:UInt64=0
+    private let startup:Int
+    init(timed:Bool=false){startup=timed ? 1:3}
     func push(_ body:Data){
         guard body.count>8,body.count<=1000 else{return}
         let seq=body.prefix(8).reduce(UInt64(0)){($0<<8)|UInt64($1)}
@@ -42,7 +44,7 @@ final class AudioMailbox {
     func clear(){lock.lock();packets.removeAll();next=nil;epoch &+= 1;lock.unlock()}
     func pop()->(UInt64,Data?){
         lock.lock();defer{lock.unlock()}
-        if next==nil{guard packets.count>=3 else{return (epoch,nil)};next=packets.keys.min()}
+        if next==nil{guard packets.count>=startup else{return (epoch,nil)};next=packets.keys.min()}
         guard let n=next else{return(epoch,nil)}
         let packet=packets.removeValue(forKey:n);next=n+1
         if packet==nil&&packets.isEmpty{next=nil;epoch &+= 1}
@@ -51,14 +53,14 @@ final class AudioMailbox {
 }
 final class MobileAudio:@unchecked Sendable {
     private let queue=DispatchQueue(label:"confluence.audio",qos:.userInitiated)
-    private let mailbox=AudioMailbox()
+    private let mailbox:AudioMailbox
     private let fresh:()->Bool
     private let failure:()->Void
     private var timer:DispatchSourceTimer?
     private var engine:AVAudioEngine?,player:AVAudioPlayerNode?,decoder:OpusDecoder?
     private var generation:UInt64=0,scheduled=0,playEpoch:UInt64=0
     private var live=false,closed=false
-    init(fresh:@escaping()->Bool,failure:@escaping()->Void){self.fresh=fresh;self.failure=failure}
+    init(timed:Bool=false,fresh:@escaping()->Bool,failure:@escaping()->Void){mailbox=AudioMailbox(timed:timed);self.fresh=fresh;self.failure=failure}
     func start(){queue.async{[self] in
         guard !closed else{return}
         let t=DispatchSource.makeTimerSource(queue:queue);timer=t;t.schedule(deadline:.now(),repeating:.milliseconds(20),leeway:.milliseconds(2))

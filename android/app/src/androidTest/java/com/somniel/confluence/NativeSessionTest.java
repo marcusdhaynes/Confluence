@@ -11,6 +11,21 @@ import org.junit.runner.RunWith;
 import static org.junit.Assert.*;
 @RunWith(AndroidJUnit4.class)
 public class NativeSessionTest {
+    @Test public void timestampedDesktopStreamDeliversBothTracks(){
+        Bundle a=InstrumentationRegistry.getArguments();
+        byte[] h=Base64.decode(a.getString("hostCert"),Base64.DEFAULT),c=Base64.decode(a.getString("viewerCert"),Base64.DEFAULT),k=Base64.decode(a.getString("viewerKey"),Base64.DEFAULT);
+        AtomicInteger frames=new AtomicInteger(),audio=new AtomicInteger();AtomicBoolean stop=new AtomicBoolean();
+        long deadline=android.os.SystemClock.elapsedRealtime()+12000;
+        int code=NativeClient.run(a.getString("timedEndpoint"),a.getString("timedToken"),h,c,k,new NativeClient.Callbacks(){
+            public boolean isStopped(){return stop.get()||android.os.SystemClock.elapsedRealtime()>=deadline;}
+            public boolean wantsAudio(){return true;}
+            public boolean wantsSync(){return true;}
+            public void onStatus(String message){}
+            public void onFrame(byte[] data){Bitmap b=Frames.decode(data);if(b!=null){b.recycle();frames.incrementAndGet();if(audio.get()>=3&&frames.get()>=3)stop.set(true);}}
+            public void onAudio(byte[] body){assertTrue(body.length>8);assertFalse(body.length>=12&&body[8]=='C'&&body[9]=='F'&&body[10]=='A'&&body[11]=='2');audio.incrementAndGet();if(audio.get()>=3&&frames.get()>=3)stop.set(true);}
+        });
+        assertEquals(0,code);assertTrue(frames.get()>=3);assertTrue(audio.get()>=3);
+    }
     @Test public void androidHostAuthenticatesAndStreams() throws Exception{
         Bundle a=InstrumentationRegistry.getArguments();
         byte[] hc=Base64.decode(a.getString("hostCert"),Base64.DEFAULT),hk=Base64.decode(a.getString("hostKey"),Base64.DEFAULT);
