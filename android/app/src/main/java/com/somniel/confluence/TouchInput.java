@@ -10,7 +10,7 @@ final class TouchInput {
     private int padButtons,hat,lt,rt,lx,ly,rx,ry;
     TouchInput(){this(false);}
     TouchInput(boolean pad){padEnabled=pad;}
-    synchronized void grant(boolean value){granted=value;armed=false;down=false;padReady=false;Arrays.fill(keys,(byte)0);transitions.clear();heartbeat=0;}
+    synchronized void grant(boolean value){granted=value;armed=false;down=false;padReady=false;padButtons=hat=lt=rt=lx=ly=rx=ry=0;Arrays.fill(keys,(byte)0);transitions.clear();heartbeat=0;}
     synchronized boolean arm(){if(!granted||unsafe)return false;armed=true;down=false;padReady=false;return true;}
     synchronized boolean isArmed(){return armed;}
     synchronized boolean isUnsafe(){return unsafe;}

@@ -117,12 +117,12 @@ public final class MainActivity extends Activity {
     interface Work<T>{T run()throws Exception;}
     interface Result<T>{void accept(T result);}
     private <T> void cloudWork(Work<T> work,Result<T> result){
-        if(cloudBusy||active!=null||destroyed||!foreground)return;final int epoch=cloudEpoch;cloudBusy=true;cloud.setEnabled(false);connect.setEnabled(false);status.setText("Contacting Confluence account…");
+        if(cloudBusy||active!=null||destroyed||!foreground)return;final int epoch=cloudEpoch;cloudBusy=true;cloud.setEnabled(false);connect.setEnabled(false);if(tv)TvUi.wire(setup,false);status.setText("Contacting Confluence account…");
         new Thread(()->{
             T value=null;String error=null;
             try{value=work.run();}catch(Exception e){error="Account operation failed. Check sign-in, identity, network and invitation validity.";}
             final T v=value;final String problem=error;
-            runOnUiThread(()->{cloudBusy=false;if(destroyed||epoch!=cloudEpoch||!foreground){account.clear();if(!destroyed){cloud.setEnabled(true);connect.setEnabled(true);}return;}cloud.setEnabled(true);connect.setEnabled(true);
+            runOnUiThread(()->{cloudBusy=false;if(destroyed||epoch!=cloudEpoch||!foreground){account.clear();if(!destroyed){cloud.setEnabled(true);connect.setEnabled(true);if(tv)TvUi.wire(setup,false);}return;}cloud.setEnabled(true);connect.setEnabled(true);if(tv)TvUi.wire(setup,false);
                 if(problem!=null)status.setText(problem);else result.accept(v);});
         },"confluence-cloud").start();
     }
@@ -154,7 +154,7 @@ public final class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("Confirm host fingerprint").setMessage("Confirm independently before claiming this one-time invitation:\n\n"+invite.fp)
             .setNegativeButton("Cancel",null).setPositiveButton("Claim",(d,w)->cloudWork(()->account.claim(invite,localCert()),c->{
                 hostCert=c.cert;hostLabel.setText("SHA-256: "+invite.fp);address.setText(c.address);token.setText(c.token);mutual.setChecked(true);
-                address.setEnabled(false);token.setEnabled(false);mutual.setEnabled(false);
+                address.setEnabled(false);token.setEnabled(false);mutual.setEnabled(false);if(tv)TvUi.wire(setup,false);
                 cloudUntil=SystemClock.elapsedRealtime()+20000;status.setText("Invitation loaded. Connect immediately.");
                 long until=cloudUntil;token.postDelayed(()->{if(cloudUntil==until){clearLoaded();status.setText("Invitation cleared; request another if needed.");}},20000);
             })).show();
@@ -201,7 +201,7 @@ public final class MainActivity extends Activity {
     private void start(String endpoint,String secret,byte[] pin,byte[] cert,byte[] key,int routing,String remote,String relaySecret){
         if(active!=null){Arrays.fill(key,(byte)0);return;}
         Session s=new Session(control.isChecked()||gamepad.isChecked(),gamepad.isChecked(),sync.isChecked());active=s;padDevice=-1;scroll.setVisibility(View.GONE);disconnect.setEnabled(true);fullscreen.setEnabled(true);
-        if(tv){display.setLayoutParams(new LinearLayout.LayoutParams(-1,0,1));playbackControls.setVisibility(View.VISIBLE);disconnect.requestFocus();if(!immersive)toggleFullscreen();}
+        if(tv){display.setLayoutParams(new LinearLayout.LayoutParams(-1,0,1));playbackControls.setVisibility(View.VISIBLE);TvUi.wire(playbackControls,true);disconnect.requestFocus();if(!immersive)toggleFullscreen();}
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if(audio.isChecked())s.audio=new OpusAudio(s.timed,s::fresh,message->runOnUiThread(()->{if(active==s)status.setText(message);}));
         Surface surface=new Surface(texture);
@@ -309,7 +309,7 @@ public final class MainActivity extends Activity {
         }
         return super.onGenericMotionEvent(event);
     }
-    private boolean selectPad(int id,Session s){if(padDevice<0){padDevice=id;s.input.resetController();}return padDevice==id;}
+    private boolean selectPad(int id,Session s){if(padDevice<0){padDevice=id;}return padDevice==id;}
     private final android.hardware.input.InputManager.InputDeviceListener devices=new android.hardware.input.InputManager.InputDeviceListener(){
         public void onInputDeviceAdded(int id){}
         public void onInputDeviceChanged(int id){lost(id);}

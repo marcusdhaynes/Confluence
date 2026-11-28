@@ -34,7 +34,9 @@ final class TvUi {
         ArrayList<View> fields=new ArrayList<>();
         for(int i=0;i<panel.getChildCount();i++){
             View v=panel.getChildAt(i);
-            if(v.getVisibility()==View.VISIBLE&&v.isFocusable()){
+            if(horizontal){v.setNextFocusLeftId(View.NO_ID);v.setNextFocusRightId(View.NO_ID);}
+            else{v.setNextFocusUpId(View.NO_ID);v.setNextFocusDownId(View.NO_ID);}
+            if(v.getVisibility()==View.VISIBLE&&v.isFocusable()&&v.isEnabled()){
                 if(v.getId()==View.NO_ID)v.setId(View.generateViewId());
                 fields.add(v);
             }
