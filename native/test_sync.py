@@ -23,6 +23,10 @@ class SyncTests(unittest.TestCase):
         self.assertTrue(.060<=timeline.delay<=.160)
         self.assertAlmostEqual(timeline.due(105000000)-timeline.due(104980000),.020,places=6)
         self.assertLess(abs(timeline.due(105000000)-1005),.3)
+    def test_queue_covers_maximum_delay(self):
+        from sync import VIDEO_QUEUE_LIMIT,AUDIO_QUEUE_LIMIT
+        self.assertGreater(VIDEO_QUEUE_LIMIT/60,.160)
+        self.assertGreater(AUDIO_QUEUE_LIMIT*.020,.160)
     def test_queue_lateness_reorder_and_capacity(self):
         timeline=Timeline();timeline.observe(1000000,'video',10)
         q=TimedQueue(3)

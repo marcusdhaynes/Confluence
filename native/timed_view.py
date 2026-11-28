@@ -8,7 +8,7 @@ from fractions import Fraction
 from codec import codec_format
 from decode_pipeline import Latest
 from av_stream import packets
-from sync import unpack_video,unpack_audio,TimedQueue
+from sync import unpack_video,unpack_audio,TimedQueue,AUDIO_QUEUE_LIMIT
 from audio import Opus,PCM_BYTES,RATE,terminate
 
 class VideoDecoder:
@@ -59,7 +59,7 @@ def stream(native,publish,done,timeline,audio):
 
 class TimedPlayback:
     def __init__(self,lib,volume,timeline):
-        self.lib=lib;self.timeline=timeline;self.queue=TimedQueue(8)
+        self.lib=lib;self.timeline=timeline;self.queue=TimedQueue(AUDIO_QUEUE_LIMIT)
         self.codec=Opus(lib);self.done=threading.Event();self.error=None;self.video_at=0.;self.lock=threading.Lock()
         try:self.proc=subprocess.Popen(['ffplay','-hide_banner','-loglevel','error','-nodisp','-autoexit','-volume',str(volume),'-f','s16le','-ar',str(RATE),'-ac','2','-i','pipe:0'],stdin=subprocess.PIPE,bufsize=0)
         except Exception:self.codec.close();raise

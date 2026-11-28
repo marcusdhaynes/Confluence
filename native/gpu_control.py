@@ -69,8 +69,8 @@ def run(native,recover,extended,controller_index,accelerated=True,fullscreen=Fal
     except Exception as e:raise DisplayUnavailable('SDL accelerated display unavailable') from e
     pg=display.pg
     if timeline:
-        from sync import TimedQueue
-        timed_frames=TimedQueue(8)
+        from sync import TimedQueue,VIDEO_QUEUE_LIMIT
+        timed_frames=TimedQueue(VIDEO_QUEUE_LIMIT)
     done=threading.Event();latest=queue.Queue(maxsize=1);inputs=InputQueue();events=queue.Queue(maxsize=32)
     keys={};buttons=0;pointer=None;rect=None
     granted=False;armed=False;relative=False;manual=False;unsafe=False;failed=False;displayed=False

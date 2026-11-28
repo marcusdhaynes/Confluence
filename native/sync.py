@@ -9,6 +9,9 @@ from audio import MAX_BODY,unpack
 VIDEO=b'CFV2'
 AUDIO=b'CFA2'
 STAMP=struct.Struct('>Q')
+# 12 frames covers 200 ms at 60 FPS; 12 audio packets cover 240 ms.
+VIDEO_QUEUE_LIMIT=12
+AUDIO_QUEUE_LIMIT=12
 def stamp():return time.monotonic_ns()//1000
 
 def pack_video(body,at):
