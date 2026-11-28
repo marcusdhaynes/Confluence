@@ -33,3 +33,5 @@ Integrated SDL accelerated control viewer with CPU-decoded bounded 1080p RGB tex
 Control viewer now has bounded latest-only decode queues, runtime H.264 hardware decoder probing and CPU failover; GPU surface presentation remains copy-back RGB rather than zero-copy. CI and physical hardware verification pending.
 
 Public desktop preview 336df674e5ef published with all four packaging checks and integrated release validation successful. Subsequent recoverable control audio, bounded capture/demux and video freshness-gated jitter trimming implemented; physical audio/control and timestamped A/V synchronization remain pending.
+
+Opt-in common-monotonic timestamp envelopes, exact decoded-frame PTS association, bounded arrival-relative adaptive A/V playout and reconnect reset implemented for matched SDL control peers. Capture timestamps are output-availability estimates; physical lip-sync, audio device clock and hardware decode in sync mode remain pending.

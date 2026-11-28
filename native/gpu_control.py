@@ -63,11 +63,14 @@ class TextureDisplay:
         if self.window:self.window.destroy();self.window=None
         self.pg.display.quit()
 
-def run(native,recover,extended,controller_index,accelerated=True,fullscreen=False,hwdec='auto-safe',audio_player=None):
+def run(native,recover,extended,controller_index,accelerated=True,fullscreen=False,hwdec='auto-safe',audio_player=None,timeline=None):
     # Startup failure is safe to fall back from: no stream or input consumed yet.
     try:display=TextureDisplay(accelerated,fullscreen)
     except Exception as e:raise DisplayUnavailable('SDL accelerated display unavailable') from e
     pg=display.pg
+    if timeline:
+        from sync import TimedQueue
+        timed_frames=TimedQueue(8)
     done=threading.Event();latest=queue.Queue(maxsize=1);inputs=InputQueue();events=queue.Queue(maxsize=32)
     keys={};buttons=0;pointer=None;rect=None
     granted=False;armed=False;relative=False;manual=False;unsafe=False;failed=False;displayed=False
@@ -116,7 +119,11 @@ def run(native,recover,extended,controller_index,accelerated=True,fullscreen=Fal
                 try:latest.get_nowait()
                 except queue.Empty:pass
                 latest.put_nowait(data)
-        try:stream(native,frame,done,request=hwdec,max_width=1920,max_height=1080,on_backend=lambda mode:notice('decoder:'+mode),audio=audio_player.push if audio_player else None)
+        try:
+            if timeline:
+                from timed_view import stream as timed_stream
+                timed_stream(native,lambda item:timed_frames.push(*item),done,timeline,audio_player.push)
+            else:stream(native,frame,done,request=hwdec,max_width=1920,max_height=1080,on_backend=lambda mode:notice('decoder:'+mode),audio=audio_player.push if audio_player else None)
         except Exception:notice('decoder-failed')
         finally:done.set()
     threads=[threading.Thread(target=fn,daemon=True) for fn in (write,stderr,receive)]
@@ -134,8 +141,11 @@ def run(native,recover,extended,controller_index,accelerated=True,fullscreen=Fal
                     release();display.window.title=title+' | Decode: '+event.split(':',1)[1]+' | Click video to arm'
                 elif event in ('writer-failed','decoder-failed'):failed=True;done.set()
             if done.is_set():break
-            try:frame=latest.get_nowait()
-            except queue.Empty:frame=None
+            if timeline:
+                due=timed_frames.pop(timeline,now,latest=True,late=.100);frame=due[1] if due else None
+            else:
+                try:frame=latest.get_nowait()
+                except queue.Empty:frame=None
             if frame:
                 rect=display.frame(frame);displayed=bool(rect);last_frame=now
                 if displayed and audio_player:audio_player.video_presented()

@@ -69,6 +69,7 @@ class Options:
     gamepad:str='Off'
     gamepad_dll:str=''
     audio:bool=False
+    av_sync:bool=False
     audio_source:str='synthetic'
     audio_device:str=''
     opus_library:str=''
@@ -93,6 +94,9 @@ def build(o,mode,system=None,which=shutil.which):
     cmd=['--native',native,'--fps',str(fps)]
     env={}
     if o.recover:cmd+=['--recover']
+    if o.av_sync:
+        if not o.audio or not o.recover or (mode=='viewer' and (not o.control or o.renderer=='legacy')):raise ValueError('Timestamped A/V requires audio, recovery and SDL control viewer.')
+        cmd+=['--av-sync']
     if o.audio:
         if not o.recover:raise ValueError('Audio requires recovery mode.')
         if mode=='viewer' and not which('ffplay'):raise ValueError('Audio playback requires FFplay.')
@@ -291,6 +295,7 @@ def main():
     field(settings,4,'Explicit audio loopback device','audio_device')
     field(settings,5,'Trusted Opus library','opus_library',browse=True)
     field(settings,6,'Audio volume (0–100)','volume','100')
+    field(settings,7,'Timestamped A/V (both peers; CPU decode)','av_sync',False,boolean=True)
     ttk.Label(settings,text='Account and device registry open in the browser; native account signaling is not integrated.').grid(row=7,column=0,columnspan=3,sticky='w',pady=8)
     ttk.Button(settings,text='Open Account and Browser Client',command=lambda:webbrowser.open(BROWSER)).grid(row=8,column=0,columnspan=3,sticky='w')
     ttk.Label(settings,text='Self-hosted relay: run relay.py adapters separately, then connect using the local viewer address.').grid(row=9,column=0,columnspan=3,sticky='w',pady=8)
@@ -461,7 +466,7 @@ def main():
         log.see('end');log.configure(state='disabled')
     def get(k):return vars[k].get()
     def options(mode):
-        common=dict(native=get('native'),opus_library=get('opus_library'),volume=int(get('volume')))
+        common=dict(native=get('native'),opus_library=get('opus_library'),volume=int(get('volume')),av_sync=get('av_sync'))
         if mode=='host':
             if get('host_relay_enabled'):common.update(relay_server=get('relay_server'),relay_config=get('host_relay_config'))
             return Options(**common,address=get('h_address'),cert=get('h_cert'),key=get('h_key'),source=get('source'),profile=get('h_profile'),encoder=get('encoder'),adaptive=get('adaptive'),control=get('h_control'),recover=get('h_recover'),gamepad_dll=get('gamepad_dll'),audio=get('h_audio'),audio_source=get('audio_source'),audio_device=get('audio_device'),screen_device=get('screen_device'),trust_viewer_cert=get('trust_viewer_cert'))

@@ -17,9 +17,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python3 -m pip install pygame==2.6.1
+      - run: python3 -m pip install pygame==2.6.1 av==16.1.0
       - run: python3 -m unittest discover -s native -p test_control.py -v
       - run: python3 -m unittest discover -s native -p test_gpu_control.py -v
+      - run: python3 -m unittest discover -s native -p test_sync.py -v
       - run: python3 -m unittest discover -s native -p test_pacing.py -v
       - run: python3 -m unittest discover -s native -p test_quality.py -v
       - run: python3 -m unittest discover -s native -p test_cloud.py -v

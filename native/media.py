@@ -187,6 +187,9 @@ def serve(args):
     audio_capture=None
     audio_pending=queue.Queue(maxsize=3)
     def send_audio(body):
+        if args.av_sync:
+            from sync import pack_audio,stamp
+            body=pack_audio(body,stamp())
         # Capture never blocks on the video/native pipe.
         try:audio_pending.put_nowait(body)
         except queue.Full:
@@ -207,6 +210,9 @@ def serve(args):
             try:
                 iterator = frames(process.stdout) if encoder == 'mjpeg' else h264_units(process.stdout)
                 for frame in iterator:
+                    if args.av_sync:
+                        from sync import pack_video,stamp
+                        frame=pack_video(frame,stamp())
                     try:
                         pending.put_nowait(frame)
                     except queue.Full:
@@ -273,6 +279,9 @@ def serve(args):
         if host.stderr: host.stderr.close()
 
 def view(args):
+    if args.av_sync and (not args.control or args.renderer=='legacy' or not args.audio or not args.recover):raise ValueError('Timestamped A/V requires SDL control, audio and recovery')
+    if args.av_sync:
+        import av
     if not args.native or not args.trust_cert or not args.address:
         raise ValueError('--view requires --native, --trust-cert and --address')
     if not args.control:
@@ -308,14 +317,19 @@ def view(args):
             if stop_requested(args):return ('closed',False) if args.recover else 0
             native=subprocess.Popen(cmd+['--control']+(['--extended-input'] if args.extended_input else [])+(['--gamepad'] if args.gamepad is not None else []),stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env,bufsize=0)
             watch_view_stop(args,native)
-            audio_player=None
+            audio_player=None;timeline=None
             try:
                 if args.audio:
                     from audio import Playback
-                    audio_player=Playback(audio_lib,args.audio_volume,gate_video=True)
+                    if args.av_sync:
+                        from sync import Timeline
+                        from timed_view import TimedPlayback
+                        timeline=Timeline();audio_player=TimedPlayback(audio_lib,args.audio_volume,timeline)
+                    else:audio_player=Playback(audio_lib,args.audio_volume,gate_video=True)
                 if args.renderer!='legacy':
-                    try:return run_gpu(native,args.recover,args.extended_input or args.gamepad is not None,args.gamepad,accelerated=args.renderer!='software',fullscreen=args.fullscreen,hwdec='no' if args.renderer=='software' else args.hwdec,audio_player=audio_player)
+                    try:return run_gpu(native,args.recover,args.extended_input or args.gamepad is not None,args.gamepad,accelerated=args.renderer!='software',fullscreen=args.fullscreen,hwdec='no' if args.renderer=='software' else args.hwdec,audio_player=audio_player,timeline=timeline)
                     except DisplayUnavailable:
+                        if args.av_sync:raise
                         print('SDL display unavailable; falling back to focused Tk control panel',file=sys.stderr,flush=True)
                 return run_panel(native, recover=args.recover, extended=args.extended_input or args.gamepad is not None, controller_index=args.gamepad,audio_player=audio_player)
             finally:
@@ -434,6 +448,7 @@ def main():
     parser.add_argument('--relay-config',help='Private role-specific relay config; never share')
     parser.add_argument('--relay-mode',choices=['direct','auto','relay-only'],default='direct')
     parser.add_argument('--recover', action='store_true', help='Opt-in recovery with a 30-second reconnect window; enable on both endpoints')
+    parser.add_argument('--av-sync',action='store_true',help='Experimental shared timestamp timeline; enable on both host and SDL control viewer')
     parser.add_argument('--audio', action='store_true', help='Opt-in Opus audio on recoverable view/control sessions')
     parser.add_argument('--allow-audio-capture', action='store_true')
     parser.add_argument('--audio-source', choices=['synthetic','system'], default='synthetic')
@@ -464,6 +479,8 @@ def main():
         return
     if args.serve and args.view:
         parser.error('Choose only one of --serve or --view')
+    if args.av_sync and (not args.audio or not args.recover or not (args.serve or args.view)):
+        parser.error('Timestamped A/V requires audio and recoverable streaming')
     if args.serve:
         if args.source == 'screen' and not args.allow_screen_capture:
             parser.error('Screen capture requires explicit --allow-screen-capture')
