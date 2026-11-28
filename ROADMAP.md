@@ -1,0 +1,23 @@
+# Product contract and acceptance gates
+
+| Area | Initial state | Release gate |
+|---|---|---|
+| Browser screen viewing | implemented, device verification pending | two separate devices, consent, media/audio where supported |
+| Adaptation | browser policy + independent Rust controller | loss, jitter, bandwidth and recovery simulation; real packet impairment |
+| Windows native host | planned | DXGI/WGC capture, NVENC/AMF/QSV, native input with permission |
+| Native transport | planned | encrypted QUIC datagrams, control streams, FEC, migration, pacing, bounded queues |
+| Native clients | planned | Windows, macOS, Linux, Android, iOS/iPadOS, Steam Deck, TV, Raspberry Pi where supported |
+| Codec pipeline | planned | AV1/HEVC/H264 negotiation, Opus, GPU zero-copy, D3D/Vulkan/Metal |
+| Connectivity | planned | authenticated signaling, Supabase accounts, trusted devices, encrypted relay, self-hosting, NAT traversal |
+| Desktop | planned | unattended access with consent, wake, multi/virtual monitors, files, clipboard, print, USB, mic/camera, privacy, app sharing, reboot |
+| Gaming | planned | guests, controller remap/haptics, wheels/HOTAS, touch/gyro, HDR/VRR, upscaling, rooms, game library, chat, spectators |
+| Creative | planned | 4:4:4, 10-bit/HDR, tablet pressure/tilt, crisp text, recording, annotations, collaboration |
+| Distribution | planned | Tauri/Svelte native shell, portable signed releases, GitHub Actions, rollback, no mandatory subscription for core features |
+
+Targets, not achieved metrics: 3–7 ms added LAN latency on compatible hardware, up to 8K/240 FPS separately where supported, idle native client under 100 MB excluding GPU, basic desktop usability at 0.5 Mbps, recovery under 1 second after network returns where feasible.
+
+Benchmark identical hardware, resolution, fidelity, codecs where possible, and network conditions against Parsec, Moonlight/Sunshine and RustDesk. Record p50/p95/p99 glass-to-glass and input-to-display latency, frame pacing, freezes, recovery, bitrate, RAM, CPU/GPU, power and quality. Test 0/1/3/5/10/20% loss, burst loss, jitter, bandwidth changes, path migration and relay. Never label a feature verified until its acceptance test passes.
+
+Security: device keys, MFA, revocable grants, visible access indicator, default-deny remote input/file/clipboard permissions, signed updates, threat model, no public exposure of unprotected host services. Relay must not decrypt media. Browser pairing is not a substitute for authenticated device identities.
+
+Free core: personal access, gaming, LAN/P2P, monitors, virtual displays, file transfers, self-hosted relays, customization; optional paid managed infrastructure/enterprise.

@@ -1,9 +1,12 @@
 # Confluence
 
-Next-generation low-latency remote computing, gaming and collaboration.
+Low-latency remote computing, gaming and collaboration.
 
-**Status: experimental development, not a production Parsec replacement.**
+## First milestone (experimental)
+The browser client shares a screen or window using WebRTC with explicit consent. Manual offer/answer pairing needs a trusted out-of-band channel; no account or signaling server is needed. DTLS-SRTP encrypts media. No public STUN or TURN service is configured by default; Internet connections may fail behind NAT. Remote OS input is not implemented yet.
 
-The initial browser milestone is consent-based WebRTC screen/audio viewing with manual offer/answer pairing and adaptive streaming. Native remote input, unattended access, QUIC, relay infrastructure and hardware pipeline are separate milestones. No performance superiority is claimed before controlled comparative measurements.
+Run `python -m http.server 8000 --directory web` and open http://localhost:8000 on the two machines (each machine can serve its own local copy), or use an HTTPS static host. Capture requires a secure context and browser support. Host selects Start sharing, sends the offer to the viewer, viewer pastes it and creates an answer, host pastes answer. Verify peer identity through your trusted exchange channel. Stop ends capture. Never post pairing data publicly.
 
-See `ROADMAP.md` for acceptance criteria and `web/` for the browser client.
+Run `cargo test` for the independent Rust adaptation controller and `node --test web/adaptive.test.mjs` for browser policy tests.
+
+See ROADMAP.md for planned features and verification gates. No superiority over Parsec is claimed until comparative benchmarks pass. This is not yet a native remote-control app.
