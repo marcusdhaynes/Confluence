@@ -9,7 +9,7 @@ use tokio::time::timeout;
 
 use rand::RngCore;
 use sha2::{Digest, Sha256};
-use std::{fs::{File, OpenOptions}, io::{BufReader, Write}, net::SocketAddr};
+use std::{fs::{File, OpenOptions}, io::{BufReader, Write}};
 use rustls::pki_types::PrivateKeyDer;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -67,7 +67,7 @@ async fn remote_host(bind:&str,cert_path:&str,key_path:&str,drop_first:bool)->Re
  eprintln!("LISTENING {}",endpoint.local_addr()?);eprintln!("CERTIFICATE {cert_path}");eprintln!("PAIRING TOKEN {token_hex}");
  let incoming=endpoint.accept().await.context("QUIC endpoint closed")?;
  let connection=timeout(Duration::from_secs(60),incoming).await.context("connection timed out")??;
- if let Err(error)=authenticate_host(&connection,&token).await{connection.close(1u32.into(),b"pairing rejected");return Err(error);}
+ if let Err(error)=authenticate_host(&connection,token_hex.as_bytes()).await{connection.close(1u32.into(),b"pairing rejected");return Err(error);}
  eprintln!("CONNECTED {}",connection.remote_address());
  let max=connection.max_datagram_size().context("QUIC datagrams unavailable")?;
  let mut input=tokio::io::stdin();let mut frame_id=1u64;
