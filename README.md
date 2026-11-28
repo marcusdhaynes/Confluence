@@ -18,3 +18,7 @@ See `native/README.md` for the experimental encrypted QUIC host/view commands. T
 
 ## Direct native viewing prototype
 See `native/README.md` for the experimental encrypted QUIC host/view commands. This build does not yet include remote input, audio, relays, NAT traversal or production GPU encoding.
+
+
+## Publish the browser preview
+In repository Settings → Pages, set the build and deployment source to **GitHub Actions**. The workflow then deploys the `web/` directory to `https://marcusdhaynes.github.io/Confluence/`. The workflow cannot enable Pages automatically when the GitHub Actions token lacks repository Pages-administration permission.
