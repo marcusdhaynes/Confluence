@@ -7,6 +7,118 @@ use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
 use std::{net::{Ipv4Addr,SocketAddr},sync::Arc,time::{Duration,Instant}};
 use tokio::time::timeout;
 
+use rand::RngCore;
+use sha2::{Digest, Sha256};
+use std::{fs::{File, OpenOptions}, io::{BufReader, Write}, net::SocketAddr};
+use rustls::pki_types::PrivateKeyDer;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+fn write_new(path:&str,data:&[u8],secret:bool)->Result<()>{
+ let mut o=OpenOptions::new();o.write(true).create_new(true);
+ #[cfg(unix)]{use std::os::unix::fs::OpenOptionsExt;o.mode(if secret{0o600}else{0o644});}
+ let mut f=o.open(path).with_context(||format!("cannot create {path}; refusing to overwrite"))?;
+ f.write_all(data)?;f.sync_all()?;Ok(())
+}
+fn generate_identity(cert_path:&str,key_path:&str)->Result<()>{
+ ensure!(cert_path!=key_path,"certificate and private key paths must differ");
+ let generated=rcgen::generate_simple_self_signed(vec!["confluence-host".into()])?;
+ let cert=generated.cert.pem();let key=generated.key_pair.serialize_pem();
+ write_new(key_path,key.as_bytes(),true)?;write_new(cert_path,cert.as_bytes(),false)?;
+ let digest=Sha256::digest(generated.cert.der().as_ref());
+ let fingerprint=digest.iter().map(|b|format!("{b:02X}")).collect::<Vec<_>>().join(":");
+ println!("Identity created. SHA-256 certificate fingerprint: {fingerprint}");
+ println!("Keep {key_path} private. Copy {cert_path} to the viewer through a trusted channel.");Ok(())
+}
+fn load_certs(path:&str)->Result<Vec<CertificateDer<'static>>>{
+ let mut r=BufReader::new(File::open(path)?);
+ let certs=rustls_pemfile::certs(&mut r).collect::<std::result::Result<Vec<_>,_>>()?;
+ ensure!(!certs.is_empty(),"certificate file contains no PEM certificates");Ok(certs)
+}
+fn load_key(path:&str)->Result<PrivateKeyDer<'static>>{
+ let mut r=BufReader::new(File::open(path)?);
+ rustls_pemfile::private_key(&mut r)?.context("private key PEM not found")
+}
+fn constant_time_eq(a:&[u8],b:&[u8])->bool{
+ if a.len()!=b.len(){return false;}a.iter().zip(b).fold(0u8,|d,(x,y)|d|(x^y))==0
+}
+async fn authenticate_host(c:&quinn::Connection,token:&[u8])->Result<()>{
+ let (mut send,mut recv)=timeout(Duration::from_secs(10),c.accept_bi()).await.context("client did not open control stream")??;
+ let request=timeout(Duration::from_secs(10),recv.read_to_end(256)).await.context("authentication timed out")??;
+ let prefix=b"CONFLUENCE/1:";
+ ensure!(request.starts_with(prefix),"unsupported client protocol");
+ ensure!(constant_time_eq(&request[prefix.len()..],token),"invalid pairing token");
+ send.write_all(b"OK/1").await?;send.finish()?;Ok(())
+}
+async fn authenticate_viewer(c:&quinn::Connection,token:&[u8])->Result<()>{
+ ensure!(token.len()==64&&token.iter().all(|b|b.is_ascii_hexdigit()),"CONFLUENCE_TOKEN must be a 64-character hex token");
+ let (mut send,mut recv)=timeout(Duration::from_secs(10),c.open_bi()).await.context("cannot open control stream")??;
+ let mut request=b"CONFLUENCE/1:".to_vec();request.extend_from_slice(token);
+ send.write_all(&request).await?;send.finish()?;
+ let response=timeout(Duration::from_secs(10),recv.read_to_end(32)).await.context("host authentication timed out")??;
+ ensure!(response==b"OK/1","host rejected pairing token");Ok(())
+}
+async fn remote_host(bind:&str,cert_path:&str,key_path:&str,drop_first:bool)->Result<()>{
+ let certs=load_certs(cert_path)?;let key=load_key(key_path)?;
+ let config=ServerConfig::with_single_cert(certs,key)?;
+ let address:SocketAddr=bind.parse().context("invalid --bind address")?;
+ let endpoint=Endpoint::server(config,address)?;
+ let mut token=[0u8;32];let mut rng=rand::rngs::OsRng;rng.fill_bytes(&mut token);
+ let token_hex=token.iter().map(|b|format!("{b:02x}")).collect::<String>();
+ eprintln!("LISTENING {}",endpoint.local_addr()?);eprintln!("CERTIFICATE {cert_path}");eprintln!("PAIRING TOKEN {token_hex}");
+ let incoming=endpoint.accept().await.context("QUIC endpoint closed")?;
+ let connection=timeout(Duration::from_secs(60),incoming).await.context("connection timed out")??;
+ if let Err(error)=authenticate_host(&connection,&token).await{connection.close(1u32.into(),b"pairing rejected");return Err(error);}
+ eprintln!("CONNECTED {}",connection.remote_address());
+ let max=connection.max_datagram_size().context("QUIC datagrams unavailable")?;
+ let mut input=tokio::io::stdin();let mut frame_id=1u64;
+ loop{
+  let mut prefix=[0u8;4];if input.read(&mut prefix[..1]).await?==0{break;}
+  input.read_exact(&mut prefix[1..]).await?;
+  let size=u32::from_be_bytes(prefix) as usize;
+  ensure!(size>0&&size<=confluence_engine::packet::MAX_FRAME,"invalid frame size");
+  let mut frame=vec![0u8;size];input.read_exact(&mut frame).await?;
+  let packets=fragment(frame_id,&frame,true).map_err(|e|anyhow::anyhow!("packetization: {e:?}"))?;
+  for packet in packets{
+   if drop_first&&packet.index==0{continue;}
+   let encoded=packet.encode().map_err(|e|anyhow::anyhow!("packet encoding: {e:?}"))?;
+   ensure!(encoded.len()<=max,"path MTU does not support configured datagram shard size");
+   connection.send_datagram(Bytes::from(encoded))?;
+  }
+  frame_id=frame_id.checked_add(1).context("frame sequence exhausted")?;
+ }
+ connection.close(0u32.into(),b"host stopped");endpoint.wait_idle().await;Ok(())
+}
+async fn remote_view(address:&str,cert_path:&str)->Result<()>{
+ let certs=load_certs(cert_path)?;let mut roots=rustls::RootCertStore::empty();
+ for cert in certs{roots.add(cert)?;}
+ let config=ClientConfig::with_root_certificates(Arc::new(roots))?;
+ let bind:SocketAddr="0.0.0.0:0".parse()?;let mut endpoint=Endpoint::client(bind)?;
+ endpoint.set_default_client_config(config);
+ let remote:SocketAddr=address.parse().context("invalid --address; use IP:port")?;
+ let connection=timeout(Duration::from_secs(30),endpoint.connect(remote,"confluence-host")?.await).await.context("connection timed out")??;
+ let token=std::env::var("CONFLUENCE_TOKEN").context("set CONFLUENCE_TOKEN to the host pairing token")?;
+ authenticate_viewer(&connection,token.as_bytes()).await?;
+ eprintln!("CONNECTED securely to {}",connection.remote_address());
+ let mut assembler=Assembler::new(250);let start=Instant::now();let mut output=tokio::io::stdout();
+ loop{
+  let datagram=match connection.read_datagram().await{Ok(d)=>d,Err(_)=>break};
+  let packet=match Packet::decode(&datagram){Ok(p)=>p,Err(_)=>continue};
+  let now=start.elapsed().as_millis().min(u64::MAX as u128) as u64;
+  match assembler.push(packet,now){
+   Ok(Some(frame))=>{let size=u32::try_from(frame.len()).context("frame too large")?;output.write_all(&size.to_be_bytes()).await?;output.write_all(&frame).await?;output.flush().await?;}
+   Ok(None)=>{},
+   Err(confluence_engine::packet::PacketError::Expired)=>{},
+   Err(error)=>eprintln!("Discarded malformed frame packet: {error:?}"),
+  }
+ }
+ connection.close(0u32.into(),b"viewer stopped");endpoint.wait_idle().await;Ok(())
+}
+fn flag_value(args:&[String],name:&str)->Result<String>{
+ let i=args.iter().position(|x|x==name).with_context(||format!("missing {name}"))?;
+ args.get(i+1).cloned().with_context(||format!("missing value after {name}"))
+}
+
+
 fn endpoints()->Result<(Endpoint,Endpoint)>{
     let generated=rcgen::generate_simple_self_signed(vec!["localhost".into()])?;
     let cert:CertificateDer<'static>=generated.cert.der().clone();
@@ -76,7 +188,14 @@ async fn probe()->Result<()>{
     Ok(())
 }
 #[tokio::main]
-async fn main()->Result<()>{if std::env::args().nth(1).as_deref()==Some("--media"){return media_session().await;}timeout(Duration::from_secs(15),probe()).await.context("diagnostic timed out")??;Ok(())}
+async fn main()->Result<()>{
+ let args=std::env::args().skip(1).collect::<Vec<_>>();
+ if args.iter().any(|x|x=="--generate-identity"){return generate_identity(&flag_value(&args,"--cert")?,&flag_value(&args,"--key")?);}
+ if args.iter().any(|x|x=="--host"){return remote_host(&flag_value(&args,"--bind")?,&flag_value(&args,"--cert")?,&flag_value(&args,"--key")?,args.iter().any(|x|x=="--drop-first-shard")).await;}
+ if args.iter().any(|x|x=="--view"){return remote_view(&flag_value(&args,"--address")?,&flag_value(&args,"--trust-cert")?).await;}
+ if args.iter().any(|x|x=="--media"){return media_session().await;}
+ timeout(Duration::from_secs(15),probe()).await.context("diagnostic timed out")??;Ok(())
+}
 #[cfg(test)]
 mod tests{
     #[tokio::test]
