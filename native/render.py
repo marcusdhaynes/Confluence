@@ -24,13 +24,13 @@ def command(renderer,fmt,fps=60,hwdec='auto-safe',fullscreen=False,headless=Fals
                 '-probesize','32768','-analyzeduration','0','-f',fmt,'-i','pipe:0',
                 '-an','-framedrop','-window_title','Confluence']+(['-fs'] if fullscreen else [])
     return ['mpv','--no-config','--load-scripts=no','--profile=low-latency',
-            '--vo='+('null' if headless else 'gpu' if renderer=='gpu' else 'gpu'),
+            '--vo='+('null' if headless else 'gpu'),
             '--hwdec='+('no' if renderer=='software' or headless else hwdec),
             '--hwdec-software-fallback=yes','--no-audio','--no-sub','--no-osc',
             '--no-terminal','--input-default-bindings=yes','--cache=no',
             '--demuxer=lavf','--demuxer-lavf-format='+FORMATS[fmt],
             '--demuxer-lavf-probesize=32768','--demuxer-lavf-analyzeduration=0.1',
-            '--demuxer-lavf-o-add=framerate='+str(fps),
+            '--demuxer-lavf-o=framerate='+str(fps),
             '--framedrop=vo','--title=Confluence']+(['--fullscreen'] if fullscreen else [])+['--','-']
 
 def choose(request,which=shutil.which):
@@ -66,7 +66,10 @@ class Renderer:
         self.spawn=spawn;self.clock=clock;self.mail=Mailbox();self.done=threading.Event()
         self.error=None;self.closed=False;self.proc=None;self.written=0;self.started=clock()
         self.lock=threading.Lock();self.last_progress=clock();self.writing=False
-        self._launch(renderer)
+        try:self._launch(renderer)
+        except OSError:
+            if renderer=='legacy' or not shutil.which('ffplay'):raise
+            self._launch('legacy')
         self.thread=threading.Thread(target=self._write,daemon=True);self.thread.start()
     def _launch(self,mode):
         self.proc=self.spawn(command(mode,self.fmt,self.fps,self.hwdec,self.fullscreen),
@@ -104,6 +107,7 @@ class Renderer:
         if code==0:return False  # user closed player
         stop_process(self.proc)
         if self.proc.stdin:self.proc.stdin.close()
+        if self.done.is_set():return False
         # mpv handles decoder failure internally. If the GPU output itself
         # fails, use the proven ffplay path on a fresh independent frame.
         if self.renderer!='legacy' and shutil.which('ffplay'):

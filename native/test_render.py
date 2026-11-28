@@ -1,4 +1,5 @@
-import io
+import pathlib
+import tempfile
 import shutil
 import subprocess
 import unittest
@@ -33,12 +34,12 @@ class RenderTests(unittest.TestCase):
             cmd[-3:-3]=['-frames:v','4']
             raw=subprocess.run(cmd,check=True,capture_output=True,timeout=15).stdout
             cmd=command('software',fmt,30,headless=True)
-            # Four output frames must be decoded. stdout frame count is parsed
-            # from a player-local status, not from the untrusted input.
-            cmd=[x for x in cmd if x!='--no-terminal']
-            cmd[-2:-2]=['--frames=4','--term-status-msg=CONFLUENCE_FRAME:${estimated-frame-number}']
-            result=subprocess.run(cmd,input=raw,capture_output=True,timeout=20)
-            self.assertEqual(result.returncode,0,result.stderr.decode(errors='replace'))
-            self.assertIn(b'CONFLUENCE_FRAME:',result.stdout+result.stderr)
+            with tempfile.TemporaryDirectory() as td:
+                cmd=[x for x in cmd if x not in ('--vo=null','--framedrop=vo')]
+                cmd[-2:-2]=['--vo=image','--vo-image-format=png','--vo-image-outdir='+td,
+                            '--untimed','--framedrop=no','--frames=4']
+                result=subprocess.run(cmd,input=raw,capture_output=True,timeout=20)
+                self.assertEqual(result.returncode,0,result.stderr.decode(errors='replace'))
+                self.assertEqual(len(list(pathlib.Path(td).glob('*.png'))),4)
 
 if __name__=='__main__':unittest.main()
