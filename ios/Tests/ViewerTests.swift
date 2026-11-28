@@ -95,6 +95,23 @@ final class ViewerTests:XCTestCase {
         pipe.gate(true);pipe.capture(pixel);XCTAssertNotNil(pipe.poll());XCTAssertNil(pipe.poll())
         pipe.stop();pipe.gate(true);pipe.capture(pixel);XCTAssertNil(pipe.poll())
     }
+    func testBroadcastPreparationConsumedOnceAndExpires() throws{
+        let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
+        try FileManager.default.createDirectory(at:root,withIntermediateDirectories:false);defer{try? FileManager.default.removeItem(at:root)}
+        let (viewer,_)=try DeviceIdentity.load()
+        let c=root.appendingPathComponent("host.der"),k=root.appendingPathComponent("host.key")
+        XCTAssertEqual(cf_ios_generate(c.path,k.path),0)
+        let cert=try Data(contentsOf:c),key=try Data(contentsOf:k)
+        let config=BroadcastConfig(bind:"192.168.1.2:45455",certificate:cert,privateKey:key,viewer:viewer,token:try BroadcastConfig.randomToken(),created:Date().timeIntervalSince1970)
+        try config.stage(root)
+        let claimed=try BroadcastConfig.consume(root)
+        XCTAssertEqual(claimed.token,config.token);XCTAssertEqual(claimed.certificate,cert)
+        XCTAssertThrowsError(try BroadcastConfig.consume(root))
+        try config.stage(root)
+        XCTAssertThrowsError(try BroadcastConfig.consume(root,now:config.created+91))
+        XCTAssertFalse(FileManager.default.fileExists(atPath:BroadcastConfig.pending(root).path))
+        XCTAssertFalse(BroadcastConfig.endpoint("8.8.8.8:443"));XCTAssertFalse(BroadcastConfig.endpoint("192.168.01.2:443"))
+    }
     func testLatestFrameAndStop() {
         let s=Session();let expectation=expectation(description:"Image delivered")
         s.publish={ _ in expectation.fulfill();s.stop() }

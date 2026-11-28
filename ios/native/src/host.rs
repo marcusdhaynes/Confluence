@@ -60,12 +60,16 @@ async fn deny_input(c:Connection){
         }
     }
 }
-async fn serve(cb:&HostCallbacks,bind:String,cert:Vec<u8>,key:Vec<u8>,viewer:Vec<u8>)->Result<()>{
+async fn serve(cb:&HostCallbacks,bind:String,cert:Vec<u8>,key:Vec<u8>,viewer:Vec<u8>,prepared:Option<String>)->Result<()>{
     let addr:SocketAddr=bind.parse()?;ensure!(addr.is_ipv4()&&!addr.ip().is_unspecified()&&!addr.ip().is_multicast(),"Explicit IPv4 required");
     let pin=CertificateDer::from(viewer);
     let endpoint=Endpoint::server(server(cert,key,&pin)?,addr)?;
-    let mut random=[0u8;32];SystemRandom::new().fill(&mut random).map_err(|_|anyhow::anyhow!("Random generation failed"))?;
-    let token=random.iter().map(|b|format!("{b:02x}")).collect::<String>();
+    let token=if let Some(token)=prepared{
+        ensure!(token.len()==64&&token.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b)),"Invalid prepared token");token
+    }else{
+        let mut random=[0u8;32];SystemRandom::new().fill(&mut random).map_err(|_|anyhow::anyhow!("Random generation failed"))?;
+        random.iter().map(|b|format!("{b:02x}")).collect::<String>()
+    };
     cb.ready(&endpoint.local_addr()?.to_string(),&token);
     let mut frame=vec![0u8;MAX_FRAME];
     let started=Instant::now();let mut deadline=Instant::now()+Duration::from_secs(60);
@@ -111,14 +115,15 @@ async fn serve(cb:&HostCallbacks,bind:String,cert:Vec<u8>,key:Vec<u8>,viewer:Vec
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn cf_ios_host(bind:*const c_char,cert:*const u8,cn:usize,key:*const u8,kn:usize,viewer:*const u8,vn:usize,callbacks:*const HostCallbacks)->i32{
+pub unsafe extern "C" fn cf_ios_host(bind:*const c_char,cert:*const u8,cn:usize,key:*const u8,kn:usize,viewer:*const u8,vn:usize,prepared:*const c_char,callbacks:*const HostCallbacks)->i32{
     if callbacks.is_null(){return 1;}
     let cb=&*callbacks;
     let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||->Result<()>{
         let bind=super::string(bind)?;
         let cert=super::bytes(cert,cn)?;let key=super::bytes(key,kn)?;let viewer=super::bytes(viewer,vn)?;
         let rt=tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-        rt.block_on(serve(cb,bind,cert,key,viewer))
+        let token=if prepared.is_null(){None}else{Some(super::string(prepared)?)};
+        rt.block_on(serve(cb,bind,cert,key,viewer,token))
     }));
     match result{Ok(Ok(()))=>{cb.status("Hosting stopped");0},_=>{cb.status("Hosting ended; check network and approved identity");1}}
 }
@@ -146,10 +151,10 @@ mod tests{
         let (tx,rx)=mpsc::channel();let fixture=Arc::new(Fixture{stop:AtomicBool::new(false),ready:tx});let worker=fixture.clone();
         let thread=std::thread::spawn(move||{
             let cb=HostCallbacks{context:Arc::as_ptr(&worker) as *mut c_void,stopped,poll_frame:poll,ready,status};
-            tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(serve(&cb,"127.0.0.1:0".into(),hc,hk,approved))
+            tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(serve(&cb,"127.0.0.1:0".into(),hc,hk,approved,Some("ab".repeat(32))))
         });
         let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||{
-            let (addr,token)=rx.recv_timeout(Duration::from_secs(10)).unwrap();
+            let (addr,token)=rx.recv_timeout(Duration::from_secs(10)).unwrap();assert_eq!(token,"ab".repeat(32));
             let rt=tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
             rt.block_on(async{
                 let mut ep=Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();

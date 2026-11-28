@@ -33,6 +33,14 @@ jobs:
           xcrun simctl boot "$UDID" || true
           xcrun simctl bootstatus "$UDID" -b
           xcodebuild -project ios/Confluence.xcodeproj -scheme Confluence -configuration Debug -destination "id=$UDID" -derivedDataPath ios/build-sim -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO test
+      - name: Verify embedded ReplayKit extension
+        run: |
+          for APP in ios/build-device/Build/Products/Release-iphoneos/Confluence.app ios/build-sim/Build/Products/Debug-iphonesimulator/Confluence.app; do
+            EXT="$APP/PlugIns/ConfluenceBroadcast.appex"
+            test -f "$EXT/ConfluenceBroadcast"
+            /usr/libexec/PlistBuddy -c 'Print :NSExtension:NSExtensionPointIdentifier' "$EXT/Info.plist" | grep -Fx com.apple.broadcast-services-upload
+            /usr/libexec/PlistBuddy -c 'Print :NSExtension:RPBroadcastProcessMode' "$EXT/Info.plist" | grep -Fx RPBroadcastProcessModeSampleBuffer
+          done
       - name: Package unsigned previews
         run: |
           mkdir -p ios/out

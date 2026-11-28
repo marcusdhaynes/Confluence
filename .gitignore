@@ -26,3 +26,7 @@ __pycache__/
 /ios/build-device/
 /ios/build-sim/
 /ios/out/
+
+/ios/Broadcast/Info.plist
+/ios/App/Confluence.entitlements
+/ios/Broadcast/ConfluenceBroadcast.entitlements

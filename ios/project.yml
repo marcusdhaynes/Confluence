@@ -14,6 +14,14 @@ targets:
     platform: iOS
     sources:
       - path: App
+      - path: Shared
+    dependencies:
+      - target: ConfluenceBroadcast
+        embed: true
+    entitlements:
+      path: App/Confluence.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.somniel.confluence]
     info:
       path: App/Info.plist
       properties:
@@ -26,6 +34,35 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.somniel.confluence.ios
         TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_OBJC_BRIDGING_HEADER: App/Bridge.h
+        "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]": "$(SRCROOT)/native/target/aarch64-apple-ios-sim/release"
+        "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]": "$(SRCROOT)/native/target/aarch64-apple-ios/release"
+        OTHER_LDFLAGS: ["-lconfluence_ios","-framework","Security","-framework","SystemConfiguration"]
+  ConfluenceBroadcast:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Broadcast
+      - path: Shared
+    info:
+      path: Broadcast/Info.plist
+      properties:
+        CFBundleDisplayName: Confluence Broadcast
+        NSLocalNetworkUsageDescription: Share your screen with the explicitly approved Confluence viewer.
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.broadcast-services-upload
+          NSExtensionPrincipalClass: "$(PRODUCT_MODULE_NAME).SampleHandler"
+          RPBroadcastProcessMode: RPBroadcastProcessModeSampleBuffer
+    entitlements:
+      path: Broadcast/ConfluenceBroadcast.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.somniel.confluence]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.somniel.confluence.ios.broadcast
+        TARGETED_DEVICE_FAMILY: "1,2"
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
         SWIFT_OBJC_BRIDGING_HEADER: App/Bridge.h
         "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]": "$(SRCROOT)/native/target/aarch64-apple-ios-sim/release"
         "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]": "$(SRCROOT)/native/target/aarch64-apple-ios/release"
