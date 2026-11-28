@@ -17,6 +17,7 @@ jobs:
       - run: python3 -m unittest discover -s native -p test_control.py -v
       - run: python3 -m unittest discover -s native -p test_pacing.py -v
       - run: python3 -m unittest discover -s native -p test_quality.py -v
+      - run: python3 -m unittest discover -s native -p test_cloud.py -v
       - run: python3 -m unittest discover -s native -p test_viewer.py -v
       - run: timeout 90 python3 -m unittest discover -s native -p test_render.py -v
       - run: cargo build --release --manifest-path native/Cargo.toml

@@ -11,6 +11,7 @@ pub fn pin(path:&str)->Result<CertificateDer<'static>>{
     ensure!(cert.as_ref().len()<=65536,"certificate exceeds 64 KiB");
     Ok(cert)
 }
+pub fn validate_public(path:&str)->Result<()>{let cert=pin(path)?;roots(&cert)?;Ok(())}
 fn roots(cert:&CertificateDer<'static>)->Result<Arc<RootCertStore>>{
     let mut store=RootCertStore::empty();
     store.add(cert.clone())?;

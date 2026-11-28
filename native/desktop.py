@@ -283,7 +283,7 @@ def main():
     ttk.Label(updates,text='Downloads are verified against GitHub SHA-256 checksums. They are not publisher-signed. The previous application is retained. Updates never run during a session.',wraplength=620).grid(row=2,column=0,columnspan=3,sticky='w',pady=8)
     def update_work(kind,fn):
         nonlocal update_busy
-        if update_busy or session.active() or identity_busy:return
+        if update_busy or session.active() or identity_busy or cloud_busy:return
         update_busy=True;update_status.set('Checking…' if kind=='check' else 'Downloading and testing preview…')
         def worker():
             try:update_events.put((kind,fn(),None))
@@ -326,6 +326,62 @@ def main():
     field(devices,2,'Viewer: own public certificate','viewer_cert',browse=True)
     field(devices,3,'Viewer: own private key','viewer_key',browse=True)
     ttk.Label(devices,text='Create a separate identity via Create New Host Identity on the other device, then use its public/private files here. Clear these fields to use legacy token-only viewer authorization.',wraplength=620).grid(row=4,column=0,columnspan=3,sticky='w',pady=8)
+    cloud_panel=panel('Cloud Devices')
+    from cloud import Account
+    cloud_account=Account();cloud_events=queue.Queue();cloud_busy=False;cloud_rows=[]
+    cloud_status=tk.StringVar(value='Sign in to list public certificates in your account.')
+    field(cloud_panel,0,'Account email','cloud_email')
+    field(cloud_panel,1,'Password','cloud_password',secret=True)
+    field(cloud_panel,2,'Register local identity as','cloud_name')
+    field(cloud_panel,3,'Registered identity source','cloud_source','Host',('Host','Viewer'))
+    ttk.Label(cloud_panel,textvariable=cloud_status,wraplength=620).grid(row=4,column=0,columnspan=3,sticky='w',pady=8)
+    cloud_list=tk.Listbox(cloud_panel,height=5,bg='#25384b',fg='#e8f1f7',exportselection=False)
+    cloud_list.grid(row=5,column=0,columnspan=3,sticky='ew')
+    def cloud_work(kind,fn):
+        nonlocal cloud_busy
+        if cloud_busy or session.active() or identity_busy or update_busy:return
+        cloud_busy=True;cloud_status.set('Working…')
+        def worker():
+            try:cloud_events.put((kind,fn(),None))
+            except Exception as e:cloud_events.put((kind,None,str(e)))
+        threading.Thread(target=worker,daemon=True).start()
+    def cloud_login():
+        email=get('cloud_email');password=get('cloud_password');vars['cloud_password'].set('')
+        def work():
+            cloud_account.signin(email,password);return cloud_account.list()
+        cloud_work('list',work)
+    def cloud_register():
+        name=get('cloud_name');source=get('cloud_source')
+        cert=get('h_cert') if source=='Host' else get('viewer_cert')
+        key=get('h_key') if source=='Host' else get('viewer_key')
+        try:native=existing(get('native'),'Native executable');cert=existing(cert,'Public certificate');key=existing(key,'Private key')
+        except ValueError as e:messagebox.showerror('Register identity',str(e),parent=root);return
+        if not messagebox.askyesno('Register public certificate','Upload only this public certificate to your account? The private key stays local. Registration is not server-side proof of ownership.',parent=root):return
+        def work():
+            cloud_account.register(name,cert,key,native);return cloud_account.list()
+        cloud_work('list',work)
+    def cloud_selection():
+        selected=cloud_list.curselection()
+        if not selected:return None
+        return cloud_rows[selected[0]]
+    def cloud_export(target):
+        row=cloud_selection()
+        if row is None:return
+        if not messagebox.askyesno('Approve device certificate','Confirm this fingerprint through an independent trusted channel before using it:\n\n'+row['public_key_fingerprint']+'\n\nThe certificate will be pinned locally. Cloud revocation does not invalidate previously downloaded pins.',parent=root):return
+        path=filedialog.asksaveasfilename(parent=root,defaultextension='.der',initialfile='approved-device.der')
+        if not path:return
+        try:native=existing(get('native'),'Native executable')
+        except ValueError as e:messagebox.showerror('Export',str(e),parent=root);return
+        cloud_work(target,lambda:cloud_account.export(row,path,native))
+    def cloud_revoke():
+        row=cloud_selection()
+        if row and messagebox.askyesno('Revoke device','Remove this device from cloud discovery? Previously downloaded certificates and active sessions are not remotely revoked.',parent=root):
+            def work():
+                cloud_account.revoke(row);return cloud_account.list()
+            cloud_work('list',work)
+    cloud_buttons=[]
+    for r,c,label,fn,need in [(6,0,'Sign In',cloud_login,False),(6,1,'Sign Out',lambda:cloud_work('logout',cloud_account.signout),True),(7,0,'Register Local Identity',cloud_register,True),(7,1,'Refresh',lambda:cloud_work('list',cloud_account.list),True),(8,0,'Use as Trusted Host',lambda:cloud_export('v_cert'),True),(8,1,'Use as Approved Viewer',lambda:cloud_export('trust_viewer_cert'),True),(9,0,'Revoke Selected Device',cloud_revoke,True)]:
+        button=ttk.Button(cloud_panel,text=label,command=fn);button.grid(row=r,column=c,sticky='ew',padx=3,pady=3);cloud_buttons.append((button,need))
     diagnostics=panel('Diagnostics')
     log=tk.Text(diagnostics,height=16,bg='#101a26',fg='#c4e1ef',wrap='word',state='disabled');log.grid(row=0,column=0,columnspan=3,sticky='nsew')
     diagnostics.rowconfigure(0,weight=1)
@@ -378,12 +434,25 @@ def main():
     token_button=ttk.Button(footer,text='Copy Host Token',command=copy_token);token_button.pack(side='right',padx=5)
     def close():
         nonlocal closing
+        if cloud_busy:messagebox.showinfo('Account request','Finish the account operation before closing.',parent=root);return
+        cloud_account.clear()
         if update_busy:messagebox.showinfo('Preview update','Finish the update operation before closing.',parent=root);return
         if identity_busy:messagebox.showinfo('Identity creation','Finish identity generation before closing.',parent=root);return
         closing=True;session.request_stop()
         if not session.active():root.destroy()
     def tick():
-        nonlocal identity_busy,update_busy,candidate,staged
+        nonlocal identity_busy,update_busy,candidate,staged,cloud_busy,cloud_rows
+        try:
+            kind,value,error=cloud_events.get_nowait();cloud_busy=False
+            if error:cloud_status.set('Account operation failed: '+error)
+            elif kind=='list':
+                cloud_rows=value;cloud_list.delete(0,'end')
+                for row in cloud_rows:cloud_list.insert('end',row['display_name']+' · '+row['public_key_fingerprint'][:16])
+                cloud_status.set(str(len(cloud_rows))+' active public certificates. Private-key proof occurs during mutual TLS.')
+            elif kind=='logout':cloud_status.set('Signed out.')
+            else:vars[kind].set(value);cloud_status.set('Public certificate pinned locally. Connection still requires pairing and explicit approval.')
+            if not cloud_account.signed_in:cloud_rows=[];cloud_list.delete(0,'end')
+        except queue.Empty:pass
         try:
             kind,value,error=update_events.get_nowait();update_busy=False
             if error:update_status.set('Update failed: '+error)
@@ -406,8 +475,9 @@ def main():
             code,forced=result;host_token.set('');status.set('Session ended'+(' · forced shutdown; verify host input released' if forced else ' · code '+str(code)))
             append(status.get())
         active=session.active()
-        for button in (host_button,viewer_button,make_identity):button.configure(state='disabled' if active or identity_busy or update_busy or closing else 'normal')
-        available=FROZEN and not active and not update_busy and not identity_busy and not closing
+        for button in (host_button,viewer_button,make_identity):button.configure(state='disabled' if active or identity_busy or update_busy or cloud_busy or closing else 'normal')
+        for button,need in cloud_buttons:button.configure(state='normal' if not (active or cloud_busy or identity_busy or update_busy or closing) and cloud_account.signed_in==need else 'disabled')
+        available=FROZEN and not active and not update_busy and not identity_busy and not cloud_busy and not closing
         for button in (check_button,rollback_button):button.configure(state='normal' if available else 'disabled')
         install_button.configure(state='normal' if available and candidate else 'disabled')
         launch_button.configure(state='normal' if available and staged else 'disabled')

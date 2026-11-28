@@ -243,6 +243,8 @@ async fn probe()->Result<()>{
 #[tokio::main]
 async fn main()->Result<()>{
  let args=std::env::args().skip(1).collect::<Vec<_>>();
+ if args.iter().any(|x|x=="--check-identity"){identity::server(&flag_value(&args,"--cert")?,&flag_value(&args,"--key")?,None)?;println!("IDENTITY OK");return Ok(());}
+ if args.iter().any(|x|x=="--check-public-cert"){identity::validate_public(&flag_value(&args,"--cert")?)?;println!("CERTIFICATE OK");return Ok(());}
  let trust_viewer=if args.iter().any(|x|x=="--trust-viewer-cert"){
   ensure!(args.iter().any(|x|x=="--host"),"--trust-viewer-cert requires --host");Some(flag_value(&args,"--trust-viewer-cert")?)
  }else{None};
