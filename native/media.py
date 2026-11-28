@@ -407,6 +407,15 @@ def play_stream(native, audio_lib=None, volume=100, renderer='legacy',fps=60,hwd
 
 def routed_session(args,mode):
     """Run an integrated local relay adapter, with explicit operator-provided credentials."""
+    service=getattr(args,'relay_service',None)
+    ticket=os.environ.pop('CONFLUENCE_RELAY_TICKET',None) if service else None
+    lifetime=7200
+    if service:
+        if args.relay_server or args.relay_config or not args.recover or not ticket:raise ValueError('Service mode requires a fresh role ticket and recovery; no manual relay config')
+        if mode=='host' and (not args.trust_viewer_cert or args.allow_input):raise ValueError('Allocated relay host requires approved viewer and no input')
+        if mode=='viewer' and (args.control or not args.viewer_cert or not args.viewer_key or args.relay_mode not in ('auto','relay-only')):raise ValueError('Allocated relay viewer requires mutual TLS and view-only mode')
+        from relay_client import redeem
+        args.relay_server,args.relay_config,lifetime=redeem(service,ticket,mode if mode=='host' else 'viewer')
     if not args.relay_server and not args.relay_config:
         if args.relay_mode!='direct':raise ValueError('Provide relay server and role-specific config')
         return serve(args) if mode=='host' else view(args)
@@ -421,7 +430,7 @@ def routed_session(args,mode):
     else:
         if args.relay_mode not in ('auto','relay-only') or args.control or not args.viewer_cert or not args.viewer_key:raise ValueError('Relay viewer requires view-only recovery and its own identity')
         target=None
-    with LocalAdapter(args.relay_server,args.relay_config,mode if mode=='host' else 'viewer',target,enable_punch=mode=='host' or args.relay_mode=='auto') as adapter:
+    with LocalAdapter(args.relay_server,args.relay_config,mode if mode=='host' else 'viewer',target,enable_punch=mode=='host' or args.relay_mode=='auto',lifetime=lifetime) as adapter:
         print('Relay adapter ready (operator-configured)',file=sys.stderr,flush=True)
         if mode=='viewer':
             args.relay_local=adapter.local_address
@@ -452,6 +461,7 @@ def main():
     parser.add_argument('--source', choices=['synthetic', 'screen'], default='synthetic')
     parser.add_argument('--allow-screen-capture', action='store_true')
     parser.add_argument('--allow-input', action='store_true', help='Explicitly allow the paired viewer to control this Windows screen host')
+    parser.add_argument('--relay-service',help='Trusted HTTPS allocation origin; ticket supplied via CONFLUENCE_RELAY_TICKET environment')
     parser.add_argument('--relay-server',help='Authorized self-hosted IPv4 relay host:port')
     parser.add_argument('--relay-config',help='Private role-specific relay config; never share')
     parser.add_argument('--relay-mode',choices=['direct','auto','relay-only'],default='direct')

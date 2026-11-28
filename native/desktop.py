@@ -84,6 +84,8 @@ class Options:
     relay_server:str=''
     relay_config:str=''
     relay_mode:str='direct'
+    relay_service:str=''
+    relay_ticket:str=''
 
 def build(o,mode,system=None,which=shutil.which):
     system=system or platform.system()
@@ -162,7 +164,15 @@ def build(o,mode,system=None,which=shutil.which):
             if o.audio and not which('ffplay'):raise ValueError('Audio playback requires FFplay.')
             cmd+=['--renderer',o.renderer,'--hwdec',o.hwdec]
             if o.fullscreen:cmd+=['--fullscreen']
-    if o.relay_server or o.relay_config or o.relay_mode!='direct':
+    if o.relay_service or o.relay_ticket:
+        from relay_client import origin,valid_token
+        origin(o.relay_service)
+        if not valid_token(o.relay_ticket) or o.relay_server or o.relay_config or not o.recover:raise ValueError('Use trusted service and a fresh role ticket, with recovery enabled.')
+        if mode=='host':
+            if not o.trust_viewer_cert or o.control or o.address.split(':')[0] not in ('0.0.0.0','127.0.0.1'):raise ValueError('Allocated relay host needs approved viewer, view-only and fixed local bind.')
+        elif o.control or not o.viewer_cert or not o.viewer_key or o.relay_mode not in ('auto','relay-only'):raise ValueError('Allocated relay viewer needs mutual TLS and view-only mode.')
+        cmd+=['--relay-service',o.relay_service,'--relay-mode',o.relay_mode];env['CONFLUENCE_RELAY_TICKET']=o.relay_ticket
+    elif o.relay_server or o.relay_config or o.relay_mode!='direct':
         if not o.relay_server or not o.relay_config or not o.recover:raise ValueError('Relay requires a server, private configuration and recovery.')
         from relay import read_config,key,address
         remote=address(o.relay_server)
@@ -462,6 +472,10 @@ def main(pi=False):
     field(routing,4,'Enable relay on host','host_relay_enabled',False,boolean=True)
     field(routing,5,'Viewer connection mode','relay_mode','direct',('direct','auto','relay-only'))
     ttk.Label(routing,text='Auto prefers direct QUIC, then tries the configured adapter. Fresh relay.py generate --punch keys enable authenticated peer rendezvous before relaying media. Both routes use the same pinned host/viewer identities and pairing token. Relay fallback currently supports view-only recovery, not remote control.',wraplength=620).grid(row=6,column=0,columnspan=3,sticky='w',pady=8)
+    field(routing,7,'Allocated relay HTTPS origin (optional)','relay_service')
+    field(routing,8,'Host one-time relay ticket','host_relay_ticket',secret=True)
+    field(routing,9,'Viewer one-time relay ticket','viewer_relay_ticket',secret=True)
+    ttk.Label(routing,text='With a trusted HTTPS origin, role tickets replace manual relay files. Enable host relay / select Auto or Relay only on viewer. Do not reuse tickets.',wraplength=620).grid(row=10,column=0,columnspan=3,sticky='w',pady=4)
     diagnostics=panel('Diagnostics')
     log=tk.Text(diagnostics,height=16,bg='#101a26',fg='#c4e1ef',wrap='word',state='disabled');log.grid(row=0,column=0,columnspan=3,sticky='nsew')
     diagnostics.rowconfigure(0,weight=1)
@@ -473,9 +487,13 @@ def main(pi=False):
     def options(mode):
         common=dict(native=get('native'),opus_library=get('opus_library'),volume=int(get('volume')),av_sync=get('av_sync'))
         if mode=='host':
-            if get('host_relay_enabled'):common.update(relay_server=get('relay_server'),relay_config=get('host_relay_config'))
+            if get('host_relay_enabled'):
+                if get('relay_service'):common.update(relay_service=get('relay_service'),relay_ticket=get('host_relay_ticket'))
+                else:common.update(relay_server=get('relay_server'),relay_config=get('host_relay_config'))
             return Options(**common,address=get('h_address'),cert=get('h_cert'),key=get('h_key'),source=get('source'),profile=get('h_profile'),encoder=get('encoder'),adaptive=get('adaptive'),control=get('h_control'),recover=get('h_recover'),gamepad_dll=get('gamepad_dll'),audio=get('h_audio'),audio_source=get('audio_source'),audio_device=get('audio_device'),screen_device=get('screen_device'),trust_viewer_cert=get('trust_viewer_cert'))
-        if get('relay_mode')!='direct':common.update(relay_server=get('relay_server'),relay_config=get('viewer_relay_config'),relay_mode=get('relay_mode'))
+        if get('relay_mode')!='direct':
+            if get('relay_service'):common.update(relay_service=get('relay_service'),relay_ticket=get('viewer_relay_ticket'),relay_mode=get('relay_mode'))
+            else:common.update(relay_server=get('relay_server'),relay_config=get('viewer_relay_config'),relay_mode=get('relay_mode'))
         return Options(**common,address=get('v_address'),cert=get('v_cert'),token=get('token'),profile=get('v_profile'),control=get('v_control'),extended=get('extended'),gamepad=get('gamepad'),recover=get('v_recover'),renderer=get('renderer'),hwdec=get('hwdec'),fullscreen=get('fullscreen'),audio=get('v_audio'),viewer_cert=get('viewer_cert'),viewer_key=get('viewer_key'))
     def start(mode):
         nonlocal host_snapshot,host_started,host_connected,loaded_until,published
@@ -484,13 +502,13 @@ def main(pi=False):
             if mode=='host':
                 consent='Start '+o.source+' sharing on '+o.address+'?'
                 if o.trust_viewer_cert:consent+='\nRequire approved viewer fingerprint: '+certificate(o.trust_viewer_cert)
-                if o.relay_server:consent+='\nUse the explicitly configured relay as an additional encrypted transport route.'
+                if o.relay_server or o.relay_service:consent+='\nUse the explicitly configured relay as an additional encrypted transport route.'
                 if o.control:consent+='\nThe paired viewer can control this desktop until you stop sharing.'
                 if o.audio:consent+='\nAudio capture is enabled.'
                 if not messagebox.askyesno('Explicit sharing permission',consent,parent=root):return
             elif not messagebox.askyesno('Verify host identity','Confirm this SHA-256 fingerprint with the host through a trusted channel:\n\n'+certificate(o.cert),parent=root):return
             snapshot=(certificate(o.cert),certificate(o.trust_viewer_cert),o.address) if mode=='host' and o.trust_viewer_cert else None
-            session.start(args,env);host_snapshot=snapshot;host_started=time.monotonic();host_connected=False;published=None;loaded_until=0
+            session.start(args,env);vars['host_relay_ticket' if mode=='host' else 'viewer_relay_ticket'].set('');host_snapshot=snapshot;host_started=time.monotonic();host_connected=False;published=None;loaded_until=0
             vars['token'].set('');host_token.set('');status.set('Starting '+mode+' session…')
             append('Starting '+mode+' session (secrets omitted).')
         except Exception as e:messagebox.showerror('Cannot start',str(e),parent=root)

@@ -122,6 +122,7 @@ def generate(directory,punch=False):
     write_private(root/'viewer.json',{'role':'viewer','key':viewer,**({'peer_key':peer} if punch else {})})
 
 def read_config(path):
+    if isinstance(path,dict):return dict(path)
     with open(path,encoding='utf-8') as f:
         data=f.read(4097)
     if len(data)>4096:raise ValueError('Invalid config size')
@@ -206,19 +207,19 @@ def adapter(bind,remote,config,target=None,lifetime=7200,stop_event=None,on_read
 
 class LocalAdapter:
     """Own one fresh local adapter for the lifetime of a single media session."""
-    def __init__(self,remote,config,role,target=None,enable_punch=True):
+    def __init__(self,remote,config,role,target=None,enable_punch=True,lifetime=7200):
         cfg=read_config(config)
         if cfg.get('role')!=role:raise ValueError('Relay configuration has the wrong role')
         key(cfg['key'])
         self.remote=address(remote);self.config=config;self.target=address(target) if target else None
         if not self.remote[1]:raise ValueError('Relay port must be nonzero')
-        self.stop=threading.Event();self.ready=threading.Event();self.error=None;self.local_address=None;self.route='relay';self.enable_punch=enable_punch
+        self.stop=threading.Event();self.ready=threading.Event();self.error=None;self.local_address=None;self.route='relay';self.enable_punch=enable_punch;self.lifetime=lifetime
         self.thread=threading.Thread(target=self.run,daemon=True)
     def run(self):
         def ready(addr):
             self.local_address='%s:%d'%addr;self.ready.set()
         def route(value):self.route=value
-        try:adapter(('127.0.0.1',0),self.remote,self.config,self.target,stop_event=self.stop,on_ready=ready,enable_punch=self.enable_punch,on_route=route)
+        try:adapter(('127.0.0.1',0),self.remote,self.config,self.target,lifetime=self.lifetime,stop_event=self.stop,on_ready=ready,enable_punch=self.enable_punch,on_route=route)
         except Exception:self.error=RuntimeError('Relay adapter could not start or stopped unexpectedly')
         finally:self.ready.set()
     def __enter__(self):
