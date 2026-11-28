@@ -128,9 +128,9 @@ def view(args):
     player=subprocess.Popen(['ffplay','-hide_banner','-loglevel','warning','-fflags','nobuffer','-flags','low_delay','-f','mjpeg','-i','pipe:0','-an','-framedrop','-window_title','Confluence'],stdin=subprocess.PIPE)
     try:
         while True:
-            prefix=native.stdout.read(4)
-            if not prefix: break
-            if len(prefix)!=4: raise EOFError('Truncated native frame header')
+            first=native.stdout.read(1)
+            if not first: break
+            prefix=first+read_exact(native.stdout,3)
             size,=struct.unpack('>I',prefix)
             if not 0<size<=MAX_FRAME: raise ValueError('Invalid frame size from native client')
             player.stdin.write(read_exact(native.stdout,size))
