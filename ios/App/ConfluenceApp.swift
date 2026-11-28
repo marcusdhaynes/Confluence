@@ -64,13 +64,14 @@ enum JPEG {
 final class Session: @unchecked Sendable {
     private let lock = NSLock()
     private var stopped = false, decoding = false, posted = false
+    private var generation:UInt64=0
     private var encoded: Data?, decoded: UIImage?
     private let decoder = DispatchQueue(label:"confluence.decode",qos:.userInitiated)
     var publish: ((UIImage)->Void)?
     var report: ((String)->Void)?
     func stop() { lock.lock(); stopped=true;encoded=nil;decoded=nil;lock.unlock() }
     func isStopped() -> Bool { lock.lock(); defer { lock.unlock() }; return stopped }
-    func clear() { lock.lock(); encoded=nil;decoded=nil;lock.unlock() }
+    func clear() { lock.lock(); generation &+= 1;encoded=nil;decoded=nil;lock.unlock() }
     func submit(_ data: Data) {
         lock.lock()
         guard !stopped else { lock.unlock();return }
@@ -81,9 +82,10 @@ final class Session: @unchecked Sendable {
             while true {
                 lock.lock()
                 guard !stopped,let data=encoded else { decoding=false;lock.unlock();return }
-                encoded=nil;lock.unlock()
+                let epoch=generation;encoded=nil;lock.unlock()
                 if let image=JPEG.decode(data) {
                     lock.lock();if stopped { decoding=false;lock.unlock();return }
+                    guard epoch==generation else { lock.unlock();continue }
                     decoded=image;let schedule = !posted;posted=true;lock.unlock()
                     if schedule { DispatchQueue.main.async { [self] in deliver() } }
                 }

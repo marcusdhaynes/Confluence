@@ -10,7 +10,8 @@ final class ViewerTests:XCTestCase {
         XCTAssertEqual(try DeviceIdentity.load().0,cert)
     }
     func testRealJPEGDecode() throws {
-        let image=UIGraphicsImageRenderer(size:CGSize(width:320,height:180)).image { ctx in UIColor.red.setFill();ctx.fill(CGRect(x:0,y:0,width:320,height:180)) }
+        let format=UIGraphicsImageRendererFormat();format.scale=1
+        let image=UIGraphicsImageRenderer(size:CGSize(width:320,height:180),format:format).image { ctx in UIColor.red.setFill();ctx.fill(CGRect(x:0,y:0,width:320,height:180)) }
         let bytes=try XCTUnwrap(image.jpegData(compressionQuality:0.7))
         let decoded=try XCTUnwrap(JPEG.decode(bytes))
         XCTAssertEqual(decoded.cgImage?.width,320);XCTAssertEqual(decoded.cgImage?.height,180)
