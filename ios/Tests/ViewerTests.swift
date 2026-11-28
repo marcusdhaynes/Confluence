@@ -29,6 +29,24 @@ final class ViewerTests:XCTestCase {
         state.move(point);state.up();XCTAssertEqual(state.poll()?[2],1);XCTAssertEqual(state.poll()?[2],0)
         state.release();XCTAssertEqual(state.poll()?[1],0)
     }
+    func testPhysicalInputAndAudioMailbox() throws{
+        let state=TouchState(gamepad:true);state.grant(true);state.presented();XCTAssertTrue(state.arm())
+        state.key(hid:4,pressed:true);XCTAssertEqual(state.poll()?[16],2)
+        state.controller(TouchState.gamepad(buttons:0,lt:0,rt:0,lx:0,ly:0,rx:0,ry:0))
+        state.controller(TouchState.gamepad(buttons:4096,lt:1,rt:0,lx:0.5,ly:0,rx:0,ry:0))
+        let pad=try XCTUnwrap(state.poll());XCTAssertEqual(pad[0],3);XCTAssertEqual(pad[4],16);XCTAssertEqual(pad[6],255)
+        state.release();XCTAssertEqual(state.poll()?[16],0);XCTAssertEqual(state.poll()?[4],0)
+        let q=AudioMailbox()
+        for i in 1...8{q.push(Data([0,0,0,0,0,0,0,UInt8(i),42]))}
+        XCTAssertEqual(q.pop().1,Data([42]));q.clear();XCTAssertNil(q.pop().1)
+    }
+    func testRealOpusDecode() throws{
+        let packet=try XCTUnwrap(Data(base64Encoded:"/P/+"))
+        let decoder=try XCTUnwrap(OpusDecoder())
+        var frames:UInt32=0
+        for _ in 0..<12{frames += decoder.decode(packet)?.frameLength ?? 0}
+        XCTAssertGreaterThanOrEqual(frames,960)
+    }
     func testLatestFrameAndStop() {
         let s=Session();let expectation=expectation(description:"Image delivered")
         s.publish={ _ in expectation.fulfill();s.stop() }

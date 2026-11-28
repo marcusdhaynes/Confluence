@@ -68,14 +68,15 @@ final class Session: @unchecked Sendable {
     private var encoded: Data?, decoded: VideoFrame?
     private let decoder = DispatchQueue(label:"confluence.decode",qos:.userInitiated)
     var publish: ((VideoFrame)->Void)?
-    let input=TouchState()
-    let wantsControl:Bool
+    let input:TouchState
+    let wantsControl:Bool,wantsGamepad:Bool
+    var audio:MobileAudio?
     var onControl:((Bool)->Void)?
-    init(control:Bool=false){wantsControl=control}
+    init(control:Bool=false,gamepad:Bool=false){wantsControl=control||gamepad;wantsGamepad=gamepad;input=TouchState(gamepad:gamepad)}
     var report: ((String)->Void)?
-    func stop() { input.release();lock.lock(); stopped=true;encoded=nil;decoded=nil;lock.unlock() }
+    func stop() { input.release();audio?.close();lock.lock(); stopped=true;encoded=nil;decoded=nil;lock.unlock() }
     func isStopped() -> Bool { lock.lock(); defer { lock.unlock() }; return stopped || input.failed }
-    func clear() { input.grant(false);lock.lock(); generation &+= 1;encoded=nil;decoded=nil;lock.unlock() }
+    func clear() { input.grant(false);audio?.reset();lock.lock(); generation &+= 1;encoded=nil;decoded=nil;lock.unlock() }
     func submit(_ data: Data) {
         lock.lock()
         guard !stopped else { lock.unlock();return }
@@ -131,10 +132,16 @@ private let pollCallback:@convention(c)(UnsafeMutableRawPointer?,UnsafeMutablePo
     guard let ctx,let out,n>=40,let b=Unmanaged<Session>.fromOpaque(ctx).takeUnretainedValue().input.poll() else{return 0}
     for i in 0..<40{out[i]=b[i]};return 40
 }
+private let wantsGamepadCallback:@convention(c)(UnsafeMutableRawPointer?)->Int32 = { ctx in
+    guard let ctx else{return 0};return Unmanaged<Session>.fromOpaque(ctx).takeUnretainedValue().wantsGamepad ? 1:0
+}
+private let audioCallback:@convention(c)(UnsafeMutableRawPointer?,UnsafePointer<UInt8>?,Int)->Void = { ctx,p,n in
+    guard let ctx,let p,n>8,n<=1000 else{return};Unmanaged<Session>.fromOpaque(ctx).takeUnretainedValue().audio?.push(Data(bytes:p,count:n))
+}
 enum Native {
     static func run(address:String,token:String,pin:Data,cert:Data,key:Data,session:Session) -> Int32 {
         let retained=Unmanaged.passRetained(session);defer { retained.release() }
-        var cb=CFCallbacks(context:retained.toOpaque(),status:statusCallback,frame:frameCallback,stopped:stopCallback,wants_control:wantsControlCallback,control:controlCallback,poll_input:pollCallback)
+        var cb=CFCallbacks(context:retained.toOpaque(),status:statusCallback,frame:frameCallback,stopped:stopCallback,wants_control:wantsControlCallback,control:controlCallback,poll_input:pollCallback,wants_gamepad:wantsGamepadCallback,audio:audioCallback)
         return pin.withUnsafeBytes { h in cert.withUnsafeBytes { c in key.withUnsafeBytes { k in
             cf_ios_view(address,token,h.bindMemory(to:UInt8.self).baseAddress,h.count,c.bindMemory(to:UInt8.self).baseAddress,c.count,k.bindMemory(to:UInt8.self).baseAddress,k.count,&cb)
         }}}
@@ -147,22 +154,25 @@ enum Native {
     @Published var armed=false
     @Published var connected=false
     private var session:Session?
-    func start(address:String,token:String,pin:Data,mutual:Bool,control:Bool=false) {
+    private var physical:PhysicalInput?
+    func start(address:String,token:String,pin:Data,mutual:Bool,control:Bool=false,gamepad:Bool=false,audio:Bool=false) {
         guard session==nil else { return }
         let identity:(Data,Data)
         do { identity = mutual ? try DeviceIdentity.load() : (Data(),Data()) }
         catch { status="Device identity unavailable";return }
-        let s=Session(control:control);session=s;connected=true;frame=nil;controlGranted=false;armed=false
+        let s=Session(control:control,gamepad:gamepad);session=s;connected=true;frame=nil;controlGranted=false;armed=false
+        if audio{s.audio=MobileAudio(fresh:{[weak s] in s?.input.fresh() ?? false},failure:{[weak self,weak s] in DispatchQueue.main.async{guard let self,let s,self.session===s else{return};self.status="Audio unavailable; video continues"}});s.audio?.start()}
+        if control||gamepad{physical=PhysicalInput(state:s.input,pad:gamepad);physical?.start()}
         s.publish={ [weak self,weak s] frame in guard let self,let s,self.session===s,!s.isStopped() else { return }; self.frame=frame;self.armed=s.input.isArmed;if frame.image != nil{s.input.presented()} }
         s.report={ [weak self,weak s] message in guard let self,let s,self.session===s else { return };self.status=message;if message=="Reconnecting" { self.frame=nil;self.armed=false;self.controlGranted=false } }
         s.onControl={ [weak self,weak s] granted in guard let self,let s,self.session===s else{return};self.controlGranted=granted;self.armed=false }
         DispatchQueue.global(qos:.userInitiated).async { [weak self] in
             _=Native.run(address:address,token:token,pin:pin,cert:identity.0,key:identity.1,session:s)
             s.stop()
-            DispatchQueue.main.async { guard let self,self.session===s else { return };self.session=nil;self.connected=false;self.frame=nil;self.controlGranted=false;self.armed=false }
+            DispatchQueue.main.async { guard let self,self.session===s else { return };self.physical?.stop();self.physical=nil;self.session=nil;self.connected=false;self.frame=nil;self.controlGranted=false;self.armed=false }
         }
     }
-    func stop() { session?.stop();frame=nil;armed=false;if connected {status="Disconnecting…"} }
+    func stop() { physical?.stop();physical=nil;session?.stop();frame=nil;armed=false;if connected {status="Disconnecting…"} }
     func presented(){session?.input.presented()}
     func arm(){if session?.input.isArmed == true{release()}else{armed=session?.input.arm() ?? false}}
     func release(){session?.input.release();armed=false}
@@ -181,6 +191,8 @@ struct Viewer: View {
     @State private var confirm=false
     @State private var fullscreen=false
     @State private var requestControl=false
+    @State private var requestGamepad=false
+    @State private var receiveAudio=false
     @State private var certificate=PublicCertificate(data:Data())
     var body: some View {
         VStack(spacing:12) {
@@ -192,7 +204,9 @@ struct Viewer: View {
                     Button("Choose trusted host DER certificate") { importing=true }
                     if let pin { Text(DeviceIdentity.fingerprint(pin)).font(.caption.monospaced()).textSelection(.enabled) }
                     Toggle("Use approved device identity",isOn:$mutual)
-                    Toggle("Request touch control (Windows host)",isOn:$requestControl)
+                    Toggle("Request touch / keyboard control (Windows host)",isOn:$requestControl)
+                    Toggle("Request physical controller (host virtual driver)",isOn:$requestGamepad)
+                    Toggle("Receive host audio",isOn:$receiveAudio)
                     Button("Create / export my public certificate") {
                         do { certificate=PublicCertificate(data:try DeviceIdentity.load().0);exporting=true }
                         catch { model.status="Identity creation failed" }
@@ -225,7 +239,7 @@ struct Viewer: View {
         .fileExporter(isPresented:$exporting,document:certificate,contentType:.data,defaultFilename:"confluence-ios-public.der") { _ in }
         .alert("Verify host identity",isPresented:$confirm) {
             Button("Cancel",role:.cancel) {}
-            Button("Connect") { if let pin { let secret=token;token="";model.start(address:address,token:secret,pin:pin,mutual:mutual,control:requestControl) } }
+            Button("Connect") { if let pin { let secret=token;token="";model.start(address:address,token:secret,pin:pin,mutual:mutual,control:requestControl,gamepad:requestGamepad,audio:receiveAudio) } }
         } message: { Text("Independently confirm the host SHA-256 fingerprint:\n\n"+(pin.map(DeviceIdentity.fingerprint) ?? "")) }
         .onChange(of:phase) { state in if state != .active { model.stop();token="";fullscreen=false } }
         .onChange(of:model.connected) { active in if !active { fullscreen=false } }

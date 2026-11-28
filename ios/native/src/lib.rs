@@ -45,6 +45,8 @@ pub struct Callbacks{
     pub wants_control:extern "C" fn(*mut c_void)->i32,
     pub control:extern "C" fn(*mut c_void,i32),
     pub poll_input:extern "C" fn(*mut c_void,*mut u8,usize)->i32,
+    pub wants_gamepad:extern "C" fn(*mut c_void)->i32,
+    pub audio:extern "C" fn(*mut c_void,*const u8,usize),
 }
 impl Callbacks{
     fn status(&self,s:&str){(self.status)(self.context,s.as_ptr(),s.len());}
@@ -60,13 +62,18 @@ fn independent_avc(body:&[u8])->bool{
     }
     first==Some((0,9))&&types&((1<<7)|(1<<8)|(1<<5))==((1<<7)|(1<<8)|(1<<5))&&types&0x1e==0
 }
-async fn input_channel(c:&Connection)->Result<Option<quinn::SendStream>>{
+async fn input_channel(c:&Connection,pad:bool)->Result<Option<quinn::SendStream>>{
     timeout(Duration::from_secs(4),async{
-        let (mut tx,mut rx)=c.open_bi().await?;tx.write_all(b"CFI1").await?;
+        let (mut tx,mut rx)=c.open_bi().await?;tx.write_all(if pad{b"CFI3"}else{b"CFI1"}).await?;
         if rx.read_to_end(3).await?==b"YES"{Ok(Some(tx))}else{let _=tx.finish();Ok(None)}
     }).await?
 }
-fn touch_valid(b:&[u8;40])->bool{b[0]==1&&b[1]<=1&&b[2]<=1&&b[3]==0&&(b[1]!=0||b[2]==0)&&b[8..].iter().all(|x|*x==0)}
+fn input_valid(b:&[u8;40],pad:bool)->bool{
+    if b[0]==3{return pad&&b[1..4]==[0;3]&&u16::from_be_bytes([b[4],b[5]])&!0xf3ff==0&&b[16..].iter().all(|x|*x==0);}
+    b[0]==1&&b[1]<=1&&b[2]<=1&&b[3]==0&&(b[1]!=0||b[2]==0)&&(0..=255usize).all(|k|
+        matches!(k,8|9|13|16|17|18|19|20|27|32..=40|45|46|48..=57|65..=90|96..=111|112..=123|144|145|186..=192|219..=222)||b[8+k/8]&(1<<(k%8))==0)
+}
+fn touch_valid(b:&[u8;40])->bool{input_valid(b,false)}
 async fn receive(cb:&Callbacks,address:String,token:String,host:Vec<u8>,cert:Vec<u8>,key:Vec<u8>)->Result<()>{
     let addr:SocketAddr=address.parse().context("Expected numeric IPv4:port")?;
     ensure!(addr.is_ipv4()&&addr.port()!=0&&!addr.ip().is_unspecified()&&!addr.ip().is_multicast(),"Invalid endpoint");
@@ -81,7 +88,8 @@ async fn receive(cb:&Callbacks,address:String,token:String,host:Vec<u8>,cert:Vec
         if cb.stop(){break;}
         (cb.control)(cb.context,0);
         cb.status("Connected — waiting for video");
-        let mut input=if (cb.wants_control)(cb.context)!=0{input_channel(&c).await.unwrap_or(None)}else{None};
+        let pad=(cb.wants_gamepad)(cb.context)!=0;
+        let mut input=if (cb.wants_control)(cb.context)!=0{input_channel(&c,pad).await.unwrap_or(None)}else{None};
         (cb.control)(cb.context,input.is_some() as i32);
         let mut assembler=Assembler::new(250);
         let started=Instant::now();let mut last=started;let mut feedback=started;let mut highest=0u64;let mut delivered=0u64;
@@ -89,11 +97,13 @@ async fn receive(cb:&Callbacks,address:String,token:String,host:Vec<u8>,cert:Vec
             if cb.stop(){c.close(0u32.into(),b"viewer stopped");return Ok(());}
             if let Some(tx)=input.as_mut(){
                 let mut state=[0u8;40];let n=(cb.poll_input)(cb.context,state.as_mut_ptr(),state.len());
-                ensure!(n==0||n==40&&touch_valid(&state),"Invalid local input state");
+                ensure!(n==0||n==40&&input_valid(&state,pad),"Invalid local input state");
                 if n==40&&!matches!(timeout(Duration::from_millis(250),tx.write_all(&state)).await,Ok(Ok(()))){break;}
             }
             match timeout(Duration::from_millis(16),c.read_datagram()).await{
-                Ok(Ok(d))=>if let Ok(p)=Packet::decode(&d){
+                Ok(Ok(d))=>if d.starts_with(b"CFA1"){
+                    let body=&d[4..];if body.len()>8&&body.len()<=1000&&body[..8]!=[0;8]{(cb.audio)(cb.context,body.as_ptr(),body.len());}
+                }else if let Ok(p)=Packet::decode(&d){
                     let id=p.frame;
                     if let Ok(Some(body))=assembler.push(p,started.elapsed().as_millis() as u64){
                         ensure!(body.starts_with(&[255,216])&&body.ends_with(&[255,217])||independent_avc(&body),"Select independent H.264 or MJPEG and disable timestamped A/V");
@@ -164,6 +174,8 @@ mod tests{
         assert!(independent_avc(&[0,0,1,9,0,0,1,7,0,0,1,8,0,0,1,5,1]));
         assert!(!independent_avc(&[0,0,1,9,0,0,1,7,0,0,1,8,0,0,1,1,1]));
         let mut b=[0;40];b[0]=1;assert!(touch_valid(&b));b[2]=1;assert!(!touch_valid(&b));b[1]=1;assert!(touch_valid(&b));
+        b=[0;40];b[16]=2;b[0]=1;assert!(input_valid(&b,false));b[39]=128;assert!(!input_valid(&b,false));
+        b=[0;40];b[0]=3;b[4]=16;assert!(input_valid(&b,true));assert!(!input_valid(&b,false));b[4]=4;assert!(!input_valid(&b,true));
     }
     #[test]fn pinned_mutual_tls_and_token(){
         let rt=tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
