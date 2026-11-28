@@ -182,7 +182,7 @@ def benchmark(native,scenario,seconds,seed):
                 except EOFError:pass
                 except Exception as e:errors.append(str(e))
             thread(receiver)
-            start=time.monotonic();end=start+seconds+(7 if scenario.blackout else 0)
+            start=time.monotonic();end=start+seconds+(19 if scenario.blackout else 0)  # seven seconds offline plus a full recovery observation window
             blackout_at=start+seconds/2
             restore_at=blackout_at+7
             def capture():
@@ -206,6 +206,7 @@ def benchmark(native,scenario,seconds,seed):
                 except (OSError,ValueError) as e:
                     if not done.is_set():errors.append('capture: '+str(e))
             thread(capture)
+            capture_thread=threads[-1]
             while time.monotonic()<end+.8:
                 now=time.monotonic()
                 if scenario.blackout:
@@ -222,6 +223,8 @@ def benchmark(native,scenario,seconds,seed):
                 if errors:break
                 time.sleep(.05)
             done.set()
+            capture_thread.join(timeout=1)
+            if capture_thread.is_alive():raise RuntimeError('Capture submission remained blocked')
             if errors:raise RuntimeError('; '.join(errors))
             data=list(received)
             # Payload timestamps are local monotonic-clock stamps, not remote clocks.
