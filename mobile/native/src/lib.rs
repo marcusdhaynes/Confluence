@@ -15,9 +15,9 @@ fn status(env:&mut JNIEnv,cb:&JObject,message:&str)->Result<()>{
 fn stopped(env:&mut JNIEnv,cb:&JObject)->Result<bool>{
     Ok(env.call_method(cb,"isStopped","()Z",&[])?.z()?)
 }
-fn frame(env:&mut JNIEnv,cb:&JObject,bytes:&[u8])->Result<()>{
+fn payload(env:&mut JNIEnv,cb:&JObject,method:&str,bytes:&[u8])->Result<()>{
     let array=JObject::from(env.byte_array_from_slice(bytes)?);
-    env.call_method(cb,"onFrame","([B)V",&[(&array).into()])?;
+    env.call_method(cb,method,"([B)V",&[(&array).into()])?;
     env.delete_local_ref(array)?;Ok(())
 }
 fn config(host:&CertificateDer<'static>,cert:Vec<u8>,key:Vec<u8>)->Result<ClientConfig>{
@@ -55,19 +55,27 @@ fn control_enabled(env:&mut JNIEnv,cb:&JObject)->Result<bool>{
 fn control_state(env:&mut JNIEnv,cb:&JObject,granted:bool)->Result<()>{
     env.call_method(cb,"onControl","(Z)V",&[jni::objects::JValue::Bool(granted as u8)])?;Ok(())
 }
-fn poll_input(env:&mut JNIEnv,cb:&JObject)->Result<Option<Vec<u8>>>{
+fn poll_input(env:&mut JNIEnv,cb:&JObject,pad:bool)->Result<Option<Vec<u8>>>{
     let obj=env.call_method(cb,"pollInput","()[B",&[])?.l()?;
     if obj.is_null(){return Ok(None);}
     let array=JByteArray::from(obj);let data=env.convert_byte_array(&array)?;
     env.delete_local_ref(array)?;
-    ensure!(data.len()==40&&data[0]==1&&data[1]<=1&&data[2]<=1&&data[3]==0&&
-        (data[1]!=0||data[2]==0)&&data[8..].iter().all(|b|*b==0),"Invalid touch state");
+    ensure!(data.len()==40,"Invalid input length");
+    if data[0]==3{
+        ensure!(pad&&data[1..4]==[0;3]&&u16::from_be_bytes([data[4],data[5]])&!0xf3ff==0&&data[16..].iter().all(|b|*b==0),"Invalid controller state");
+    }else{
+        ensure!(data[0]==1&&data[1]<=1&&data[2]<=1&&data[3]==0&&(data[1]!=0||data[2]==0),"Invalid input state");
+        for k in 0..=255usize{
+            let allowed=matches!(k,8|9|13|16|17|18|19|20|27|32..=40|45|46|48..=57|65..=90|96..=111|112..=123|144|145|186..=192|219..=222);
+            ensure!(allowed||data[8+k/8]&(1<<(k%8))==0,"Unsupported key");
+        }
+    }
     Ok(Some(data))
 }
-async fn input_channel(c:&Connection)->Result<Option<quinn::SendStream>>{
+async fn input_channel(c:&Connection,pad:bool)->Result<Option<quinn::SendStream>>{
     timeout(Duration::from_secs(4),async{
         let (mut tx,mut rx)=c.open_bi().await?;
-        tx.write_all(b"CFI1").await?;
+        tx.write_all(if pad{b"CFI3"}else{b"CFI1"}).await?;
         if rx.read_to_end(3).await?==b"YES"{Ok(Some(tx))}else{let _=tx.finish();Ok(None)}
     }).await?
 }
@@ -96,7 +104,9 @@ async fn session(env:&mut JNIEnv<'_>,cb:&JObject<'_>,address:String,token:String
         if stopped(env,cb)?{break;}
         control_state(env,cb,false)?;
         status(env,cb,"Connected — waiting for video")?;
-        let mut input=if control_enabled(env,cb)?{input_channel(&c).await.unwrap_or(None)}else{None};
+        let pad=env.call_method(cb,"wantsGamepad","()Z",&[])?.z()?;
+        let audio=env.call_method(cb,"wantsAudio","()Z",&[])?.z()?;
+        let mut input=if control_enabled(env,cb)?{input_channel(&c,pad).await.unwrap_or(None)}else{None};
         control_state(env,cb,input.is_some())?;
         let mut assembler=Assembler::new(250);let started=Instant::now();
         let mut last_frame=Instant::now();let mut feedback_at=Instant::now();
@@ -104,17 +114,22 @@ async fn session(env:&mut JNIEnv<'_>,cb:&JObject<'_>,address:String,token:String
         loop {
             if stopped(env,cb)?{c.close(0u32.into(),b"viewer stopped");return Ok(());}
             if let Some(tx)=input.as_mut(){
-                if let Some(data)=poll_input(env,cb)?{
+                if let Some(data)=poll_input(env,cb,pad)?{
                     if !matches!(timeout(Duration::from_millis(250),tx.write_all(&data)).await,Ok(Ok(()))){c.close(1u32.into(),b"input stalled");break;}
                 }
             }
             match timeout(Duration::from_millis(16),c.read_datagram()).await{
                 Ok(Ok(d))=>{
-                    if let Ok(p)=Packet::decode(&d){
+                    if d.starts_with(b"CFA1"){
+                        let body=&d[4..];
+                        if audio&&body.len()>8&&body.len()<=1000&&body[..8]!=[0;8]{
+                            payload(env,cb,"onAudio",body)?;
+                        }
+                    }else if let Ok(p)=Packet::decode(&d){
                         let id=p.frame;
                         if let Ok(Some(body))=assembler.push(p,started.elapsed().as_millis() as u64){
                             ensure!(supported_video(&body),"Unsupported video; use independent H.264 or MJPEG and disable timestamped A/V");
-                            frame(env,cb,&body)?;last_frame=Instant::now();
+                            payload(env,cb,"onFrame",&body)?;last_frame=Instant::now();
                             if id>highest{highest=id;delivered=delivered.saturating_add(1);}
                             if feedback_at.elapsed()>=Duration::from_secs(2){
                                 let mut report=b"CFR1".to_vec();report.extend_from_slice(&highest.to_be_bytes());report.extend_from_slice(&delivered.to_be_bytes());

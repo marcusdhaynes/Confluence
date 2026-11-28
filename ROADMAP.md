@@ -39,3 +39,5 @@ Opt-in common-monotonic timestamp envelopes, exact decoded-frame PTS association
 Android native preview: Java Android Activity, Rust JNI QUIC client reusing the shared frame assembler and pairing protocol, optional app-private mutual-TLS identity, bounded MJPEG viewer and reconnect, arm64/x86_64 debug APK build and real desktop-host emulator test implemented. Build/emulator results pending. H.264 MediaCodec, touch input, audio, cloud/relay, production signing, mobile hosting and iOS remain outstanding.
 
 Android AVC MediaCodec direct-surface decoding, hardware-first/software configuration fallback, fullscreen system-bar hiding and focused opt-in absolute touchscreen CFI1 control implemented. First Android workflow failed before build (sdkmanager missing); SDK setup corrected. Emulator and physical AVC/input verification pending.
+
+Android native optional Opus/AudioTrack playback, keyboard snapshots and separately requested CFI3 controller support implemented; actual codec and media transport instrumentation tests added. SDK action legacy tools installation failure corrected by explicit supported packages. APK and physical device verification pending.

@@ -1,5 +1,5 @@
 """Run a real native desktop host against an Android emulator instrumentation test."""
-import base64,os,pathlib,re,struct,subprocess,tempfile,threading,time
+import base64,os,pathlib,re,struct,subprocess,tempfile,threading,time,sys
 ROOT=pathlib.Path(__file__).resolve().parent.parent
 NATIVE=ROOT/'native'/'target'/'release'/'confluence-native-probe'
 def main():
@@ -12,12 +12,19 @@ def main():
         hc,hk=identity('host');vc,vk=identity('viewer')
         jpeg=subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-f','lavfi','-i','testsrc2=size=320x180:rate=30','-frames:v','1','-threads','1','-c:v','mjpeg','-f','image2pipe','pipe:1'],check=True,capture_output=True,timeout=15).stdout
         avc=subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-f','lavfi','-i','testsrc2=size=320x180:rate=30','-frames:v','1','-c:v','libx264','-preset','ultrafast','-tune','zerolatency','-g','1','-bf','0','-x264-params','aud=1:repeat-headers=1','-f','h264','pipe:1'],check=True,capture_output=True,timeout=15).stdout
-        host=subprocess.Popen([str(NATIVE),'--host','--recover','--bind','127.0.0.1:0','--cert',str(hc),'--key',str(hk),'--trust-viewer-cert',str(vc)],stdin=subprocess.PIPE,stderr=subprocess.PIPE)
+        sys.path.insert(0,str(ROOT/'native'))
+        from audio import Opus,load_opus,PCM_BYTES,pack,FLAG
+        enc=Opus(load_opus(),True)
+        try:opus=enc.encode(bytes(PCM_BYTES))
+        finally:enc.close()
+        host=subprocess.Popen([str(NATIVE),'--host','--recover','--audio','--bind','127.0.0.1:0','--cert',str(hc),'--key',str(hk),'--trust-viewer-cert',str(vc)],stdin=subprocess.PIPE,stderr=subprocess.PIPE)
         stop=threading.Event()
         def send():
             try:
+                seq=0
                 while not stop.is_set():
-                    host.stdin.write(struct.pack('>I',len(jpeg))+jpeg);host.stdin.flush();time.sleep(.05)
+                    seq+=1;body=pack(seq,opus)
+                    host.stdin.write(struct.pack('>I',FLAG|len(body))+body+struct.pack('>I',len(jpeg))+jpeg);host.stdin.flush();time.sleep(.02)
             except (OSError,ValueError):pass
         try:
             addr=host.stderr.readline().decode().strip().split()[1]
@@ -25,10 +32,10 @@ def main():
             assert re.fullmatch('[a-f0-9]{64}',token)
             worker=threading.Thread(target=send,daemon=True);worker.start()
             def b64(path):return base64.b64encode(path.read_bytes()).decode()
-            cmd=['adb','shell','am','instrument','-w','-r','-e','endpoint','10.0.2.2:'+addr.rsplit(':',1)[1],'-e','token',token,'-e','hostCert',b64(hc),'-e','viewerCert',b64(vc),'-e','viewerKey',b64(vk),'-e','avc',base64.b64encode(avc).decode(),'com.somniel.confluence.test/androidx.test.runner.AndroidJUnitRunner']
+            cmd=['adb','shell','am','instrument','-w','-r','-e','endpoint','10.0.2.2:'+addr.rsplit(':',1)[1],'-e','token',token,'-e','hostCert',b64(hc),'-e','viewerCert',b64(vc),'-e','viewerKey',b64(vk),'-e','avc',base64.b64encode(avc).decode(),'-e','opus',base64.b64encode(opus).decode(),'com.somniel.confluence.test/androidx.test.runner.AndroidJUnitRunner']
             r=subprocess.run(cmd,check=True,capture_output=True,text=True,timeout=80)
             # Never emit test credentials or raw instrumentation argument dumps.
-            if 'OK (3 tests)' not in r.stdout or 'FAILURES!!!' in r.stdout:raise RuntimeError('Android native session instrumentation failed')
+            if 'OK (4 tests)' not in r.stdout or 'FAILURES!!!' in r.stdout:raise RuntimeError('Android native session instrumentation failed')
             print('PASS: Android mutual TLS, wrong-token rejection, MJPEG, touch authorization and MediaCodec surface decode')
         finally:
             stop.set()

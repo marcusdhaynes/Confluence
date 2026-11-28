@@ -7,6 +7,9 @@ public final class NativeClient {
         void onFrame(byte[] data);
         boolean isStopped();
         default boolean wantsControl(){return false;}
+        default boolean wantsGamepad(){return false;}
+        default boolean wantsAudio(){return false;}
+        default void onAudio(byte[] body){}
         default void onControl(boolean granted){}
         default byte[] pollInput(){return null;}
     }

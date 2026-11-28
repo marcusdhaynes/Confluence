@@ -24,7 +24,7 @@ import java.util.concurrent.atomic.*;
 
 public final class MainActivity extends Activity {
     private EditText address,token;private TextView status,hostLabel;private Button connect,disconnect,choose,identity;
-    private ImageView screen;private TextureView video;private FrameLayout display;private CheckBox mutual,control;private LinearLayout setup,root;private Button arm,fullscreen;private boolean immersive;private volatile SurfaceTexture texture;
+    private ImageView screen;private TextureView video;private FrameLayout display;private CheckBox mutual,control,audio,gamepad;private LinearLayout setup,root;private Button arm,fullscreen;private boolean immersive;private volatile SurfaceTexture texture;
     private byte[] hostCert;private Session active;private File certFile,keyFile;
     private static final int OPEN=11,EXPORT=12;
     private TextView text(String s){TextView t=new TextView(this);t.setText(s);t.setTextColor(Color.WHITE);return t;}
@@ -44,7 +44,9 @@ public final class MainActivity extends Activity {
         hostLabel=text("No trusted host certificate selected");setup.addView(hostLabel);
         mutual=new CheckBox(this);mutual.setText("Use my approved device identity");setup.addView(mutual);
         identity=button("Create / Export my public certificate",this::exportIdentity);setup.addView(identity);
-        control=new CheckBox(this);control.setText("Request touchscreen control (Windows host)");setup.addView(control);
+        control=new CheckBox(this);control.setText("Request touch / physical keyboard control (Windows host)");setup.addView(control);
+        gamepad=new CheckBox(this);gamepad.setText("Request controller (requires host virtual gamepad driver)");setup.addView(gamepad);
+        audio=new CheckBox(this);audio.setText("Receive host audio");setup.addView(audio);
         setup.addView(text("Host: independent H.264 or MJPEG, recovery enabled, timestamped A/V disabled. For mutual TLS, approve this device's exported public certificate."));
         connect=button("Connect",this::confirm);setup.addView(connect);
         disconnect=button("Disconnect",this::stop);root.addView(disconnect);disconnect.setEnabled(false);
@@ -117,8 +119,9 @@ public final class MainActivity extends Activity {
     }
     private void start(String endpoint,String secret,byte[] pin,byte[] cert,byte[] key){
         if(active!=null){Arrays.fill(key,(byte)0);return;}
-        Session s=new Session(control.isChecked());active=s;setup.setVisibility(View.GONE);disconnect.setEnabled(true);fullscreen.setEnabled(true);
+        Session s=new Session(control.isChecked()||gamepad.isChecked(),gamepad.isChecked());active=s;setup.setVisibility(View.GONE);disconnect.setEnabled(true);fullscreen.setEnabled(true);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if(audio.isChecked())s.audio=new OpusAudio(s::fresh,message->runOnUiThread(()->{if(active==s)status.setText(message);}));
         Surface surface=new Surface(texture);
         Thread decoder=new Thread(()->{
             AvcDecoder avc=new AvcDecoder(surface,new AvcDecoder.Listener(){
@@ -142,13 +145,16 @@ public final class MainActivity extends Activity {
             try{NativeClient.run(endpoint,secret,pin,cert,key,new NativeClient.Callbacks(){
                 public boolean isStopped(){return s.stop.get()||s.input.isUnsafe();}
                 public boolean wantsControl(){return s.requestControl;}
+                public boolean wantsGamepad(){return s.requestGamepad;}
+                public boolean wantsAudio(){return s.audio!=null;}
+                public void onAudio(byte[] body){if(s.audio!=null)s.audio.push(body);}
                 public void onControl(boolean granted){s.input.grant(granted);runOnUiThread(()->{if(active==s){arm.setEnabled(granted);arm.setText("Arm touch");}});}
                 public byte[] pollInput(){if(!s.fresh())s.input.release();return s.input.poll(SystemClock.elapsedRealtime());}
                 public void onFrame(byte[] data){if(!s.stop.get())s.encoded.set(data);}
-                public void onStatus(String message){if(message.startsWith("Reconnecting")){s.lastFrame=0;s.encoded.set(null);s.input.release();}runOnUiThread(()->{if(active==s)status.setText(message);});}
+                public void onStatus(String message){if(message.startsWith("Reconnecting")){s.lastFrame=0;s.encoded.set(null);s.input.release();if(s.audio!=null)s.audio.reset();}runOnUiThread(()->{if(active==s)status.setText(message);});}
             });}catch(Throwable e){runOnUiThread(()->{if(active==s)status.setText("Native client unavailable");});}
             finally{
-                Arrays.fill(key,(byte)0);s.stop.set(true);decoder.interrupt();
+                Arrays.fill(key,(byte)0);s.stop.set(true);if(s.audio!=null)s.audio.close();decoder.interrupt();
                 try{decoder.join(1500);}catch(InterruptedException ignored){}
                 Bitmap b=s.decoded.getAndSet(null);if(b!=null)b.recycle();
                 runOnUiThread(()->{if(active==s){active=null;setup.setVisibility(View.VISIBLE);disconnect.setEnabled(false);arm.setEnabled(false);fullscreen.setEnabled(false);if(immersive)toggleFullscreen();screen.setVisibility(View.VISIBLE);screen.setImageDrawable(null);video.setAlpha(0f);getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);}});
@@ -190,6 +196,25 @@ public final class MainActivity extends Activity {
         }else getWindow().getDecorView().setSystemUiVisibility(immersive?5894:0);
         root.setPadding(immersive?0:20,immersive?0:16,immersive?0:20,immersive?0:16);
     }
+    @Override public boolean dispatchKeyEvent(android.view.KeyEvent event){
+        Session s=active;int code=event.getKeyCode();
+        if(s!=null&&s.fresh()&&hasWindowFocus()){
+            boolean down=event.getAction()==android.view.KeyEvent.ACTION_DOWN;
+            if(code==android.view.KeyEvent.KEYCODE_ESCAPE){s.input.release();arm.setText("Arm touch");return true;}
+            if(s.requestGamepad&&(event.getSource()&android.view.InputDevice.SOURCE_GAMEPAD)==android.view.InputDevice.SOURCE_GAMEPAD&&s.input.padKey(code,down))return true;
+            if(s.input.key(code,down))return true;
+        }
+        return super.dispatchKeyEvent(event);
+    }
+    @Override public boolean onGenericMotionEvent(MotionEvent event){
+        Session s=active;
+        if(s!=null&&s.requestGamepad&&s.fresh()&&hasWindowFocus()&&(event.getSource()&android.view.InputDevice.SOURCE_JOYSTICK)==android.view.InputDevice.SOURCE_JOYSTICK){
+            s.input.axes(event.getAxisValue(MotionEvent.AXIS_X),event.getAxisValue(MotionEvent.AXIS_Y),event.getAxisValue(MotionEvent.AXIS_Z),event.getAxisValue(MotionEvent.AXIS_RZ),
+                Math.max(event.getAxisValue(MotionEvent.AXIS_LTRIGGER),event.getAxisValue(MotionEvent.AXIS_BRAKE)),
+                Math.max(event.getAxisValue(MotionEvent.AXIS_RTRIGGER),event.getAxisValue(MotionEvent.AXIS_GAS)),event.getAxisValue(MotionEvent.AXIS_HAT_X),event.getAxisValue(MotionEvent.AXIS_HAT_Y));return true;
+        }
+        return super.onGenericMotionEvent(event);
+    }
     @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(!focused&&active!=null){active.input.release();arm.setText("Arm touch");}}
     private void stop(){if(active!=null){active.input.release();active.stop.set(true);status.setText("Disconnecting…");disconnect.setEnabled(false);screen.setImageDrawable(null);}}
     @Override protected void onStop(){stop();super.onStop();}
@@ -197,8 +222,8 @@ public final class MainActivity extends Activity {
         final AtomicBoolean stop=new AtomicBoolean(),posted=new AtomicBoolean();
         final AtomicReference<byte[]> encoded=new AtomicReference<>();
         final AtomicReference<Bitmap> decoded=new AtomicReference<>();
-        final TouchInput input=new TouchInput();final boolean requestControl;volatile int width,height;volatile long lastFrame;
-        Session(boolean control){requestControl=control;}
+        final TouchInput input;final boolean requestControl,requestGamepad;volatile int width,height;volatile long lastFrame;OpusAudio audio;
+        Session(boolean control,boolean pad){requestControl=control;requestGamepad=pad;input=new TouchInput(pad);}
         boolean fresh(){return lastFrame>0&&SystemClock.elapsedRealtime()-lastFrame<500;}
     }
 }
