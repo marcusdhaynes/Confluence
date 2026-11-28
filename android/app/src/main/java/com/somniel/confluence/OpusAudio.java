@@ -16,8 +16,9 @@ final class OpusAudio implements AutoCloseable {
             ByteBuffer head=ByteBuffer.allocate(19).order(ByteOrder.LITTLE_ENDIAN);
             head.put(new byte[]{79,112,117,115,72,101,97,100,1,2}).putShort((short)0).putInt(48000).putShort((short)0).put((byte)0).flip();
             f.setByteBuffer("csd-0",head);
-            f.setByteBuffer("csd-1",ByteBuffer.allocate(8).order(ByteOrder.nativeOrder()).putLong(0L).flip());
-            f.setByteBuffer("csd-2",ByteBuffer.allocate(8).order(ByteOrder.nativeOrder()).putLong(80000000L).flip());
+            ByteBuffer delay=ByteBuffer.allocate(8).order(ByteOrder.nativeOrder());delay.putLong(0L);delay.flip();
+            ByteBuffer preroll=ByteBuffer.allocate(8).order(ByteOrder.nativeOrder());preroll.putLong(80000000L);preroll.flip();
+            f.setByteBuffer("csd-1",delay);f.setByteBuffer("csd-2",preroll);
             f.setInteger(MediaFormat.KEY_PCM_ENCODING,AudioFormat.ENCODING_PCM_16BIT);
             codec=MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_AUDIO_OPUS);
             try{codec.configure(f,null,null,0);codec.start();}catch(Exception e){close();throw e;}

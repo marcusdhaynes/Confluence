@@ -23,7 +23,7 @@ import java.util.Arrays;
 import java.util.concurrent.atomic.*;
 
 public final class MainActivity extends Activity {
-    private EditText address,token;private TextView status,hostLabel;private Button connect,disconnect,choose,identity;
+    private EditText address,token,relayAddress,relayKey;private Spinner routeMode;private TextView status,hostLabel;private Button connect,disconnect,choose,identity;
     private ImageView screen;private TextureView video;private FrameLayout display;private CheckBox mutual,control,audio,gamepad;private LinearLayout setup,root;private Button arm,fullscreen;private boolean immersive;private volatile SurfaceTexture texture;
     private byte[] hostCert;private Session active;private File certFile,keyFile;
     private final CloudAccount account=new CloudAccount();private boolean cloudBusy,destroyed;private long cloudUntil;private Button cloud;private ScrollView scroll;
@@ -49,6 +49,9 @@ public final class MainActivity extends Activity {
         control=new CheckBox(this);control.setText("Request touch / physical keyboard control (Windows host)");setup.addView(control);
         gamepad=new CheckBox(this);gamepad.setText("Request controller (requires host virtual gamepad driver)");setup.addView(gamepad);
         audio=new CheckBox(this);audio.setText("Receive host audio");setup.addView(audio);
+        routeMode=new Spinner(this);routeMode.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Direct","Auto (direct then relay)","Relay only"}));setup.addView(routeMode);
+        relayAddress=input("Authorized relay IPv4:port",false);relayKey=input("Private viewer relay key (64 hex)",true);setup.addView(relayAddress);setup.addView(relayKey);
+        setup.addView(text("Relay requires an operator-configured relay, fresh viewer key, mutual TLS and view-only mode."));
         setup.addView(text("Host: independent H.264 or MJPEG, recovery enabled, timestamped A/V disabled. For mutual TLS, approve this device's exported public certificate."));
         connect=button("Connect",this::confirm);setup.addView(connect);
         disconnect=button("Disconnect",this::stop);root.addView(disconnect);disconnect.setEnabled(false);
@@ -161,6 +164,9 @@ public final class MainActivity extends Activity {
         if(cloudUntil!=0&&SystemClock.elapsedRealtime()>=cloudUntil){clearLoaded();status.setText("Invitation expired locally; request a fresh invitation");return;}
         String endpoint=address.getText().toString().trim(),secret=token.getText().toString().trim();
         if(texture==null){status.setText("Video surface not ready");return;}
+        final int routing=routeMode.getSelectedItemPosition();final String remote=relayAddress.getText().toString().trim(),relaySecret=relayKey.getText().toString().trim();
+        final long inviteDeadline=cloudUntil;final byte[] approvedPin=hostCert==null?null:hostCert.clone();
+        if(routing!=0&&(!mutual.isChecked()||control.isChecked()||gamepad.isChecked()||!relaySecret.matches("[a-fA-F0-9]{64}")||remote.isEmpty())){status.setText("Relay requires approved mutual TLS, view-only mode, endpoint and fresh viewer key");return;}
         if(hostCert==null||!secret.matches("[a-fA-F0-9]{64}")){status.setText("Select a host certificate and enter the pairing token");return;}
         try{
             byte[] cert=mutual.isChecked()?bounded(new FileInputStream(certFile)):new byte[0];
@@ -168,10 +174,10 @@ public final class MainActivity extends Activity {
             new AlertDialog.Builder(this).setTitle("Verify host identity").setMessage("Confirm this SHA-256 fingerprint independently before connecting:\n\n"+fingerprint(hostCert))
                 .setNegativeButton("Cancel",(d,w)->Arrays.fill(key,(byte)0))
                 .setOnCancelListener(d->Arrays.fill(key,(byte)0))
-                .setPositiveButton("Connect",(d,w)->{if(cloudUntil!=0&&SystemClock.elapsedRealtime()>=cloudUntil){Arrays.fill(key,(byte)0);clearLoaded();return;}token.setText("");cloudUntil=0;start(endpoint,secret,hostCert.clone(),cert,key);}).show();
+                .setPositiveButton("Connect",(d,w)->{if(inviteDeadline!=0&&(cloudUntil!=inviteDeadline||SystemClock.elapsedRealtime()>=inviteDeadline)){Arrays.fill(key,(byte)0);clearLoaded();return;}token.setText("");relayKey.setText("");cloudUntil=0;start(endpoint,secret,approvedPin,cert,key,routing,remote,relaySecret);}).show();
         }catch(Exception e){status.setText(e.getMessage());}
     }
-    private void start(String endpoint,String secret,byte[] pin,byte[] cert,byte[] key){
+    private void start(String endpoint,String secret,byte[] pin,byte[] cert,byte[] key,int routing,String remote,String relaySecret){
         if(active!=null){Arrays.fill(key,(byte)0);return;}
         Session s=new Session(control.isChecked()||gamepad.isChecked(),gamepad.isChecked());active=s;scroll.setVisibility(View.GONE);disconnect.setEnabled(true);fullscreen.setEnabled(true);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -201,6 +207,9 @@ public final class MainActivity extends Activity {
                 public boolean wantsControl(){return s.requestControl;}
                 public boolean wantsGamepad(){return s.requestGamepad;}
                 public boolean wantsAudio(){return s.audio!=null;}
+                public String relayMode(){return routing==1?"auto":routing==2?"relay-only":"direct";}
+                public String relayAddress(){return remote;}
+                public String relayKey(){return relaySecret;}
                 public void onAudio(byte[] body){if(s.audio!=null)s.audio.push(body);}
                 public void onControl(boolean granted){s.input.grant(granted);runOnUiThread(()->{if(active==s){arm.setEnabled(granted);arm.setText("Arm touch");}});}
                 public byte[] pollInput(){if(!s.fresh())s.input.release();return s.input.poll(SystemClock.elapsedRealtime());}
@@ -271,7 +280,7 @@ public final class MainActivity extends Activity {
     }
     @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(!focused&&active!=null){active.input.release();arm.setText("Arm touch");}}
     private void stop(){if(active!=null){active.input.release();active.stop.set(true);status.setText("Disconnecting…");disconnect.setEnabled(false);screen.setImageDrawable(null);}}
-    @Override protected void onStop(){stop();clearLoaded();super.onStop();}
+    @Override protected void onStop(){stop();clearLoaded();relayKey.setText("");super.onStop();}
     private static final class Session{
         final AtomicBoolean stop=new AtomicBoolean(),posted=new AtomicBoolean();
         final AtomicReference<byte[]> encoded=new AtomicReference<>();

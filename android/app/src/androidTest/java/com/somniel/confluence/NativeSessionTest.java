@@ -103,5 +103,19 @@ public class NativeSessionTest {
         assertEquals(0,frames.get());
         assertEquals(0,NativeClient.run(address,token,host,cert,key,cb));
         assertTrue(frames.get()>=3);assertTrue(audio.get()>0);
+        frames.set(0);audio.set(0);stop.set(false);
+        AtomicBoolean routed=new AtomicBoolean();
+        NativeClient.Callbacks fallback=new NativeClient.Callbacks(){
+            public boolean isStopped(){return stop.get();}
+            public boolean wantsAudio(){return true;}
+            public String relayMode(){return "auto";}
+            public String relayAddress(){return args.getString("relayAddress");}
+            public String relayKey(){return args.getString("relayKey");}
+            public void onStatus(String message){if(message.startsWith("Connected via relay"))routed.set(true);}
+            public void onAudio(byte[] body){audio.incrementAndGet();if(frames.get()>=3)stop.set(true);}
+            public void onFrame(byte[] data){Bitmap b=Frames.decode(data);if(b!=null){b.recycle();if(frames.incrementAndGet()>=3&&audio.get()>0)stop.set(true);}}
+        };
+        assertEquals(0,NativeClient.run("127.0.0.1:1",token,host,cert,key,fallback));
+        assertTrue(routed.get());assertTrue(frames.get()>=3);assertTrue(audio.get()>0);
     }
 }

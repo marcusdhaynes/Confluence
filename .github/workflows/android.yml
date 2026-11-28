@@ -34,6 +34,8 @@ jobs:
           sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018'
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
           cargo install cargo-ndk --version 3.5.4 --locked
+      - name: Relay protocol unit tests
+        run: cargo test --manifest-path mobile/native/Cargo.toml --lib
       - name: Cross-compile native Android library
         working-directory: mobile/native
         run: cargo ndk -t arm64-v8a -t x86_64 -o ../../android/app/src/main/jniLibs build --release

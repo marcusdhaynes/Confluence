@@ -17,7 +17,11 @@ def main():
         enc=Opus(load_opus(),True)
         try:opus=enc.encode(bytes(PCM_BYTES))
         finally:enc.close()
-        host=subprocess.Popen([str(NATIVE),'--host','--recover','--audio','--bind','127.0.0.1:0','--cert',str(hc),'--key',str(hk),'--trust-viewer-cert',str(vc)],stdin=subprocess.PIPE,stderr=subprocess.PIPE)
+        host=subprocess.Popen([str(NATIVE),'--host','--recover','--relay-safe','--audio','--bind','127.0.0.1:0','--cert',str(hc),'--key',str(hk),'--trust-viewer-cert',str(vc)],stdin=subprocess.PIPE,stderr=subprocess.PIPE)
+        from relay import generate,LocalAdapter
+        import json,socket
+        keys=p/'relay';generate(keys)
+        relay=None;adapter=None
         stop=threading.Event()
         def send():
             try:
@@ -30,15 +34,21 @@ def main():
             addr=host.stderr.readline().decode().strip().split()[1]
             host.stderr.readline();token=host.stderr.readline().decode().strip().split()[2]
             assert re.fullmatch('[a-f0-9]{64}',token)
+            relay=subprocess.Popen([sys.executable,str(ROOT/'native'/'relay.py'),'serve','--bind','127.0.0.1:0','--config',str(keys/'relay.json')],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+            relay_addr=relay.stdout.readline().decode().strip().split()[-1]
+            adapter=LocalAdapter(relay_addr,str(keys/'host.json'),'host',addr);adapter.__enter__()
+            relay_secret=json.loads((keys/'viewer.json').read_text())['key']
             worker=threading.Thread(target=send,daemon=True);worker.start()
             def b64(path):return base64.b64encode(path.read_bytes()).decode()
-            cmd=['adb','shell','am','instrument','-w','-r','-e','endpoint','10.0.2.2:'+addr.rsplit(':',1)[1],'-e','token',token,'-e','hostCert',b64(hc),'-e','viewerCert',b64(vc),'-e','viewerKey',b64(vk),'-e','avc',base64.b64encode(avc).decode(),'-e','opus',base64.b64encode(opus).decode(),'com.somniel.confluence.test/androidx.test.runner.AndroidJUnitRunner']
+            cmd=['adb','shell','am','instrument','-w','-r','-e','endpoint','10.0.2.2:'+addr.rsplit(':',1)[1],'-e','token',token,'-e','hostCert',b64(hc),'-e','viewerCert',b64(vc),'-e','viewerKey',b64(vk),'-e','avc',base64.b64encode(avc).decode(),'-e','opus',base64.b64encode(opus).decode(),'-e','relayAddress','10.0.2.2:'+relay_addr.rsplit(':',1)[1],'-e','relayKey',relay_secret,'com.somniel.confluence.test/androidx.test.runner.AndroidJUnitRunner']
             r=subprocess.run(cmd,check=True,capture_output=True,text=True,timeout=80)
             # Never emit test credentials or raw instrumentation argument dumps.
             if 'OK (5 tests)' not in r.stdout or 'FAILURES!!!' in r.stdout:raise RuntimeError('Android native session instrumentation failed')
             print('PASS: Android mutual TLS, wrong-token rejection, MJPEG, touch authorization and MediaCodec surface decode')
         finally:
             stop.set()
+            if adapter:adapter.close()
+            if relay and relay.poll() is None:relay.kill();relay.wait(timeout=5)
             if host.poll() is None:host.kill();host.wait(timeout=5)
             if host.stdin:host.stdin.close()
             if host.stderr:host.stderr.close()

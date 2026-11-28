@@ -6,6 +6,7 @@ use quinn::{ClientConfig,Connection,ConnectionError,Endpoint,TransportConfig,cry
 use rustls::{RootCertStore,pki_types::{CertificateDer,PrivateKeyDer,PrivatePkcs8KeyDer}};
 use std::{net::SocketAddr,sync::Arc,time::{Duration,Instant}};
 use tokio::time::timeout;
+mod relay;
 
 fn status(env:&mut JNIEnv,cb:&JObject,message:&str)->Result<()>{
     let s=env.new_string(message)?;let object=JObject::from(s);
@@ -20,7 +21,7 @@ fn payload(env:&mut JNIEnv,cb:&JObject,method:&str,bytes:&[u8])->Result<()>{
     env.call_method(cb,method,"([B)V",&[(&array).into()])?;
     env.delete_local_ref(array)?;Ok(())
 }
-fn config(host:&CertificateDer<'static>,cert:Vec<u8>,key:Vec<u8>)->Result<ClientConfig>{
+fn config(host:&CertificateDer<'static>,cert:Vec<u8>,key:Vec<u8>,relay_safe:bool)->Result<ClientConfig>{
     ensure!(!host.is_empty()&&host.len()<=65536,"Invalid host certificate");
     let mut roots=RootCertStore::empty();roots.add(host.clone())?;
     ensure!(cert.is_empty()==key.is_empty(),"Viewer identity incomplete");
@@ -34,6 +35,7 @@ fn config(host:&CertificateDer<'static>,cert:Vec<u8>,key:Vec<u8>)->Result<Client
     let mut transport=TransportConfig::default();
     transport.max_idle_timeout(Some(Duration::from_secs(5).try_into()?));
     transport.keep_alive_interval(Some(Duration::from_secs(1)));
+    if relay_safe{transport.initial_mtu(1200);transport.mtu_discovery_config(None);}
     cfg.transport_config(Arc::new(transport));Ok(cfg)
 }
 async fn connect(ep:&Endpoint,addr:SocketAddr,pin:&CertificateDer<'static>,token:&str)->Result<Connection>{
@@ -91,19 +93,41 @@ fn supported_video(body:&[u8])->bool{
     }
     first==Some((0,9))&&types&((1<<7)|(1<<8)|(1<<5))==((1<<7)|(1<<8)|(1<<5))&&types&0x1e==0
 }
+fn string_callback(env:&mut JNIEnv,cb:&JObject,name:&str)->Result<String>{
+    let obj=env.call_method(cb,name,"()Ljava/lang/String;",&[])?.l()?;
+    let s=JString::from(obj);let value:String=env.get_string(&s)?.into();env.delete_local_ref(s)?;Ok(value)
+}
 async fn session(env:&mut JNIEnv<'_>,cb:&JObject<'_>,address:String,token:String,host:Vec<u8>,cert:Vec<u8>,key:Vec<u8>)->Result<()>{
     let addr:SocketAddr=address.parse().context("Enter an IPv4 address and port")?;
     ensure!(addr.is_ipv4()&&addr.port()!=0,"IPv4 endpoint required");
     ensure!(token.len()==64&&token.bytes().all(|b|b.is_ascii_hexdigit()),"Invalid pairing token");
+    let relay_remote=string_callback(env,cb,"relayAddress")?;
+    let relay_key=string_callback(env,cb,"relayKey")?;
+    let mode=string_callback(env,cb,"relayMode")?;
+    ensure!(matches!(mode.as_str(),"direct"|"auto"|"relay-only"),"Invalid route mode");
+    let relayed=mode!="direct";
+    ensure!(!relayed||(!cert.is_empty()&&!key.is_empty()&&!control_enabled(env,cb)?),"Relay requires mutual TLS and view-only mode");
     let pin=CertificateDer::from(host);
+    // A wildcard socket can send on LAN and loopback; its loopback source port is fixed.
     let mut endpoint=Endpoint::client("0.0.0.0:0".parse()?)?;
-    endpoint.set_default_client_config(config(&pin,cert,key)?);
+    endpoint.set_default_client_config(config(&pin,cert,key,relayed)?);
+    let adapter=if relayed{
+        let remote:SocketAddr=relay_remote.parse().context("Relay must be a numeric IPv4 endpoint")?;
+        let peer=SocketAddr::from(([127,0,0,1],endpoint.local_addr()?.port()));
+        Some(relay::Adapter::start(remote,&relay_key,peer).await?)
+    }else{None};
+    let mut routes=Vec::new();if mode!="relay-only"{routes.push(addr);}
+    if let Some(a)=adapter.as_ref(){routes.push(a.address);}
+    let mut route=0usize;
     status(env,cb,"Connecting securely")?;
-    let mut c=connect(&endpoint,addr,&pin,&token).await?;
+    let mut c=match connect(&endpoint,routes[0],&pin,&token).await{
+        Ok(c)=>c,
+        Err(e)=>{if routes.len()==1{return Err(e);}route=1;status(env,cb,"Direct unavailable — trying approved relay")?;connect(&endpoint,routes[1],&pin,&token).await?}
+    };
     loop {
         if stopped(env,cb)?{break;}
         control_state(env,cb,false)?;
-        status(env,cb,"Connected — waiting for video")?;
+        status(env,cb,if adapter.as_ref().is_some_and(|a|a.address==routes[route]){"Connected via relay — waiting for video"}else{"Connected directly — waiting for video"})?;
         let pad=env.call_method(cb,"wantsGamepad","()Z",&[])?.z()?;
         let audio=env.call_method(cb,"wantsAudio","()Z",&[])?.z()?;
         let mut input=if control_enabled(env,cb)?{input_channel(&c,pad).await.unwrap_or(None)}else{None};
@@ -155,7 +179,8 @@ async fn session(env:&mut JNIEnv<'_>,cb:&JObject<'_>,address:String,token:String
             tokio::time::sleep(Duration::from_millis(delay)).await;
             if stopped(env,cb)?{return Ok(());}
             let remaining=deadline.saturating_duration_since(Instant::now());
-            if let Ok(Ok(next))=timeout(remaining,connect(&endpoint,addr,&pin,&token)).await{c=next;break;}
+            if let Ok(Ok(next))=timeout(remaining,connect(&endpoint,routes[route],&pin,&token)).await{c=next;break;}
+            route=(route+1)%routes.len();
             delay=(delay*2).min(2000);
         }
     }

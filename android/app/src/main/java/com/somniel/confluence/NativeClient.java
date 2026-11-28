@@ -9,6 +9,9 @@ public final class NativeClient {
         default boolean wantsControl(){return false;}
         default boolean wantsGamepad(){return false;}
         default boolean wantsAudio(){return false;}
+        default String relayAddress(){return "";}
+        default String relayKey(){return "";}
+        default String relayMode(){return "direct";}
         default void onAudio(byte[] body){}
         default void onControl(boolean granted){}
         default byte[] pollInput(){return null;}
