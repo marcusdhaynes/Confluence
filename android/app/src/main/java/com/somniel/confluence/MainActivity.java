@@ -26,6 +26,7 @@ public final class MainActivity extends Activity {
     private EditText address,token;private TextView status,hostLabel;private Button connect,disconnect,choose,identity;
     private ImageView screen;private TextureView video;private FrameLayout display;private CheckBox mutual,control,audio,gamepad;private LinearLayout setup,root;private Button arm,fullscreen;private boolean immersive;private volatile SurfaceTexture texture;
     private byte[] hostCert;private Session active;private File certFile,keyFile;
+    private final CloudAccount account=new CloudAccount();private boolean cloudBusy,destroyed;private long cloudUntil;private Button cloud;private ScrollView scroll;
     private static final int OPEN=11,EXPORT=12;
     private TextView text(String s){TextView t=new TextView(this);t.setText(s);t.setTextColor(Color.WHITE);return t;}
     private Button button(String title,Runnable action){Button b=new Button(this);b.setText(title);b.setOnClickListener(v->action.run());return b;}
@@ -37,8 +38,9 @@ public final class MainActivity extends Activity {
         TextView title=text("CONFLUENCE");title.setTextSize(26);root.addView(title);
         status=text("Native Android preview · H.264 / MJPEG");root.addView(status);
         setup=new LinearLayout(this);setup.setOrientation(LinearLayout.VERTICAL);
-        ScrollView scroll=new ScrollView(this);scroll.addView(setup);root.addView(scroll,new LinearLayout.LayoutParams(-1,-2));
+        scroll=new ScrollView(this);scroll.addView(setup);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,3));
         address=input("Host IPv4:port",false);token=input("64-character pairing token",true);
+        cloud=button("Cloud devices / invitations",this::cloudMenu);setup.addView(cloud);
         setup.addView(address);setup.addView(token);
         choose=button("Choose trusted host certificate (.der)",()->pick(false));setup.addView(choose);
         hostLabel=text("No trusted host certificate selected");setup.addView(hostLabel);
@@ -87,6 +89,56 @@ public final class MainActivity extends Activity {
         if(export)i.putExtra(Intent.EXTRA_TITLE,"confluence-android-public.der");
         startActivityForResult(i,export?EXPORT:OPEN);
     }
+    private byte[] localCert()throws Exception{
+        if(!certFile.isFile()&&!keyFile.isFile()&&NativeClient.generate(certFile.getAbsolutePath(),keyFile.getAbsolutePath())!=0)throw new IOException("Identity creation failed");
+        if(!certFile.isFile()||!keyFile.isFile())throw new IOException("Incomplete local identity");
+        return bounded(new FileInputStream(certFile));
+    }
+    interface Work<T>{T run()throws Exception;}
+    interface Result<T>{void accept(T result);}
+    private <T> void cloudWork(Work<T> work,Result<T> result){
+        if(cloudBusy||active!=null||destroyed)return;cloudBusy=true;cloud.setEnabled(false);connect.setEnabled(false);status.setText("Contacting Confluence account…");
+        new Thread(()->{
+            T value=null;String error=null;
+            try{value=work.run();}catch(Exception e){error="Account operation failed. Check sign-in, identity, network and invitation validity.";}
+            final T v=value;final String problem=error;
+            runOnUiThread(()->{cloudBusy=false;if(destroyed){account.clear();return;}cloud.setEnabled(true);connect.setEnabled(true);
+                if(problem!=null)status.setText(problem);else result.accept(v);});
+        },"confluence-cloud").start();
+    }
+    private void cloudMenu(){
+        if(!account.signedIn()){
+            LinearLayout fields=new LinearLayout(this);fields.setOrientation(LinearLayout.VERTICAL);
+            EditText email=input("Account email",false),password=input("Password",true);fields.addView(email);fields.addView(password);
+            new AlertDialog.Builder(this).setTitle("Confluence account").setView(fields).setNegativeButton("Cancel",null)
+                .setPositiveButton("Sign in",(d,w)->{String e=email.getText().toString(),p=password.getText().toString();password.setText("");
+                    clearLoaded();cloudWork(()->{account.signIn(e,p);return true;},v->{status.setText("Signed in");cloudMenu();});}).show();
+            return;
+        }
+        new AlertDialog.Builder(this).setTitle("Cloud devices").setItems(new String[]{"Register this phone","Find host invitations","Sign out"},(d,w)->{
+            if(w==0){
+                EditText name=input("Device name",false);name.setText("Android");
+                new AlertDialog.Builder(this).setTitle("Register public certificate only").setMessage("Private key stays on this phone. Host must explicitly approve this identity.").setView(name).setNegativeButton("Cancel",null)
+                    .setPositiveButton("Register",(dd,ww)->{String label=name.getText().toString();cloudWork(()->{byte[] cert=localCert(),key=bounded(new FileInputStream(keyFile));
+                        try{return account.register(label,cert,key);}finally{Arrays.fill(key,(byte)0);}},v->{mutual.setChecked(true);status.setText("Phone registered. Approve it on the desktop host.");});}).show();
+            }else if(w==1){
+                clearLoaded();cloudWork(()->account.invitations(localCert()),invites->{
+                    if(invites.isEmpty()){status.setText("No active invitations. Ask host to publish one.");return;}
+                    String[] labels=invites.stream().map(Object::toString).toArray(String[]::new);
+                    new AlertDialog.Builder(this).setTitle("Choose host invitation").setItems(labels,(dd,ww)->approveInvite(invites.get(ww))).show();
+                });
+            }else{clearLoaded();cloudWork(()->{account.signOut();return true;},v->status.setText("Signed out"));}
+        }).show();
+    }
+    private void approveInvite(CloudAccount.Invite invite){
+        new AlertDialog.Builder(this).setTitle("Confirm host fingerprint").setMessage("Confirm independently before claiming this one-time invitation:\n\n"+invite.fp)
+            .setNegativeButton("Cancel",null).setPositiveButton("Claim",(d,w)->cloudWork(()->account.claim(invite,localCert()),c->{
+                hostCert=c.cert;hostLabel.setText("SHA-256: "+invite.fp);address.setText(c.address);token.setText(c.token);mutual.setChecked(true);
+                cloudUntil=SystemClock.elapsedRealtime()+20000;status.setText("Invitation loaded. Connect immediately.");
+                long until=cloudUntil;token.postDelayed(()->{if(cloudUntil==until){clearLoaded();status.setText("Invitation cleared; request another if needed.");}},20000);
+            })).show();
+    }
+    @Override protected void onDestroy(){destroyed=true;if(!cloudBusy)account.clear();super.onDestroy();}
     private void exportIdentity(){
         try{
             if(!certFile.isFile()&&!keyFile.isFile()&&NativeClient.generate(certFile.getAbsolutePath(),keyFile.getAbsolutePath())!=0)throw new IOException("Identity creation failed");
@@ -99,12 +151,14 @@ public final class MainActivity extends Activity {
         if(result!=RESULT_OK||data==null||data.getData()==null)return;
         Uri uri=data.getData();
         try{
-            if(request==OPEN){hostCert=bounded(getContentResolver().openInputStream(uri));hostLabel.setText("SHA-256: "+fingerprint(hostCert));}
+            if(request==OPEN){clearLoaded();hostCert=bounded(getContentResolver().openInputStream(uri));hostLabel.setText("SHA-256: "+fingerprint(hostCert));}
             else if(request==EXPORT){try(OutputStream out=getContentResolver().openOutputStream(uri,"w")){if(out==null)throw new IOException("Export unavailable");out.write(bounded(new FileInputStream(certFile)));}status.setText("Public certificate exported. Private key remains in app storage.");}
         }catch(Exception e){status.setText(e.getMessage());}
     }
+    private void clearLoaded(){if(cloudUntil!=0){cloudUntil=0;token.setText("");hostCert=null;hostLabel.setText("No trusted host certificate selected");}}
     private void confirm(){
-        if(active!=null)return;
+        if(active!=null||cloudBusy)return;
+        if(cloudUntil!=0&&SystemClock.elapsedRealtime()>=cloudUntil){clearLoaded();status.setText("Invitation expired locally; request a fresh invitation");return;}
         String endpoint=address.getText().toString().trim(),secret=token.getText().toString().trim();
         if(texture==null){status.setText("Video surface not ready");return;}
         if(hostCert==null||!secret.matches("[a-fA-F0-9]{64}")){status.setText("Select a host certificate and enter the pairing token");return;}
@@ -114,12 +168,12 @@ public final class MainActivity extends Activity {
             new AlertDialog.Builder(this).setTitle("Verify host identity").setMessage("Confirm this SHA-256 fingerprint independently before connecting:\n\n"+fingerprint(hostCert))
                 .setNegativeButton("Cancel",(d,w)->Arrays.fill(key,(byte)0))
                 .setOnCancelListener(d->Arrays.fill(key,(byte)0))
-                .setPositiveButton("Connect",(d,w)->{token.setText("");start(endpoint,secret,hostCert.clone(),cert,key);}).show();
+                .setPositiveButton("Connect",(d,w)->{if(cloudUntil!=0&&SystemClock.elapsedRealtime()>=cloudUntil){Arrays.fill(key,(byte)0);clearLoaded();return;}token.setText("");cloudUntil=0;start(endpoint,secret,hostCert.clone(),cert,key);}).show();
         }catch(Exception e){status.setText(e.getMessage());}
     }
     private void start(String endpoint,String secret,byte[] pin,byte[] cert,byte[] key){
         if(active!=null){Arrays.fill(key,(byte)0);return;}
-        Session s=new Session(control.isChecked()||gamepad.isChecked(),gamepad.isChecked());active=s;setup.setVisibility(View.GONE);disconnect.setEnabled(true);fullscreen.setEnabled(true);
+        Session s=new Session(control.isChecked()||gamepad.isChecked(),gamepad.isChecked());active=s;scroll.setVisibility(View.GONE);disconnect.setEnabled(true);fullscreen.setEnabled(true);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if(audio.isChecked())s.audio=new OpusAudio(s::fresh,message->runOnUiThread(()->{if(active==s)status.setText(message);}));
         Surface surface=new Surface(texture);
@@ -157,7 +211,7 @@ public final class MainActivity extends Activity {
                 Arrays.fill(key,(byte)0);s.stop.set(true);if(s.audio!=null)s.audio.close();decoder.interrupt();
                 try{decoder.join(1500);}catch(InterruptedException ignored){}
                 Bitmap b=s.decoded.getAndSet(null);if(b!=null)b.recycle();
-                runOnUiThread(()->{if(active==s){active=null;setup.setVisibility(View.VISIBLE);disconnect.setEnabled(false);arm.setEnabled(false);fullscreen.setEnabled(false);if(immersive)toggleFullscreen();screen.setVisibility(View.VISIBLE);screen.setImageDrawable(null);video.setAlpha(0f);getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);}});
+                runOnUiThread(()->{if(active==s){active=null;scroll.setVisibility(View.VISIBLE);disconnect.setEnabled(false);arm.setEnabled(false);fullscreen.setEnabled(false);if(immersive)toggleFullscreen();screen.setVisibility(View.VISIBLE);screen.setImageDrawable(null);video.setAlpha(0f);getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);}});
             }
         },"confluence-quic").start();
     }
@@ -217,7 +271,7 @@ public final class MainActivity extends Activity {
     }
     @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(!focused&&active!=null){active.input.release();arm.setText("Arm touch");}}
     private void stop(){if(active!=null){active.input.release();active.stop.set(true);status.setText("Disconnecting…");disconnect.setEnabled(false);screen.setImageDrawable(null);}}
-    @Override protected void onStop(){stop();super.onStop();}
+    @Override protected void onStop(){stop();clearLoaded();super.onStop();}
     private static final class Session{
         final AtomicBoolean stop=new AtomicBoolean(),posted=new AtomicBoolean();
         final AtomicReference<byte[]> encoded=new AtomicReference<>();

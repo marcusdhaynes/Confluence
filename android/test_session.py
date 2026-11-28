@@ -35,7 +35,7 @@ def main():
             cmd=['adb','shell','am','instrument','-w','-r','-e','endpoint','10.0.2.2:'+addr.rsplit(':',1)[1],'-e','token',token,'-e','hostCert',b64(hc),'-e','viewerCert',b64(vc),'-e','viewerKey',b64(vk),'-e','avc',base64.b64encode(avc).decode(),'-e','opus',base64.b64encode(opus).decode(),'com.somniel.confluence.test/androidx.test.runner.AndroidJUnitRunner']
             r=subprocess.run(cmd,check=True,capture_output=True,text=True,timeout=80)
             # Never emit test credentials or raw instrumentation argument dumps.
-            if 'OK (4 tests)' not in r.stdout or 'FAILURES!!!' in r.stdout:raise RuntimeError('Android native session instrumentation failed')
+            if 'OK (5 tests)' not in r.stdout or 'FAILURES!!!' in r.stdout:raise RuntimeError('Android native session instrumentation failed')
             print('PASS: Android mutual TLS, wrong-token rejection, MJPEG, touch authorization and MediaCodec surface decode')
         finally:
             stop.set()

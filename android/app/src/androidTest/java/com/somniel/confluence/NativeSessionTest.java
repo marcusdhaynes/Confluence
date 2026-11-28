@@ -11,6 +11,30 @@ import org.junit.runner.RunWith;
 import static org.junit.Assert.*;
 @RunWith(AndroidJUnit4.class)
 public class NativeSessionTest {
+    @Test public void cloudInvitationValidatesCertificateBeforeClaim() throws Exception {
+        Bundle args=InstrumentationRegistry.getArguments();
+        byte[] host=Base64.decode(args.getString("hostCert"),Base64.DEFAULT),local=Base64.decode(args.getString("viewerCert"),Base64.DEFAULT),key=Base64.decode(args.getString("viewerKey"),Base64.DEFAULT);
+        CloudAccount.verifyLocal(local,key);
+        String viewer="00000000-0000-4000-8000-000000000001",hid="00000000-0000-4000-8000-000000000002",iid="00000000-0000-4000-8000-000000000003";
+        String fp=CloudAccount.fingerprint(host),vf=CloudAccount.fingerprint(local);
+        AtomicInteger claims=new AtomicInteger();AtomicBoolean tamper=new AtomicBoolean(true);
+        CloudAccount account=new CloudAccount((path,body,token)->{
+            if(path.contains("grant_type=password"))return new org.json.JSONObject().put("access_token","test").put("refresh_token","refresh").put("expires_in",3600);
+            assertEquals("test",token);
+            if(path.endsWith("list_native_certificates"))return new org.json.JSONArray().put(CloudAccount.obj("id",viewer,"public_key_fingerprint",vf));
+            if(path.endsWith("list_native_invites")){assertEquals(viewer,body.getString("p_viewer"));return new org.json.JSONArray().put(CloudAccount.obj("id",iid,"host_id",hid,"host_fingerprint",fp,"host_name","Test host"));}
+            if(path.endsWith("read_native_certificate"))return new org.json.JSONArray().put(CloudAccount.obj("id",hid,"public_key_fingerprint",fp,"certificate_hex",CloudAccount.hex(tamper.get()?local:host)));
+            if(path.endsWith("claim_native_invite")){
+                claims.incrementAndGet();return new org.json.JSONArray().put(CloudAccount.obj("host_id",hid,"host_fingerprint",fp,"endpoint","192.168.1.2","pairing_token","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").put("port",45455));
+            }
+            throw new AssertionError("Unexpected route");
+        });
+        account.signIn("test@example.invalid","password");CloudAccount.Invite invitation=account.invitations(local).get(0);
+        try{account.claim(invitation,local);fail("Tampered cert accepted");}catch(java.io.IOException expected){}
+        assertEquals(0,claims.get());tamper.set(false);
+        CloudAccount.Connection connection=account.claim(invitation,local);assertEquals("192.168.1.2:45455",connection.address);assertArrayEquals(host,connection.cert);assertEquals(1,claims.get());
+        try{CloudAccount.endpoint("8.8.8.8",443);fail("Public endpoint accepted");}catch(java.io.IOException expected){}
+    }
     @Test public void realAvcSurfaceDecode() throws Exception {
         byte[] unit=Base64.decode(InstrumentationRegistry.getArguments().getString("avc"),Base64.DEFAULT);
         byte[] sps=AvcDecoder.nal(unit,7);assertNotNull(sps);assertArrayEquals(new int[]{320,180},AvcDecoder.dimensions(sps));
