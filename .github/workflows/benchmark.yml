@@ -1,0 +1,39 @@
+name: Native transport benchmarks
+on:
+  push:
+    branches: [main]
+    paths: ['native/**','engine/**','Cargo.toml','.github/workflows/benchmark.yml']
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: Benchmark scenario suite
+        type: choice
+        options: [quick, full]
+        default: full
+permissions:
+  contents: read
+concurrency:
+  group: confluence-benchmark-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+      - run: python -m unittest discover -s native -p test_benchmark.py -v
+      - run: cargo build --release --manifest-path native/Cargo.toml
+      - name: Run measured native benchmark
+        env:
+          SUITE: ${{ inputs.suite || 'quick' }}
+        run: timeout 480 python native/benchmark.py --suite "$SUITE" --seconds 8 --output benchmark.json --gate
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: confluence-transport-benchmark
+          path: benchmark.json
+          if-no-files-found: warn

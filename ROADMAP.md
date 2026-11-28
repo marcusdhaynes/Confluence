@@ -18,7 +18,7 @@
 
 Targets, not achieved metrics: 3–7 ms added LAN latency on compatible hardware, up to 8K/240 FPS separately where supported, idle native client under 100 MB excluding GPU, basic desktop usability at 0.5 Mbps, recovery under 1 second after network returns where feasible.
 
-Benchmark identical hardware, resolution, fidelity, codecs where possible, and network conditions against Parsec, Moonlight/Sunshine and RustDesk. Record p50/p95/p99 glass-to-glass and input-to-display latency, frame pacing, freezes, recovery, bitrate, RAM, CPU/GPU, power and quality. Test 0/1/3/5/10/20% loss, burst loss, jitter, bandwidth changes, path migration and relay. Never label a feature verified until its acceptance test passes.
+A native synthetic QUIC transport benchmark suite and CI report pipeline now cover 11 scenarios, delivery, latency percentiles, arrival gaps, goodput, loss, outage recovery and sampled Linux resources. Benchmark execution/results and real competitor comparisons are pending. Benchmark identical hardware, resolution, fidelity, codecs where possible, and network conditions against Parsec, Moonlight/Sunshine and RustDesk. Record p50/p95/p99 glass-to-glass and input-to-display latency, frame pacing, freezes, recovery, bitrate, RAM, CPU/GPU, power and quality. Test 0/1/3/5/10/20% loss, burst loss, jitter, bandwidth changes, path migration and relay. Never label a feature verified until its acceptance test passes.
 
 Security: device keys, MFA, revocable grants, visible access indicator, default-deny remote input/file/clipboard permissions, signed updates, threat model, no public exposure of unprotected host services. Relay must not decrypt media. Browser pairing is not a substitute for authenticated device identities.
 
