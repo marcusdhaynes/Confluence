@@ -250,8 +250,12 @@ def serve(args):
 def view(args):
     if not args.native or not args.trust_cert or not args.address:
         raise ValueError('--view requires --native, --trust-cert and --address')
-    if not args.control and not shutil.which('ffplay'):
-        raise ValueError('ffplay is required for the live viewer')
+    if not args.control:
+        from render import choose
+        renderer=choose(args.renderer)
+        if args.audio and not shutil.which('ffplay'):raise ValueError('ffplay is required for audio output')
+    elif args.renderer!='auto' or args.hwdec!='auto-safe' or args.fullscreen:
+        raise ValueError('GPU renderer options currently require the view-only player')
     env = os.environ.copy()
     env['CONFLUENCE_TOKEN'] = args.token or env.get('CONFLUENCE_TOKEN') or getpass.getpass('Host pairing token: ')
     cmd=[args.native,'--view','--address',args.address,'--trust-cert',args.trust_cert]
@@ -280,7 +284,7 @@ def view(args):
             return recover_control(attempt)
         return attempt()
     native=subprocess.Popen(cmd,stdout=subprocess.PIPE,env=env,bufsize=0)
-    return play_stream(native, audio_lib if args.audio else None, args.audio_volume)
+    return play_stream(native, audio_lib if args.audio else None, args.audio_volume, renderer,args.fps,args.hwdec,args.fullscreen)
 
 def recover_control(attempt, clock=time.monotonic, sleep=time.sleep):
     """Each attempt owns a new process, decoder, window and input queue."""
@@ -301,7 +305,8 @@ def recover_control(attempt, clock=time.monotonic, sleep=time.sleep):
         delay = min(2,delay*2)
 
 
-def play_stream(native, audio_lib=None, volume=100):
+def play_stream(native, audio_lib=None, volume=100, renderer='legacy',fps=60,hwdec='auto-safe',fullscreen=False):
+    from render import Renderer
     player = None
     audio_player=None
     fmt = None
@@ -323,28 +328,24 @@ def play_stream(native, audio_lib=None, volume=100):
             current = codec_format(frame)
             if fmt is None:
                 fmt = current
-                player = subprocess.Popen(['ffplay','-hide_banner','-loglevel','warning',
-                    '-flags','low_delay','-probesize','32768','-analyzeduration','0',
-                    '-f',fmt,'-i','pipe:0','-an','-framedrop','-window_title','Confluence'],
-                    stdin=subprocess.PIPE)
+                player = Renderer(renderer,fmt,fps,hwdec,fullscreen)
             elif current != fmt:
                 raise ValueError('Unexpected codec change; start a new session')
-            player.stdin.write(frame)
-            player.stdin.flush()
+            if not player.push(frame):return 0
         return native.wait(timeout=10)
     except BrokenPipeError:
-        return 0 if player is not None and player.poll() == 0 else 1
+        return 0 if player is not None and player.closed and not player.error else 1
     finally:
         stop(native)
         if audio_player is not None:audio_player.close()
-        if player is not None:
-            if player.stdin and not player.stdin.closed:
-                try: player.stdin.close()
-                except BrokenPipeError: pass
-            stop(player)
+        if player is not None:player.close()
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    from render import RENDERERS,HWDEC
+    parser.add_argument('--renderer',choices=RENDERERS,default='auto',help='View-only output: mpv GPU, mpv software decoding, or legacy ffplay')
+    parser.add_argument('--hwdec',choices=HWDEC,default='auto-safe',help='Requested mpv hardware decoder; software fallback enabled')
+    parser.add_argument('--fullscreen',action='store_true',help='Start the view-only player fullscreen')
     parser.add_argument('--probe', action='store_true')
     parser.add_argument('--serve', action='store_true', help='Host a direct encrypted QUIC screen stream')
     parser.add_argument('--view', action='store_true', help='View a direct encrypted QUIC stream')
