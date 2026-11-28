@@ -196,6 +196,7 @@ struct Viewer: View {
     @State private var receiveAudio=false
     @StateObject private var cloud=CloudModel()
     @State private var showCloud=false
+    @State private var showHost=false
     @State private var inviteDeadline:TimeInterval=0
     @State private var route:Int32=0
     @State private var relayAddress=""
@@ -207,6 +208,7 @@ struct Viewer: View {
             if !model.connected {
                 ScrollView { VStack(alignment:.leading,spacing:12) {
                     Button("Cloud devices / invitations"){clearInvite();showCloud=true}
+                    Button("Host Confluence screen"){clearInvite();token="";relayKey="";showHost=true}
                     TextField("Host IPv4:port",text:$address).keyboardType(.numbersAndPunctuation).textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(.roundedBorder).disabled(inviteDeadline>0)
                     SecureField("64-character pairing token",text:$token).textContentType(.oneTimeCode).textFieldStyle(.roundedBorder).disabled(inviteDeadline>0)
                     if inviteDeadline>0{Button("Clear invitation"){clearInvite()}}
@@ -248,6 +250,7 @@ struct Viewer: View {
             catch { pin=nil;model.status="Invalid DER certificate" }
         }
         .fileExporter(isPresented:$exporting,document:certificate,contentType:.data,defaultFilename:"confluence-ios-public.der") { _ in }
+        .sheet(isPresented:$showHost){ScreenHostPanel()}
         .sheet(isPresented:$showCloud){CloudPanel(model:cloud){connection in
             guard phase == .active else{return};address=connection.address;token=connection.token;pin=connection.pin;mutual=true;inviteDeadline=connection.deadline
             let deadline=connection.deadline;Task{@MainActor in try? await Task.sleep(nanoseconds:20_000_000_000);if inviteDeadline==deadline{clearInvite();model.status="Invitation expired locally"}}

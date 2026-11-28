@@ -7,6 +7,7 @@ use std::{ffi::{c_void,CStr,c_char},net::SocketAddr,sync::Arc,time::{Duration,In
 use tokio::time::timeout;
 #[path="../../../mobile/native/src/relay.rs"]
 mod relay;
+mod host;
 fn config(host:&CertificateDer<'static>,cert:Vec<u8>,key:Vec<u8>,relay_safe:bool)->Result<ClientConfig>{
     ensure!(!host.is_empty()&&host.len()<=65536,"Invalid host certificate");
     let mut roots=RootCertStore::empty();roots.add(host.clone())?;

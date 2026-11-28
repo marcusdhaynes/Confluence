@@ -55,3 +55,5 @@ Apple mobile native libraries and mutual TLS unit test passed; first Swift build
 Apple unsigned ARM64 device build passed for 7b92337. Optional native Opus audio, physical keyboard and GameController forwarding with CFI3, bounded buffers and neutral arming implemented. New native and simulator tests pending; device audio/controller, exact timing and signing remain unverified.
 
 Apple device and simulator preview 7b92337 fully passed and uploaded unsigned artifacts. iOS owner-scoped account sign-in/device registration/one-time invitation discovery and validation, and direct-first/relay-only routing via shared CFR2 adapter implemented. Native and simulator verification pending; no managed relay, physical signing, or live account test yet.
+
+Apple in-app ReplayKit screen hosting preview: consent, explicit approved viewer, native mutual-TLS host, bounded JPEG capture, visible sharing/Stop UI and background shutdown implemented. Native loopback host and synthetic Swift capture tests added; CI pending. Full-device broadcast extension/signing and real ReplayKit capture not verified. Prior 7b92337 Apple viewer device and simulator packages passed.

@@ -1,6 +1,8 @@
 import XCTest
 import UIKit
 import CoreMedia
+import CoreImage
+import CoreVideo
 @testable import Confluence
 final class ViewerTests:XCTestCase {
     func testIdentityAndFingerprint() throws {
@@ -80,6 +82,18 @@ final class ViewerTests:XCTestCase {
         fixture.tampered=false
         let connection=try await account.claim(invitation,cert:cert)
         XCTAssertEqual(connection.address,"192.168.1.2:45455");XCTAssertEqual(connection.pin,cert);XCTAssertEqual(fixture.claims,1)
+    }
+    func testHostCaptureJPEGAndGate() throws {
+        var p:CVPixelBuffer?
+        XCTAssertEqual(CVPixelBufferCreate(kCFAllocatorDefault,1280,720,kCVPixelFormatType_32BGRA,[kCVPixelBufferIOSurfacePropertiesKey:[:]] as CFDictionary,&p),kCVReturnSuccess)
+        let pixel=try XCTUnwrap(p)
+        CVPixelBufferLockBaseAddress(pixel,[]);if let ptr=CVPixelBufferGetBaseAddress(pixel){memset(ptr,80,CVPixelBufferGetDataSize(pixel))};CVPixelBufferUnlockBaseAddress(pixel,[])
+        let data=try XCTUnwrap(ScreenJPEG.encode(pixel,context:CIContext()))
+        let image=try XCTUnwrap(JPEG.decode(data))
+        XCTAssertEqual(image.cgImage?.width,960);XCTAssertEqual(image.cgImage?.height,540)
+        let pipe=HostPipe();pipe.capture(pixel);XCTAssertNil(pipe.poll())
+        pipe.gate(true);pipe.capture(pixel);XCTAssertNotNil(pipe.poll());XCTAssertNil(pipe.poll())
+        pipe.stop();pipe.gate(true);pipe.capture(pixel);XCTAssertNil(pipe.poll())
     }
     func testLatestFrameAndStop() {
         let s=Session();let expectation=expectation(description:"Image delivered")
