@@ -189,7 +189,7 @@ def view(args):
         import tkinter
         from control import run_panel
         native=subprocess.Popen(cmd+['--control'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env,bufsize=0)
-        try:return run_panel(native,play_stream)
+        try:return run_panel(native)
         finally:stop(native)
     native=subprocess.Popen(cmd,stdout=subprocess.PIPE,env=env,bufsize=0)
     return play_stream(native)

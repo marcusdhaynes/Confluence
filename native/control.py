@@ -42,16 +42,25 @@ class InputQueue:
     def get(self,timeout):
         return self.queue.get(timeout=timeout)
 
-def run_panel(native,play):
+def run_panel(native):
     import tkinter as tk
-    root=tk.Tk();root.title('Confluence • Remote input');root.geometry('540x330')
+    from viewer import stream, map_pointer
+    root=tk.Tk();root.title('Confluence • Remote desktop');root.geometry('1000x650');root.minsize(980,620)
     root.configure(bg='#182330')
     status=tk.StringVar(value='Requesting host permission…')
     tk.Label(root,textvariable=status,bg='#182330',fg='white',pady=12).pack(fill='x')
     pad=tk.Canvas(root,bg='#30465c',highlightthickness=0,takefocus=True)
     pad.pack(fill='both',expand=True,padx=12,pady=4)
-    pad.create_text(15,15,anchor='nw',fill='white',text='Click here to focus. Move and click to control the host.\nVideo opens separately. Focus loss releases held input.')
-    tk.Label(root,text='Close this window to disconnect. Control only with host consent.',bg='#182330',fg='white',pady=8).pack()
+    placeholder=pad.create_text(15,15,anchor='nw',fill='white',text='Waiting for encrypted video…')
+    image_id=pad.create_image(0,0,anchor='nw')
+    video_rect=None;image=None;latest_video=queue.Queue(maxsize=1)
+    def publish_video(frame):
+        try:latest_video.put_nowait(frame)
+        except queue.Full:
+            try:latest_video.get_nowait()
+            except queue.Empty:pass
+            latest_video.put_nowait(frame)
+    tk.Label(root,text='Click video to control • Focus loss releases input • Close to disconnect',bg='#182330',fg='white',pady=8).pack()
     latest=InputQueue();messages=queue.Queue();done=threading.Event()
     keys={};buttons=0;pointer=None;active=False;granted=False
     def publish(critical=False):
@@ -72,7 +81,7 @@ def run_panel(native,play):
             line=raw.decode(errors='replace').strip()
             if line.startswith('INPUT '): messages.put(line)
     def playback():
-        try: play(native)
+        try: stream(native,publish_video,done)
         except Exception as e: messages.put(str(e))
         finally: done.set()
     def release(_=None):
@@ -82,7 +91,7 @@ def run_panel(native,play):
         nonlocal active
         active=True
     def key(event,down):
-        if not active or not granted: return
+        if not active or not granted or video_rect is None: return
         if down:
             code=key_code(event.keysym)
             if code is not None: keys[event.keycode]=code
@@ -92,12 +101,16 @@ def run_panel(native,play):
     def move(event):
         nonlocal pointer
         if not active or not granted: return
-        pointer=(round(max(0,min(1,event.x/max(1,pad.winfo_width()-1)))*65535),
-                 round(max(0,min(1,event.y/max(1,pad.winfo_height()-1)))*65535))
+        if video_rect is None:return
+        point=map_pointer(event.x,event.y,video_rect)
+        if point is None:
+            if pointer is not None:leave(event)
+            return
+        pointer=point
     def click(event,down):
         nonlocal buttons
         if down: pad.focus_set();focus();move(event)
-        if not active or not granted: return
+        if not active or not granted or pointer is None: return
         bit={1:1,3:2,2:4}.get(event.num,0)
         buttons=(buttons|bit) if down else (buttons&~bit)
         publish(critical=True)
@@ -105,11 +118,20 @@ def run_panel(native,play):
         nonlocal buttons,pointer
         buttons=0;pointer=None;publish(critical=True)
     def tick():
-        nonlocal granted
+        nonlocal granted,video_rect,image
+        try:
+            w,h,rgb=latest_video.get_nowait()
+            image=tk.PhotoImage(data=f'P6\n{w} {h}\n255\n'.encode()+rgb,format='PPM')
+            pad.itemconfigure(image_id,image=image);pad.itemconfigure(placeholder,state='hidden')
+        except queue.Empty:pass
+        if image is not None:
+            w,h=image.width(),image.height()
+            left=(pad.winfo_width()-w)//2;top=(pad.winfo_height()-h)//2
+            pad.coords(image_id,left,top);video_rect=(left,top,w,h)
         while True:
             try: line=messages.get_nowait()
             except queue.Empty: break
-            if line=='INPUT GRANTED': granted=True;status.set('Control authorized • click the panel to focus')
+            if line=='INPUT GRANTED': granted=True;status.set('Control authorized • click the video to focus')
             elif line.startswith('INPUT DENIED'): granted=False;release();status.set('Host denied remote input • view only')
             else: status.set(line)
         if done.is_set(): root.destroy();return

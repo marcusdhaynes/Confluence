@@ -61,7 +61,9 @@ async fn receive<B:Backend>(c:&quinn::Connection,enabled:bool,backend:B)->Result
     let mut hello=[0;4];timeout(Duration::from_secs(5),recv.read_exact(&mut hello)).await??;
     ensure!(&hello==MAGIC,"invalid input request");
     if !enabled {
-        send.write_all(b"NO!").await?;send.finish()?;return Ok(());
+        send.write_all(b"NO!").await?;send.finish()?;
+        let _=timeout(Duration::from_secs(2),send.stopped()).await;
+        return Ok(());
     }
     send.write_all(b"YES").await?;send.finish()?;
     eprintln!("REMOTE INPUT ACTIVE; stop the host to revoke control");
@@ -162,7 +164,8 @@ mod tests{
             let addr=server.local_addr().unwrap();
             let (host,view)=tokio::join!(async{server.accept().await.unwrap().await.unwrap()},async{client.connect(addr,"localhost").unwrap().await.unwrap()});
             let m=Mock::default();let other=m.clone();
-            let task=tokio::spawn(async move{receive(&host,enabled,other).await.unwrap()});
+            let host_for_task=host.clone();
+            let task=tokio::spawn(async move{receive(&host_for_task,enabled,other).await.unwrap()});
             let (mut tx,mut rx)=view.open_bi().await.unwrap();
             tx.write_all(MAGIC).await.unwrap();
             let reply=rx.read_to_end(3).await.unwrap();
