@@ -1,0 +1,129 @@
+//! Native Android viewer; shares the desktop packet assembler and wire protocol.
+use anyhow::{ensure,Context,Result};
+use confluence_engine::packet::{Assembler,Packet};
+use jni::{JNIEnv,objects::{JByteArray,JClass,JObject,JString},sys::jint};
+use quinn::{ClientConfig,Connection,ConnectionError,Endpoint,TransportConfig,crypto::rustls::QuicClientConfig};
+use rustls::{RootCertStore,pki_types::{CertificateDer,PrivateKeyDer,PrivatePkcs8KeyDer}};
+use std::{net::SocketAddr,sync::Arc,time::{Duration,Instant}};
+use tokio::time::timeout;
+
+fn status(env:&mut JNIEnv,cb:&JObject,message:&str)->Result<()>{
+    let s=env.new_string(message)?;let object=JObject::from(s);
+    env.call_method(cb,"onStatus","(Ljava/lang/String;)V",&[(&object).into()])?;
+    env.delete_local_ref(object)?;Ok(())
+}
+fn stopped(env:&mut JNIEnv,cb:&JObject)->Result<bool>{
+    Ok(env.call_method(cb,"isStopped","()Z",&[])?.z()?)
+}
+fn frame(env:&mut JNIEnv,cb:&JObject,bytes:&[u8])->Result<()>{
+    let array=JObject::from(env.byte_array_from_slice(bytes)?);
+    env.call_method(cb,"onFrame","([B)V",&[(&array).into()])?;
+    env.delete_local_ref(array)?;Ok(())
+}
+fn config(host:&CertificateDer<'static>,cert:Vec<u8>,key:Vec<u8>)->Result<ClientConfig>{
+    ensure!(!host.is_empty()&&host.len()<=65536,"Invalid host certificate");
+    let mut roots=RootCertStore::empty();roots.add(host.clone())?;
+    ensure!(cert.is_empty()==key.is_empty(),"Viewer identity incomplete");
+    let mut cfg=if cert.is_empty(){ClientConfig::with_root_certificates(Arc::new(roots))?}else{
+        ensure!(cert.len()<=65536&&key.len()<=65536,"Invalid viewer identity");
+        let mut tls=rustls::ClientConfig::builder().with_root_certificates(roots)
+            .with_client_auth_cert(vec![CertificateDer::from(cert)],PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key)))?;
+        tls.resumption=rustls::client::Resumption::disabled();
+        ClientConfig::new(Arc::new(QuicClientConfig::try_from(tls)?))
+    };
+    let mut transport=TransportConfig::default();
+    transport.max_idle_timeout(Some(Duration::from_secs(5).try_into()?));
+    transport.keep_alive_interval(Some(Duration::from_secs(1)));
+    cfg.transport_config(Arc::new(transport));Ok(cfg)
+}
+async fn connect(ep:&Endpoint,addr:SocketAddr,pin:&CertificateDer<'static>,token:&str)->Result<Connection>{
+    timeout(Duration::from_secs(5),async{
+        let c=ep.connect(addr,"confluence-host")?.await?;
+        let identity=c.peer_identity().context("Missing host identity")?;
+        let chain=identity.downcast::<Vec<CertificateDer<'static>>>().map_err(|_|anyhow::anyhow!("Invalid host identity"))?;
+        ensure!(chain.len()==1&&chain[0].as_ref()==pin.as_ref(),"Host certificate mismatch");
+        let (mut tx,mut rx)=c.open_bi().await?;
+        let mut request=b"CONFLUENCE/1:".to_vec();request.extend_from_slice(token.as_bytes());
+        tx.write_all(&request).await?;tx.finish()?;
+        ensure!(rx.read_to_end(32).await?==b"OK/1","Pairing rejected");
+        Ok(c)
+    }).await.context("Connection timed out")?
+}
+async fn session(env:&mut JNIEnv<'_>,cb:&JObject<'_>,address:String,token:String,host:Vec<u8>,cert:Vec<u8>,key:Vec<u8>)->Result<()>{
+    let addr:SocketAddr=address.parse().context("Enter an IPv4 address and port")?;
+    ensure!(addr.is_ipv4()&&addr.port()!=0,"IPv4 endpoint required");
+    ensure!(token.len()==64&&token.bytes().all(|b|b.is_ascii_hexdigit()),"Invalid pairing token");
+    let pin=CertificateDer::from(host);
+    let mut endpoint=Endpoint::client("0.0.0.0:0".parse()?)?;
+    endpoint.set_default_client_config(config(&pin,cert,key)?);
+    status(env,cb,"Connecting securely")?;
+    let mut c=connect(&endpoint,addr,&pin,&token).await?;
+    loop {
+        if stopped(env,cb)?{break;}
+        status(env,cb,"Connected — waiting for MJPEG")?;
+        let mut assembler=Assembler::new(250);let started=Instant::now();
+        let mut last_frame=Instant::now();let mut feedback_at=Instant::now();
+        let mut highest=0u64;let mut delivered=0u64;
+        loop {
+            if stopped(env,cb)?{c.close(0u32.into(),b"viewer stopped");return Ok(());}
+            match timeout(Duration::from_millis(200),c.read_datagram()).await{
+                Ok(Ok(d))=>{
+                    if let Ok(p)=Packet::decode(&d){
+                        let id=p.frame;
+                        if let Ok(Some(body))=assembler.push(p,started.elapsed().as_millis() as u64){
+                            // The initial Android client is deliberately MJPEG-only.
+                            ensure!(body.starts_with(&[255,216])&&body.ends_with(&[255,217]),"Set desktop encoder to MJPEG; disable timestamped A/V");
+                            frame(env,cb,&body)?;last_frame=Instant::now();
+                            if id>highest{highest=id;delivered=delivered.saturating_add(1);}
+                            if feedback_at.elapsed()>=Duration::from_secs(2){
+                                let mut report=b"CFR1".to_vec();report.extend_from_slice(&highest.to_be_bytes());report.extend_from_slice(&delivered.to_be_bytes());
+                                let _=c.send_datagram(report.into());feedback_at=Instant::now();
+                            }
+                        }
+                    }
+                }
+                Ok(Err(ConnectionError::ApplicationClosed(close))) if close.reason.as_ref()==b"host stopped"=>return Ok(()),
+                Ok(Err(_))=>break,
+                Err(_)=>{}
+            }
+            if last_frame.elapsed()>=Duration::from_secs(4){break;}
+        }
+        c.close(0u32.into(),b"viewer stalled");
+        status(env,cb,"Reconnecting")?;
+        let deadline=Instant::now()+Duration::from_secs(30);let mut delay=250u64;
+        loop{
+            if stopped(env,cb)?{return Ok(());}
+            ensure!(Instant::now()<deadline,"Recovery window expired");
+            tokio::time::sleep(Duration::from_millis(delay)).await;
+            if stopped(env,cb)?{return Ok(());}
+            let remaining=deadline.saturating_duration_since(Instant::now());
+            if let Ok(Ok(next))=timeout(remaining,connect(&endpoint,addr,&pin,&token)).await{c=next;break;}
+            delay=(delay*2).min(2000);
+        }
+    }
+    c.close(0u32.into(),b"viewer stopped");Ok(())
+}
+#[no_mangle]
+pub extern "system" fn Java_com_somniel_confluence_NativeClient_run(mut env:JNIEnv,_:JClass,address:JString,token:JString,host:JByteArray,cert:JByteArray,key:JByteArray,cb:JObject)->jint{
+    let result=(||->Result<()>{
+        let address:String=env.get_string(&address)?.into();
+        let token:String=env.get_string(&token)?.into();
+        let host=env.convert_byte_array(host)?;let cert=env.convert_byte_array(cert)?;let key=env.convert_byte_array(key)?;
+        let rt=tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+        rt.block_on(session(&mut env,&cb,address,token,host,cert,key))
+    })();
+    match result{Ok(())=>{let _=status(&mut env,&cb,"Disconnected");0},Err(e)=>{if !env.exception_check().unwrap_or(true){let _=status(&mut env,&cb,&format!("Session ended: {e}"));}1}}
+}
+#[no_mangle]
+pub extern "system" fn Java_com_somniel_confluence_NativeClient_generate(mut env:JNIEnv,_:JClass,cert:JString,key:JString)->jint{
+    let result=(||->Result<()>{
+        use std::{fs::OpenOptions,io::Write,os::unix::fs::OpenOptionsExt};
+        let cert:String=env.get_string(&cert)?.into();let key:String=env.get_string(&key)?.into();
+        let identity=rcgen::generate_simple_self_signed(vec!["confluence-host".into()])?;
+        OpenOptions::new().write(true).create_new(true).mode(0o600).open(&key)?.write_all(&identity.key_pair.serialize_der())?;
+        if let Err(e)=OpenOptions::new().write(true).create_new(true).mode(0o600).open(&cert).and_then(|mut f|f.write_all(identity.cert.der().as_ref())){
+            let _=std::fs::remove_file(&key);return Err(e.into());
+        }
+        Ok(())
+    })();if result.is_ok(){0}else{1}
+}

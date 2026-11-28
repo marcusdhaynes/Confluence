@@ -1,0 +1,30 @@
+# Confluence Android native preview
+The first Android application implements a native, view-only desktop stream over
+the same QUIC/TLS and CF1 frame assembler as the desktop client. It uses pinned
+DER host certificates and the existing pairing-token protocol; optional mutual
+TLS uses a locally generated app-private identity (export only its public cert).
+No account credentials or pairing token is stored persistently. Android backup
+and screenshots are disabled; leaving the activity stops sharing on this device.
+The frame receiver sends receiver feedback and attempts bounded reconnects; the
+decoder and display each keep only the latest pending frame.
+
+## Connect
+1. On desktop use MJPEG, recovery enabled, timestamped A/V disabled, and a reachable
+   IPv4 bind address. Enable screen sharing explicitly if desired. Use a LAN/VPN.
+2. On Android import the host public DER certificate and independently verify its
+   fingerprint. For mutual TLS, create/export the Android public certificate and
+   approve it on the host before starting. Enable the identity checkbox.
+3. Enter host IP:port and the pairing token, confirm the fingerprint, and connect.
+4. Disconnect or leave the app to stop the session.
+
+## Build and verify
+Java 17, Gradle 8.9, Android SDK 35, NDK 27.2.12479018 and Rust cargo-ndk.
+Build the Rust cdylib into android/app/src/main/jniLibs for arm64-v8a and x86_64,
+then run gradle -p android assembleDebug assembleDebugAndroidTest. The Android
+workflow installs both APKs in an API 35 x86_64 emulator and checks real native
+mutual-TLS pairing, wrong-token rejection and decoded JPEG frames. Successful
+workflow uploads a debug-signed APK artifact, not a production-signed release.
+
+Current scope: MJPEG-only, view-only, no audio or timestamp mode, no touch
+remote input, no account discovery, no mobile hosting, no H.264 hardware decode,
+no relay integration or public NAT discovery. Physical phone verification pending.

@@ -1,0 +1,37 @@
+"""Run a real native desktop host against an Android emulator instrumentation test."""
+import base64,os,pathlib,re,struct,subprocess,tempfile,threading,time
+ROOT=pathlib.Path(__file__).resolve().parent.parent
+NATIVE=ROOT/'native'/'target'/'release'/'confluence-native-probe'
+def main():
+    with tempfile.TemporaryDirectory() as tmp:
+        p=pathlib.Path(tmp)
+        def identity(name):
+            cert=p/(name+'.der');key=p/(name+'.key')
+            subprocess.run([str(NATIVE),'--generate-identity','--cert',str(cert),'--key',str(key)],check=True,capture_output=True,timeout=10)
+            return cert,key
+        hc,hk=identity('host');vc,vk=identity('viewer')
+        jpeg=subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-f','lavfi','-i','testsrc2=size=320x180:rate=30','-frames:v','1','-threads','1','-c:v','mjpeg','-f','image2pipe','pipe:1'],check=True,capture_output=True,timeout=15).stdout
+        host=subprocess.Popen([str(NATIVE),'--host','--recover','--bind','127.0.0.1:0','--cert',str(hc),'--key',str(hk),'--trust-viewer-cert',str(vc)],stdin=subprocess.PIPE,stderr=subprocess.PIPE)
+        stop=threading.Event()
+        def send():
+            try:
+                while not stop.is_set():
+                    host.stdin.write(struct.pack('>I',len(jpeg))+jpeg);host.stdin.flush();time.sleep(.05)
+            except (OSError,ValueError):pass
+        try:
+            addr=host.stderr.readline().decode().strip().split()[1]
+            host.stderr.readline();token=host.stderr.readline().decode().strip().split()[2]
+            assert re.fullmatch('[a-f0-9]{64}',token)
+            worker=threading.Thread(target=send,daemon=True);worker.start()
+            def b64(path):return base64.b64encode(path.read_bytes()).decode()
+            cmd=['adb','shell','am','instrument','-w','-r','-e','endpoint','10.0.2.2:'+addr.rsplit(':',1)[1],'-e','token',token,'-e','hostCert',b64(hc),'-e','viewerCert',b64(vc),'-e','viewerKey',b64(vk),'com.somniel.confluence.test/androidx.test.runner.AndroidJUnitRunner']
+            r=subprocess.run(cmd,check=True,capture_output=True,text=True,timeout=80)
+            # Never emit test credentials or raw instrumentation argument dumps.
+            if 'OK (1 test)' not in r.stdout or 'FAILURES!!!' in r.stdout:raise RuntimeError('Android native session instrumentation failed')
+            print('PASS: Android rejected wrong token and decoded authenticated desktop MJPEG frames')
+        finally:
+            stop.set()
+            if host.poll() is None:host.kill();host.wait(timeout=5)
+            if host.stdin:host.stdin.close()
+            if host.stderr:host.stderr.close()
+if __name__=='__main__':main()
