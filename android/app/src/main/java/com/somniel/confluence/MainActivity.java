@@ -26,28 +26,29 @@ public final class MainActivity extends Activity {
     private EditText address,token,relayAddress,relayKey;private Spinner routeMode;private TextView status,hostLabel;private Button connect,disconnect,choose,identity;
     private ImageView screen;private TextureView video;private FrameLayout display;private CheckBox mutual,control,audio,gamepad,sync;private LinearLayout setup,root;private Button arm,fullscreen;private boolean immersive;private volatile SurfaceTexture texture;
     private byte[] hostCert;private Session active;private File certFile,keyFile;
-    private final CloudAccount account=new CloudAccount();private boolean cloudBusy,destroyed;private long cloudUntil;private Button cloud;private ScrollView scroll;
+    private final CloudAccount account=new CloudAccount();private boolean cloudBusy,destroyed;private long cloudUntil;private Button cloud;private ScrollView scroll;private boolean tv,foreground;private int cloudEpoch;private LinearLayout playbackControls;private android.hardware.input.InputManager inputManager;private int padDevice=-1;private AlertDialog approval;
     private static final int OPEN=11,EXPORT=12;
-    private TextView text(String s){TextView t=new TextView(this);t.setText(s);t.setTextColor(Color.WHITE);return t;}
-    private Button button(String title,Runnable action){Button b=new Button(this);b.setText(title);b.setOnClickListener(v->action.run());return b;}
-    private EditText input(String hint,boolean secret){EditText e=new EditText(this);e.setHint(hint);e.setSingleLine(true);e.setInputType(InputType.TYPE_CLASS_TEXT|(secret?InputType.TYPE_TEXT_VARIATION_PASSWORD:InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS));e.setSaveEnabled(false);return e;}
+    private TextView text(String s){TextView t=new TextView(this);t.setText(s);t.setTextColor(Color.WHITE);if(tv)t.setTextSize(18);return t;}
+    private Button button(String title,Runnable action){Button b=new Button(this);b.setText(title);if(tv)TvUi.button(b);b.setOnClickListener(v->action.run());return b;}
+    private EditText input(String hint,boolean secret){EditText e=new EditText(this);e.setHint(hint);e.setSingleLine(true);e.setInputType(InputType.TYPE_CLASS_TEXT|(secret?InputType.TYPE_TEXT_VARIATION_PASSWORD:InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS));e.setSaveEnabled(false);if(tv){e.setTextSize(18);e.setMinHeight(TvUi.dp(this,48));}return e;}
     @Override public void onCreate(Bundle state){
-        super.onCreate(state);getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        super.onCreate(state);tv=TvUi.isTelevision(this);getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         certFile=new File(getNoBackupFilesDir(),"viewer-cert.der");keyFile=new File(getNoBackupFilesDir(),"viewer-key.der");
-        root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(20,16,20,16);root.setBackgroundColor(0xff101a26);
-        TextView title=text("CONFLUENCE");title.setTextSize(26);root.addView(title);
-        status=text("Native Android preview · H.264 / MJPEG");root.addView(status);
+        root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(tv?TvUi.dp(this,36):20,tv?TvUi.dp(this,24):16,tv?TvUi.dp(this,36):20,tv?TvUi.dp(this,24):16);root.setBackgroundColor(0xff101a26);
+        TextView title=text("CONFLUENCE");title.setTextSize(tv?30:26);root.addView(title);
+        status=text(tv?"Television viewer · D-pad / controller · H.264 / MJPEG":"Native Android preview · H.264 / MJPEG");root.addView(status);
         setup=new LinearLayout(this);setup.setOrientation(LinearLayout.VERTICAL);
-        scroll=new ScrollView(this);scroll.addView(setup);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,3));
+        scroll=new ScrollView(this);if(tv)scroll.setFillViewport(true);scroll.addView(setup);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,3));
         address=input("Host IPv4:port",false);token=input("64-character pairing token",true);
-        cloud=button("Cloud devices / invitations",this::cloudMenu);setup.addView(cloud);
-        setup.addView(button("Host Android screen",()->startActivity(new Intent(this,HostActivity.class))));
-        setup.addView(address);setup.addView(token);
+        cloud=button("Cloud devices / invitations",this::cloudMenu);cloud.setTag("cloud");setup.addView(cloud);
+        if(!tv)setup.addView(button("Host Android screen",()->startActivity(new Intent(this,HostActivity.class))));
+        address.setTag("address");token.setTag("token");setup.addView(address);setup.addView(token);
         choose=button("Choose trusted host certificate (.der)",()->pick(false));setup.addView(choose);
+        if(tv)setup.addView(button("Enter host public DER hex",this::manualPin));
         hostLabel=text("No trusted host certificate selected");setup.addView(hostLabel);
         mutual=new CheckBox(this);mutual.setText("Use my approved device identity");setup.addView(mutual);
         identity=button("Create / Export my public certificate",this::exportIdentity);setup.addView(identity);
-        control=new CheckBox(this);control.setText("Request touch / physical keyboard control (Windows host)");setup.addView(control);
+        control=new CheckBox(this);control.setText(tv?"Request remote D-pad / keyboard control (Windows host)":"Request touch / physical keyboard control (Windows host)");setup.addView(control);
         gamepad=new CheckBox(this);gamepad.setText("Request controller (requires host virtual gamepad driver)");setup.addView(gamepad);
         audio=new CheckBox(this);audio.setText("Receive host audio");setup.addView(audio);
         sync=new CheckBox(this);sync.setText("Timestamped A/V (match desktop host)");setup.addView(sync);
@@ -56,8 +57,9 @@ public final class MainActivity extends Activity {
         relayAddress=input("Authorized relay IPv4:port",false);relayKey=input("Private viewer relay key (64 hex)",true);setup.addView(relayAddress);setup.addView(relayKey);
         setup.addView(text("Relay requires an operator-configured relay, fresh viewer key, mutual TLS and view-only mode."));
         setup.addView(text("Host: independent H.264 or MJPEG, recovery enabled. Match timestamped A/V on both peers. For mutual TLS, approve this device's exported public certificate."));
-        connect=button("Connect",this::confirm);setup.addView(connect);
-        disconnect=button("Disconnect",this::stop);root.addView(disconnect);disconnect.setEnabled(false);
+        connect=button("Connect",this::confirm);connect.setTag("connect");setup.addView(connect);
+        playbackControls=new LinearLayout(this);playbackControls.setOrientation(tv?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);
+        disconnect=button("Disconnect",this::stop);disconnect.setTag("disconnect");disconnect.setEnabled(false);
         screen=new ImageView(this);screen.setScaleType(ImageView.ScaleType.FIT_CENTER);screen.setBackgroundColor(Color.BLACK);
         display=new FrameLayout(this);display.setBackgroundColor(Color.BLACK);
         display.addView(screen,new FrameLayout.LayoutParams(-1,-1));
@@ -70,12 +72,24 @@ public final class MainActivity extends Activity {
         display.addView(video,new FrameLayout.LayoutParams(-1,-1,android.view.Gravity.CENTER));video.setAlpha(0f);
         display.setOnTouchListener((v,e)->touch(e));
         display.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->resizeVideo());
-        root.addView(display,new LinearLayout.LayoutParams(-1,0,1));
-        arm=button("Arm touch",()->{Session s=active;if(s!=null&&s.fresh()&&s.input.arm()){arm.setText("Release touch");}else if(s!=null){s.input.release();arm.setText("Arm touch");}});
-        arm.setOnClickListener(v->{Session s=active;if(s==null)return;if(s.input.isArmed()){s.input.release();arm.setText("Arm touch");}else if(s.fresh()&&s.input.arm())arm.setText("Release touch");});
-        arm.setEnabled(false);root.addView(arm);
-        fullscreen=button("Fullscreen",this::toggleFullscreen);root.addView(fullscreen);fullscreen.setEnabled(false);
+        root.addView(display,new LinearLayout.LayoutParams(-1,tv?TvUi.dp(this,2):0,tv?0:1));
+        arm=button("Arm touch",()->{Session s=active;if(s!=null&&s.fresh()&&s.input.arm()){arm.setText(armLabel(true));}else if(s!=null){s.input.release();arm.setText(armLabel(false));}});
+        arm.setOnClickListener(v->{Session s=active;if(s==null)return;if(s.input.isArmed()){s.input.release();arm.setText(armLabel(false));}else if(s.fresh()&&s.input.arm())arm.setText(armLabel(true));});
+        arm.setEnabled(false);arm.setTag("arm");arm.setText(armLabel(false));
+        fullscreen=button("Fullscreen",this::toggleFullscreen);fullscreen.setEnabled(false);
+        for(Button b:new Button[]{arm,fullscreen,disconnect}){
+            if(tv){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1);p.setMargins(TvUi.dp(this,4),TvUi.dp(this,6),TvUi.dp(this,4),0);playbackControls.addView(b,p);}
+            else playbackControls.addView(b);
+        }
+        root.addView(playbackControls);if(tv)playbackControls.setVisibility(View.GONE);
         setContentView(root);
+        if(tv){for(int i=0;i<setup.getChildCount();i++){View v=setup.getChildAt(i);if(v instanceof CheckBox){((CheckBox)v).setTextSize(18);v.setMinimumHeight(TvUi.dp(this,48));}if(v.isFocusable()&&v.getLayoutParams() instanceof LinearLayout.LayoutParams){LinearLayout.LayoutParams p=(LinearLayout.LayoutParams)v.getLayoutParams();p.bottomMargin=TvUi.dp(this,6);}}TvUi.wire(setup,false);TvUi.wire(playbackControls,true);cloud.requestFocus();}
+        inputManager=(android.hardware.input.InputManager)getSystemService(INPUT_SERVICE);
+    }
+    private String armLabel(boolean armed){return tv?(armed?"Release remote input":"Arm remote input"):(armed?"Release touch":"Arm touch");}
+    private void manualPin(){
+        EditText hex=input("Public certificate hex",false);hex.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(131072)});
+        new AlertDialog.Builder(this).setTitle("Import public host certificate").setMessage("Paste DER certificate hex with a keyboard, or use cloud invitations. Never paste a private key.").setView(hex).setNegativeButton("Cancel",null).setPositiveButton("Import",(d,w)->{try{byte[] pin=CloudAccount.unhex(hex.getText().toString().trim());CloudAccount.certificate(pin);clearLoaded();hostCert=pin;hostLabel.setText("SHA-256: "+fingerprint(pin));}catch(Exception e){status.setText("Invalid public DER certificate");}}).show();
     }
     private static byte[] bounded(InputStream in)throws IOException{
         try(InputStream source=in;ByteArrayOutputStream out=new ByteArrayOutputStream()){
@@ -93,7 +107,7 @@ public final class MainActivity extends Activity {
         Intent i=new Intent(export?Intent.ACTION_CREATE_DOCUMENT:Intent.ACTION_OPEN_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("application/octet-stream");
         if(export)i.putExtra(Intent.EXTRA_TITLE,"confluence-android-public.der");
-        startActivityForResult(i,export?EXPORT:OPEN);
+        try{startActivityForResult(i,export?EXPORT:OPEN);}catch(android.content.ActivityNotFoundException e){status.setText(tv?"No file picker. Use cloud invitations or enter public DER hex.":"No compatible file picker installed.");}
     }
     private byte[] localCert()throws Exception{
         if(!certFile.isFile()&&!keyFile.isFile()&&NativeClient.generate(certFile.getAbsolutePath(),keyFile.getAbsolutePath())!=0)throw new IOException("Identity creation failed");
@@ -103,12 +117,12 @@ public final class MainActivity extends Activity {
     interface Work<T>{T run()throws Exception;}
     interface Result<T>{void accept(T result);}
     private <T> void cloudWork(Work<T> work,Result<T> result){
-        if(cloudBusy||active!=null||destroyed)return;cloudBusy=true;cloud.setEnabled(false);connect.setEnabled(false);status.setText("Contacting Confluence account…");
+        if(cloudBusy||active!=null||destroyed||!foreground)return;final int epoch=cloudEpoch;cloudBusy=true;cloud.setEnabled(false);connect.setEnabled(false);status.setText("Contacting Confluence account…");
         new Thread(()->{
             T value=null;String error=null;
             try{value=work.run();}catch(Exception e){error="Account operation failed. Check sign-in, identity, network and invitation validity.";}
             final T v=value;final String problem=error;
-            runOnUiThread(()->{cloudBusy=false;if(destroyed){account.clear();return;}cloud.setEnabled(true);connect.setEnabled(true);
+            runOnUiThread(()->{cloudBusy=false;if(destroyed||epoch!=cloudEpoch||!foreground){account.clear();if(!destroyed){cloud.setEnabled(true);connect.setEnabled(true);}return;}cloud.setEnabled(true);connect.setEnabled(true);
                 if(problem!=null)status.setText(problem);else result.accept(v);});
         },"confluence-cloud").start();
     }
@@ -123,7 +137,7 @@ public final class MainActivity extends Activity {
         }
         new AlertDialog.Builder(this).setTitle("Cloud devices").setItems(new String[]{"Register this phone","Find host invitations","Sign out"},(d,w)->{
             if(w==0){
-                EditText name=input("Device name",false);name.setText("Android");
+                EditText name=input("Device name",false);name.setText(tv?"Android TV":"Android");
                 new AlertDialog.Builder(this).setTitle("Register public certificate only").setMessage("Private key stays on this phone. Host must explicitly approve this identity.").setView(name).setNegativeButton("Cancel",null)
                     .setPositiveButton("Register",(dd,ww)->{String label=name.getText().toString();cloudWork(()->{byte[] cert=localCert(),key=bounded(new FileInputStream(keyFile));
                         try{return account.register(label,cert,key);}finally{Arrays.fill(key,(byte)0);}},v->{mutual.setChecked(true);status.setText("Phone registered. Approve it on the desktop host.");});}).show();
@@ -140,6 +154,7 @@ public final class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("Confirm host fingerprint").setMessage("Confirm independently before claiming this one-time invitation:\n\n"+invite.fp)
             .setNegativeButton("Cancel",null).setPositiveButton("Claim",(d,w)->cloudWork(()->account.claim(invite,localCert()),c->{
                 hostCert=c.cert;hostLabel.setText("SHA-256: "+invite.fp);address.setText(c.address);token.setText(c.token);mutual.setChecked(true);
+                address.setEnabled(false);token.setEnabled(false);mutual.setEnabled(false);
                 cloudUntil=SystemClock.elapsedRealtime()+20000;status.setText("Invitation loaded. Connect immediately.");
                 long until=cloudUntil;token.postDelayed(()->{if(cloudUntil==until){clearLoaded();status.setText("Invitation cleared; request another if needed.");}},20000);
             })).show();
@@ -157,13 +172,14 @@ public final class MainActivity extends Activity {
         if(result!=RESULT_OK||data==null||data.getData()==null)return;
         Uri uri=data.getData();
         try{
-            if(request==OPEN){clearLoaded();hostCert=bounded(getContentResolver().openInputStream(uri));hostLabel.setText("SHA-256: "+fingerprint(hostCert));}
+            if(request==OPEN){clearLoaded();byte[] pin=bounded(getContentResolver().openInputStream(uri));CloudAccount.certificate(pin);hostCert=pin;hostLabel.setText("SHA-256: "+fingerprint(hostCert));}
             else if(request==EXPORT){try(OutputStream out=getContentResolver().openOutputStream(uri,"w")){if(out==null)throw new IOException("Export unavailable");out.write(bounded(new FileInputStream(certFile)));}status.setText("Public certificate exported. Private key remains in app storage.");}
         }catch(Exception e){status.setText(e.getMessage());}
     }
-    private void clearLoaded(){if(cloudUntil!=0){cloudUntil=0;token.setText("");hostCert=null;hostLabel.setText("No trusted host certificate selected");}}
+    private void clearLoaded(){if(cloudUntil!=0){cloudUntil=0;token.setText("");hostCert=null;hostLabel.setText("No trusted host certificate selected");}unlockInvite();}
+    private void unlockInvite(){address.setEnabled(true);token.setEnabled(true);mutual.setEnabled(true);if(tv)TvUi.wire(setup,false);}
     private void confirm(){
-        if(active!=null||cloudBusy)return;
+        if(active!=null||cloudBusy||!foreground||approval!=null)return;
         if(cloudUntil!=0&&SystemClock.elapsedRealtime()>=cloudUntil){clearLoaded();status.setText("Invitation expired locally; request a fresh invitation");return;}
         String endpoint=address.getText().toString().trim(),secret=token.getText().toString().trim();
         if(texture==null){status.setText("Video surface not ready");return;}
@@ -174,21 +190,24 @@ public final class MainActivity extends Activity {
         try{
             byte[] cert=mutual.isChecked()?bounded(new FileInputStream(certFile)):new byte[0];
             byte[] key=mutual.isChecked()?bounded(new FileInputStream(keyFile)):new byte[0];
-            new AlertDialog.Builder(this).setTitle("Verify host identity").setMessage("Confirm this SHA-256 fingerprint independently before connecting:\n\n"+fingerprint(hostCert))
+            approval=new AlertDialog.Builder(this).setTitle("Verify host identity").setMessage("Confirm this SHA-256 fingerprint independently before connecting:\n\n"+fingerprint(approvedPin))
                 .setNegativeButton("Cancel",(d,w)->Arrays.fill(key,(byte)0))
                 .setOnCancelListener(d->Arrays.fill(key,(byte)0))
-                .setPositiveButton("Connect",(d,w)->{if(inviteDeadline!=0&&(cloudUntil!=inviteDeadline||SystemClock.elapsedRealtime()>=inviteDeadline)){Arrays.fill(key,(byte)0);clearLoaded();return;}token.setText("");relayKey.setText("");cloudUntil=0;start(endpoint,secret,approvedPin,cert,key,routing,remote,relaySecret);}).show();
+                .setPositiveButton("Connect",(d,w)->{if(!foreground||inviteDeadline!=0&&(cloudUntil!=inviteDeadline||SystemClock.elapsedRealtime()>=inviteDeadline)){Arrays.fill(key,(byte)0);clearLoaded();return;}token.setText("");relayKey.setText("");cloudUntil=0;unlockInvite();start(endpoint,secret,approvedPin,cert,key.clone(),routing,remote,relaySecret);}).create();
+            approval.setOnDismissListener(dialog->{Arrays.fill(key,(byte)0);approval=null;});
+            approval.show();
         }catch(Exception e){status.setText(e.getMessage());}
     }
     private void start(String endpoint,String secret,byte[] pin,byte[] cert,byte[] key,int routing,String remote,String relaySecret){
         if(active!=null){Arrays.fill(key,(byte)0);return;}
-        Session s=new Session(control.isChecked()||gamepad.isChecked(),gamepad.isChecked(),sync.isChecked());active=s;scroll.setVisibility(View.GONE);disconnect.setEnabled(true);fullscreen.setEnabled(true);
+        Session s=new Session(control.isChecked()||gamepad.isChecked(),gamepad.isChecked(),sync.isChecked());active=s;padDevice=-1;scroll.setVisibility(View.GONE);disconnect.setEnabled(true);fullscreen.setEnabled(true);
+        if(tv){display.setLayoutParams(new LinearLayout.LayoutParams(-1,0,1));playbackControls.setVisibility(View.VISIBLE);disconnect.requestFocus();if(!immersive)toggleFullscreen();}
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if(audio.isChecked())s.audio=new OpusAudio(s.timed,s::fresh,message->runOnUiThread(()->{if(active==s)status.setText(message);}));
         Surface surface=new Surface(texture);
         Thread decoder=new Thread(()->{
             AvcDecoder avc=new AvcDecoder(surface,new AvcDecoder.Listener(){
-                public void format(int w,int h,boolean hardware){s.width=w;s.height=h;s.input.release();runOnUiThread(()->{if(active==s){video.setAlpha(1f);screen.setVisibility(View.INVISIBLE);resizeVideo();status.setText(hardware?"H.264 hardware decoder":"H.264 software decoder");arm.setText("Arm touch");}});}
+                public void format(int w,int h,boolean hardware){s.width=w;s.height=h;s.input.release();runOnUiThread(()->{if(active==s){video.setAlpha(1f);screen.setVisibility(View.INVISIBLE);resizeVideo();status.setText(hardware?"H.264 hardware decoder":"H.264 software decoder");arm.setText(armLabel(false));}});}
                 public void presented(){s.lastFrame=SystemClock.elapsedRealtime();}
             });
             int mode=0;
@@ -215,7 +234,7 @@ public final class MainActivity extends Activity {
                 public String relayAddress(){return remote;}
                 public String relayKey(){return relaySecret;}
                 public void onAudio(byte[] body){if(s.audio!=null)s.audio.push(body);}
-                public void onControl(boolean granted){s.input.grant(granted);runOnUiThread(()->{if(active==s){arm.setEnabled(granted);arm.setText("Arm touch");}});}
+                public void onControl(boolean granted){s.input.grant(granted);runOnUiThread(()->{if(active==s){arm.setEnabled(granted);arm.setText(armLabel(false));if(tv)TvUi.wire(playbackControls,true);}});}
                 public byte[] pollInput(){if(!s.fresh())s.input.release();return s.input.poll(SystemClock.elapsedRealtime());}
                 public void onFrame(byte[] data){if(!s.stop.get())s.encoded.set(data);}
                 public void onStatus(String message){if(message.startsWith("Reconnecting")){s.lastFrame=0;s.encoded.set(null);s.input.release();if(s.audio!=null)s.audio.reset();}runOnUiThread(()->{if(active==s)status.setText(message);});}
@@ -224,7 +243,7 @@ public final class MainActivity extends Activity {
                 Arrays.fill(key,(byte)0);s.stop.set(true);if(s.audio!=null)s.audio.close();decoder.interrupt();
                 try{decoder.join(1500);}catch(InterruptedException ignored){}
                 Bitmap b=s.decoded.getAndSet(null);if(b!=null)b.recycle();
-                runOnUiThread(()->{if(active==s){active=null;scroll.setVisibility(View.VISIBLE);disconnect.setEnabled(false);arm.setEnabled(false);fullscreen.setEnabled(false);if(immersive)toggleFullscreen();screen.setVisibility(View.VISIBLE);screen.setImageDrawable(null);video.setAlpha(0f);getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);}});
+                runOnUiThread(()->{if(active==s){active=null;padDevice=-1;scroll.setVisibility(View.VISIBLE);if(tv){playbackControls.setVisibility(View.GONE);display.setLayoutParams(new LinearLayout.LayoutParams(-1,TvUi.dp(this,2),0));cloud.requestFocus();}disconnect.setEnabled(false);arm.setEnabled(false);fullscreen.setEnabled(false);if(immersive)toggleFullscreen();screen.setVisibility(View.VISIBLE);screen.setImageDrawable(null);video.setAlpha(0f);getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);}});
             }
         },"confluence-quic").start();
     }
@@ -241,34 +260,41 @@ public final class MainActivity extends Activity {
         Session s=active;if(s==null||s.width<1||s.height<1||display.getWidth()<1||display.getHeight()<1)return;
         double factor=Math.min((double)display.getWidth()/s.width,(double)display.getHeight()/s.height);
         int w=Math.max(1,(int)(s.width*factor)),h=Math.max(1,(int)(s.height*factor));
-        android.view.ViewGroup.LayoutParams p=video.getLayoutParams();if(p.width!=w||p.height!=h){p.width=w;p.height=h;video.setLayoutParams(p);s.input.release();arm.setText("Arm touch");}
+        android.view.ViewGroup.LayoutParams p=video.getLayoutParams();if(p.width!=w||p.height!=h){p.width=w;p.height=h;video.setLayoutParams(p);s.input.release();arm.setText(armLabel(false));}
     }
     private boolean touch(MotionEvent e){
         Session s=active;if(s==null||!s.input.isArmed()||!s.fresh())return false;
-        if(e.getPointerCount()!=1){s.input.release();arm.setText("Arm touch");return true;}
+        if(e.getPointerCount()!=1){s.input.release();arm.setText(armLabel(false));return true;}
         int[] point=TouchInput.map(e.getX(),e.getY(),display.getWidth(),display.getHeight(),s.width,s.height);
         switch(e.getActionMasked()){
             case MotionEvent.ACTION_DOWN:s.input.press(point);break;
             case MotionEvent.ACTION_MOVE:s.input.move(point);break;
             case MotionEvent.ACTION_UP:s.input.up(point);break;
-            case MotionEvent.ACTION_CANCEL:s.input.release();arm.setText("Arm touch");break;
+            case MotionEvent.ACTION_CANCEL:s.input.release();arm.setText(armLabel(false));break;
         }
         return true;
     }
     private void toggleFullscreen(){
         immersive=!immersive;fullscreen.setText(immersive?"Exit fullscreen":"Fullscreen");
-        if(active!=null)active.input.release();arm.setText("Arm touch");
+        if(active!=null)active.input.release();arm.setText(armLabel(false));
         if(android.os.Build.VERSION.SDK_INT>=30){
             WindowInsetsController c=getWindow().getInsetsController();if(c!=null){if(immersive){c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);c.hide(WindowInsets.Type.systemBars());}else c.show(WindowInsets.Type.systemBars());}
         }else getWindow().getDecorView().setSystemUiVisibility(immersive?5894:0);
-        root.setPadding(immersive?0:20,immersive?0:16,immersive?0:20,immersive?0:16);
+        root.setPadding(immersive?0:tv?TvUi.dp(this,36):20,immersive?0:tv?TvUi.dp(this,24):16,immersive?0:tv?TvUi.dp(this,36):20,immersive?0:tv?TvUi.dp(this,24):16);
     }
     @Override public boolean dispatchKeyEvent(android.view.KeyEvent event){
         Session s=active;int code=event.getKeyCode();
+        if(s!=null&&tv&&(code==android.view.KeyEvent.KEYCODE_BACK||code==android.view.KeyEvent.KEYCODE_ESCAPE)){
+            if(event.getAction()==android.view.KeyEvent.ACTION_DOWN&&event.getRepeatCount()==0){if(s.input.isArmed()){s.input.release();arm.setText(armLabel(false));arm.requestFocus();}else stop();}return true;
+        }
         if(s!=null&&s.fresh()&&hasWindowFocus()){
             boolean down=event.getAction()==android.view.KeyEvent.ACTION_DOWN;
-            if(code==android.view.KeyEvent.KEYCODE_ESCAPE){s.input.release();arm.setText("Arm touch");return true;}
-            if(s.requestGamepad&&(event.getSource()&android.view.InputDevice.SOURCE_GAMEPAD)==android.view.InputDevice.SOURCE_GAMEPAD&&s.input.padKey(code,down))return true;
+            if(code==android.view.KeyEvent.KEYCODE_ESCAPE){s.input.release();arm.setText(armLabel(false));return true;}
+            if(s.requestGamepad&&TvUi.gamepad(event)){
+                if(!selectPad(event.getDeviceId(),s))return true;
+                if(s.input.isArmed()&&s.input.padKey(code,down))return true;
+                if(!tv&&s.input.padKey(code,down))return true;
+            }
             if(s.input.key(code,down))return true;
         }
         return super.dispatchKeyEvent(event);
@@ -276,15 +302,24 @@ public final class MainActivity extends Activity {
     @Override public boolean onGenericMotionEvent(MotionEvent event){
         Session s=active;
         if(s!=null&&s.requestGamepad&&s.fresh()&&hasWindowFocus()&&(event.getSource()&android.view.InputDevice.SOURCE_JOYSTICK)==android.view.InputDevice.SOURCE_JOYSTICK){
+            if(!selectPad(event.getDeviceId(),s))return true;
             s.input.axes(event.getAxisValue(MotionEvent.AXIS_X),event.getAxisValue(MotionEvent.AXIS_Y),event.getAxisValue(MotionEvent.AXIS_Z),event.getAxisValue(MotionEvent.AXIS_RZ),
                 Math.max(event.getAxisValue(MotionEvent.AXIS_LTRIGGER),event.getAxisValue(MotionEvent.AXIS_BRAKE)),
                 Math.max(event.getAxisValue(MotionEvent.AXIS_RTRIGGER),event.getAxisValue(MotionEvent.AXIS_GAS)),event.getAxisValue(MotionEvent.AXIS_HAT_X),event.getAxisValue(MotionEvent.AXIS_HAT_Y));return true;
         }
         return super.onGenericMotionEvent(event);
     }
-    @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(!focused&&active!=null){active.input.release();arm.setText("Arm touch");}}
+    private boolean selectPad(int id,Session s){if(padDevice<0){padDevice=id;s.input.resetController();}return padDevice==id;}
+    private final android.hardware.input.InputManager.InputDeviceListener devices=new android.hardware.input.InputManager.InputDeviceListener(){
+        public void onInputDeviceAdded(int id){}
+        public void onInputDeviceChanged(int id){lost(id);}
+        public void onInputDeviceRemoved(int id){lost(id);}
+        private void lost(int id){if(id==padDevice){padDevice=-1;if(active!=null){active.input.resetController();arm.setText(armLabel(false));}}}
+    };
+    @Override protected void onStart(){super.onStart();foreground=true;if(inputManager!=null)inputManager.registerInputDeviceListener(devices,null);}
+    @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(!focused&&active!=null){active.input.release();arm.setText(armLabel(false));}}
     private void stop(){if(active!=null){active.input.release();active.stop.set(true);status.setText("Disconnecting…");disconnect.setEnabled(false);screen.setImageDrawable(null);}}
-    @Override protected void onStop(){stop();clearLoaded();relayKey.setText("");super.onStop();}
+    @Override protected void onStop(){foreground=false;cloudEpoch++;if(approval!=null)approval.dismiss();stop();clearLoaded();token.setText("");relayKey.setText("");if(!cloudBusy)account.clear();if(inputManager!=null)inputManager.unregisterInputDeviceListener(devices);padDevice=-1;super.onStop();}
     private static final class Session{
         final AtomicBoolean stop=new AtomicBoolean(),posted=new AtomicBoolean();
         final AtomicReference<byte[]> encoded=new AtomicReference<>();

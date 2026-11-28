@@ -58,7 +58,7 @@ def main():
             cmd=['adb','shell','am','instrument','-w','-r','-e','endpoint','10.0.2.2:'+addr.rsplit(':',1)[1],'-e','token',token,'-e','hostCert',b64(hc),'-e','hostKey',b64(hk),'-e','viewerCert',b64(vc),'-e','viewerKey',b64(vk),'-e','avc',base64.b64encode(avc).decode(),'-e','opus',base64.b64encode(opus).decode(),'-e','relayAddress','10.0.2.2:'+relay_addr.rsplit(':',1)[1],'-e','relayKey',relay_secret,'com.somniel.confluence.test/androidx.test.runner.AndroidJUnitRunner']
             test='com.somniel.confluence.NativeSessionTest#timestampedDesktopStreamDeliversBothTracks'
             runner=cmd[-1]
-            instrument(cmd[:-1]+['-e','notClass',test,runner],6,'Legacy Android integration')
+            instrument(cmd[:-1]+['-e','class','com.somniel.confluence.NativeSessionTest','-e','notClass',test,runner],6,'Legacy Android integration')
             # Start the timed host only when its test is ready; initial pairing has a 60-second window.
             timed_host=subprocess.Popen([str(NATIVE),'--host','--recover','--audio','--bind','127.0.0.1:0','--cert',str(hc),'--key',str(hk),'--trust-viewer-cert',str(vc)],stdin=subprocess.PIPE,stderr=subprocess.PIPE)
             timed_addr=timed_host.stderr.readline().decode().strip().split()[1]

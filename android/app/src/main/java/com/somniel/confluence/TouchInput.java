@@ -38,7 +38,7 @@ final class TouchInput {
         if(code>=KeyEvent.KEYCODE_0&&code<=KeyEvent.KEYCODE_9)return 48+code-KeyEvent.KEYCODE_0;
         if(code>=KeyEvent.KEYCODE_F1&&code<=KeyEvent.KEYCODE_F12)return 112+code-KeyEvent.KEYCODE_F1;
         switch(code){
-            case KeyEvent.KEYCODE_DEL:return 8;case KeyEvent.KEYCODE_TAB:return 9;case KeyEvent.KEYCODE_ENTER:return 13;
+            case KeyEvent.KEYCODE_DEL:return 8;case KeyEvent.KEYCODE_TAB:return 9;case KeyEvent.KEYCODE_ENTER:case KeyEvent.KEYCODE_DPAD_CENTER:return 13;
             case KeyEvent.KEYCODE_SHIFT_LEFT:case KeyEvent.KEYCODE_SHIFT_RIGHT:return 16;
             case KeyEvent.KEYCODE_CTRL_LEFT:case KeyEvent.KEYCODE_CTRL_RIGHT:return 17;
             case KeyEvent.KEYCODE_ALT_LEFT:case KeyEvent.KEYCODE_ALT_RIGHT:return 18;
@@ -85,6 +85,7 @@ final class TouchInput {
         if(armed&&!padReady&&neutral())padReady=true;
         return true;
     }
+    synchronized void resetController(){release();padButtons=hat=lt=rt=lx=ly=rx=ry=0;padReady=false;}
     static int axis(float n){return Math.abs(n)<.18f?0:Math.round(Math.max(-1,Math.min(1,n))*32767);}
     static int trigger(float n){return n<.12f?0:Math.round(Math.max(0,Math.min(1,n))*255);}
     synchronized void axes(float x,float y,float z,float rz,float left,float right,float hx,float hy){
