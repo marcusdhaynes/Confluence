@@ -77,6 +77,10 @@ impl<B:Backend> Drop for Held<B>{
 }
 
 async fn receive<B:Backend>(c:&quinn::Connection,enabled:bool,backend:B,gamepad_path:Option<&str>)->Result<()>{
+    receive_with(c,enabled,backend,gamepad_path,gamepad::open).await
+}
+async fn receive_with<B:Backend,F>(c:&quinn::Connection,enabled:bool,backend:B,gamepad_path:Option<&str>,open:F)->Result<()>
+where F:FnOnce(&str)->Result<Box<dyn gamepad::Sink>>+Send{
     let (mut send,mut recv)=c.accept_bi().await?;
     let mut hello=[0;4];timeout(Duration::from_secs(5),recv.read_exact(&mut hello)).await??;
     let controller=&hello==MAGIC3;
@@ -88,7 +92,7 @@ async fn receive<B:Backend>(c:&quinn::Connection,enabled:bool,backend:B,gamepad_
         return Ok(());
     }
     let mut pad=if controller{
-        match gamepad::open(gamepad_path.unwrap()){
+        match open(gamepad_path.unwrap()){
             Ok(sink)=>Some(gamepad::Lease::new(sink)),
             Err(e)=>{eprintln!("Controller backend unavailable: {e}");send.write_all(b"NO!").await?;send.finish()?;let _=timeout(Duration::from_secs(2),send.stopped()).await;return Ok(());}
         }
@@ -241,6 +245,31 @@ mod tests{
         assert_eq!(*m.0.lock().unwrap(),vec![(17,0,1),(0,-120,2)]);
     }
     fn packet()->[u8;SIZE]{let mut b=[0;SIZE];b[0]=1;b[8+65/8]=1<<(65%8);b}
+    #[derive(Clone,Default)]
+    struct PadMock(Arc<Mutex<Vec<gamepad::Report>>>);
+    impl gamepad::Sink for PadMock{fn update(&mut self,r:gamepad::Report)->Result<()>{self.0.lock().unwrap().push(r);Ok(())}}
+    #[tokio::test] async fn controller_forwarding_and_independent_lease_over_quic(){
+        let (server,client)=crate::endpoints().unwrap();
+        let addr=server.local_addr().unwrap();
+        let (host,view)=tokio::join!(async{server.accept().await.unwrap().await.unwrap()},async{client.connect(addr,"localhost").unwrap().await.unwrap()});
+        let pad=PadMock::default();let backend=pad.clone();
+        let task=tokio::spawn(async move{receive_with(&host,true,Mock::default(),Some("mock"),move |_|Ok(Box::new(backend))).await.unwrap()});
+        let (mut tx,mut rx)=view.open_bi().await.unwrap();tx.write_all(MAGIC3).await.unwrap();
+        assert_eq!(rx.read_to_end(3).await.unwrap(),b"YES");
+        let mut b=[0u8;SIZE];b[0]=3;b[4..6].copy_from_slice(&0x1000u16.to_be_bytes());b[6]=255;b[8..10].copy_from_slice(&(-30000i16).to_be_bytes());
+        tx.write_all(&b).await.unwrap();
+        // Keyboard heartbeats must not extend the independent controller lease.
+        let mut heartbeat=[0u8;SIZE];heartbeat[0]=1;
+        for _ in 0..8{tokio::time::sleep(Duration::from_millis(100)).await;tx.write_all(&heartbeat).await.unwrap();}
+        tx.finish().unwrap();
+        timeout(Duration::from_secs(3),task).await.unwrap().unwrap();
+        let events=pad.0.lock().unwrap();
+        assert_eq!(events.first().unwrap().buttons,0x1000);
+        assert_eq!(events.first().unwrap().lx,-30000);
+        assert_eq!(events.first().unwrap().left_trigger,255);
+        assert_eq!(events.get(1),Some(&gamepad::Report::default()));
+        assert_eq!(events.last(),Some(&gamepad::Report::default()));
+    }
     #[tokio::test] async fn controller_requires_separate_authorization(){
         let (server,client)=crate::endpoints().unwrap();
         let addr=server.local_addr().unwrap();

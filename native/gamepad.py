@@ -59,6 +59,14 @@ class XInput:
         return Report(g.buttons&MASK,g.lt,g.rt,g.lx,g.ly,g.rx,g.ry)
 
 
+def neutralized(report):
+    """Suppress normal center drift for the neutral arming sample only."""
+    if report is None:return None
+    return (report.buttons==0 and report.left_trigger<=30 and report.right_trigger<=30
+            and report.lx*report.lx+report.ly*report.ly<=7849**2
+            and report.rx*report.rx+report.ry*report.ry<=8689**2)
+
+
 class FocusGate:
     """A fresh connection/focus requires an explicit local arm and neutral sample."""
     def __init__(self):
@@ -74,6 +82,6 @@ class FocusGate:
             self.ready=False
             return Report()
         if not self.ready:
-            if report==Report():self.ready=True
+            if neutralized(report):self.ready=True
             return Report()
         return report

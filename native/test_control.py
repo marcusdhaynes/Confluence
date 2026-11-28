@@ -40,7 +40,7 @@ class InputTests(unittest.TestCase):
         self.assertEqual(len(active.encode()),40)
         gate=FocusGate();gate.arm()
         self.assertEqual(gate.sample(active),Report())
-        self.assertEqual(gate.sample(Report()),Report())
+        self.assertEqual(gate.sample(Report(lx=200,ly=-150,left_trigger=4)),Report())
         self.assertEqual(gate.sample(active),active)
         self.assertEqual(gate.sample(None),Report())
         self.assertEqual(gate.sample(active),Report())
