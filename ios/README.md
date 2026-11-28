@@ -21,3 +21,6 @@ physical-device tests, audio, H.264 VideoToolbox, remote input, relay, cloud
 discovery or ReplayKit hosting yet. iOS file protection is not Secure Enclave
 key storage. The direct protocol implementation mirrors Android's existing
 handshake and shares the Rust frame assembler, not the JNI UI.
+
+## H.264 and touch preview
+Independent Annex-B AUD/SPS/PPS/IDR frames are now converted to bounded AVCC CMSampleBuffers and submitted to AVSampleBufferDisplayLayer, allowing Apple's system video decoder/display path without application RGB copies. Hardware acceleration is device-dependent, not verified or forced. The layer drops new samples when not ready and flushes on failure or reconnect. Optional CFI1 absolute touch input requires Windows host authorization and explicit local arming; latest displayed-media freshness, normalized letterbox mapping, bounded ordered transitions, reconnect/focus/layout release and host lease protections apply. No keyboard/controller/audio yet. SwiftUI property wrapper declarations corrected after first build failed. New tests cover actual H.264 sample construction and local touch states, not physical decoding latency or Windows input. Simulator/device builds pending.

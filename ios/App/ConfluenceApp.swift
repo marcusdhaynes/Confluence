@@ -65,13 +65,17 @@ final class Session: @unchecked Sendable {
     private let lock = NSLock()
     private var stopped = false, decoding = false, posted = false
     private var generation:UInt64=0
-    private var encoded: Data?, decoded: UIImage?
+    private var encoded: Data?, decoded: VideoFrame?
     private let decoder = DispatchQueue(label:"confluence.decode",qos:.userInitiated)
-    var publish: ((UIImage)->Void)?
+    var publish: ((VideoFrame)->Void)?
+    let input=TouchState()
+    let wantsControl:Bool
+    var onControl:((Bool)->Void)?
+    init(control:Bool=false){wantsControl=control}
     var report: ((String)->Void)?
-    func stop() { lock.lock(); stopped=true;encoded=nil;decoded=nil;lock.unlock() }
-    func isStopped() -> Bool { lock.lock(); defer { lock.unlock() }; return stopped }
-    func clear() { lock.lock(); generation &+= 1;encoded=nil;decoded=nil;lock.unlock() }
+    func stop() { input.release();lock.lock(); stopped=true;encoded=nil;decoded=nil;lock.unlock() }
+    func isStopped() -> Bool { lock.lock(); defer { lock.unlock() }; return stopped || input.failed }
+    func clear() { input.grant(false);lock.lock(); generation &+= 1;encoded=nil;decoded=nil;lock.unlock() }
     func submit(_ data: Data) {
         lock.lock()
         guard !stopped else { lock.unlock();return }
@@ -83,7 +87,11 @@ final class Session: @unchecked Sendable {
                 lock.lock()
                 guard !stopped,let data=encoded else { decoding=false;lock.unlock();return }
                 let epoch=generation;encoded=nil;lock.unlock()
-                if let image=JPEG.decode(data) {
+                let frame:VideoFrame?
+                if let image=JPEG.decode(data){frame=VideoFrame(image:image)}
+                else if let (sample,size)=AVC.sample(data){frame=VideoFrame(sample:sample,size:size)}
+                else{frame=nil}
+                if let image=frame {
                     lock.lock();if stopped { decoding=false;lock.unlock();return }
                     guard epoch==generation else { lock.unlock();continue }
                     decoded=image;let schedule = !posted;posted=true;lock.unlock()
@@ -112,10 +120,21 @@ private let stopCallback: @convention(c) (UnsafeMutableRawPointer?) -> Int32 = {
     guard let context else { return 1 }
     return Unmanaged<Session>.fromOpaque(context).takeUnretainedValue().isStopped() ? 1 : 0
 }
+private let wantsControlCallback:@convention(c)(UnsafeMutableRawPointer?)->Int32 = { ctx in
+    guard let ctx else{return 0};return Unmanaged<Session>.fromOpaque(ctx).takeUnretainedValue().wantsControl ? 1:0
+}
+private let controlCallback:@convention(c)(UnsafeMutableRawPointer?,Int32)->Void = { ctx,granted in
+    guard let ctx else{return};let s=Unmanaged<Session>.fromOpaque(ctx).takeUnretainedValue()
+    s.input.grant(granted != 0);DispatchQueue.main.async{s.onControl?(granted != 0)}
+}
+private let pollCallback:@convention(c)(UnsafeMutableRawPointer?,UnsafeMutablePointer<UInt8>?,Int)->Int32 = { ctx,out,n in
+    guard let ctx,let out,n>=40,let b=Unmanaged<Session>.fromOpaque(ctx).takeUnretainedValue().input.poll() else{return 0}
+    for i in 0..<40{out[i]=b[i]};return 40
+}
 enum Native {
     static func run(address:String,token:String,pin:Data,cert:Data,key:Data,session:Session) -> Int32 {
         let retained=Unmanaged.passRetained(session);defer { retained.release() }
-        var cb=CFCallbacks(context:retained.toOpaque(),status:statusCallback,frame:frameCallback,stopped:stopCallback)
+        var cb=CFCallbacks(context:retained.toOpaque(),status:statusCallback,frame:frameCallback,stopped:stopCallback,wants_control:wantsControlCallback,control:controlCallback,poll_input:pollCallback)
         return pin.withUnsafeBytes { h in cert.withUnsafeBytes { c in key.withUnsafeBytes { k in
             cf_ios_view(address,token,h.bindMemory(to:UInt8.self).baseAddress,h.count,c.bindMemory(to:UInt8.self).baseAddress,c.count,k.bindMemory(to:UInt8.self).baseAddress,k.count,&cb)
         }}}
@@ -123,31 +142,45 @@ enum Native {
 }
 @MainActor final class ViewerModel: ObservableObject {
     @Published var status="Choose a trusted host certificate"
-    @Published var image:UIImage?
+    @Published var frame:VideoFrame?
+    @Published var controlGranted=false
+    @Published var armed=false
     @Published var connected=false
     private var session:Session?
-    func start(address:String,token:String,pin:Data,mutual:Bool) {
+    func start(address:String,token:String,pin:Data,mutual:Bool,control:Bool=false) {
         guard session==nil else { return }
         let identity:(Data,Data)
         do { identity = mutual ? try DeviceIdentity.load() : (Data(),Data()) }
         catch { status="Device identity unavailable";return }
-        let s=Session();session=s;connected=true;image=nil
-        s.publish={ [weak self,weak s] frame in guard let self,let s,self.session===s,!s.isStopped() else { return }; self.image=frame }
-        s.report={ [weak self,weak s] message in guard let self,let s,self.session===s else { return };self.status=message;if message=="Reconnecting" { self.image=nil } }
+        let s=Session(control:control);session=s;connected=true;frame=nil;controlGranted=false;armed=false
+        s.publish={ [weak self,weak s] frame in guard let self,let s,self.session===s,!s.isStopped() else { return }; self.frame=frame;if frame.image != nil{s.input.presented()} }
+        s.report={ [weak self,weak s] message in guard let self,let s,self.session===s else { return };self.status=message;if message=="Reconnecting" { self.frame=nil;self.armed=false;self.controlGranted=false } }
+        s.onControl={ [weak self,weak s] granted in guard let self,let s,self.session===s else{return};self.controlGranted=granted;self.armed=false }
         DispatchQueue.global(qos:.userInitiated).async { [weak self] in
             _=Native.run(address:address,token:token,pin:pin,cert:identity.0,key:identity.1,session:s)
             s.stop()
-            DispatchQueue.main.async { guard let self,self.session===s else { return };self.session=nil;self.connected=false;self.image=nil }
+            DispatchQueue.main.async { guard let self,self.session===s else { return };self.session=nil;self.connected=false;self.frame=nil;self.controlGranted=false;self.armed=false }
         }
     }
-    func stop() { session?.stop();image=nil;if connected {status="Disconnecting…"} }
+    func stop() { session?.stop();frame=nil;armed=false;if connected {status="Disconnecting…"} }
+    func presented(){session?.input.presented()}
+    func arm(){if armed{release()}else{armed=session?.input.arm() ?? false}}
+    func release(){session?.input.release();armed=false}
+    func move(_ point:CGPoint,view:CGSize){guard armed,let frame else{return};session?.input.move(TouchState.map(point,view:view,video:frame.size))}
+    func up(){session?.input.up()}
 }
 struct Viewer: View {
     @Environment(\.scenePhase) private var phase
     @StateObject private var model=ViewerModel()
-    @State private var address="",token=""
+    @State private var address=""
+    @State private var token=""
     @State private var pin:Data?
-    @State private var mutual=true,importing=false,exporting=false,confirm=false,fullscreen=false
+    @State private var mutual=true
+    @State private var importing=false
+    @State private var exporting=false
+    @State private var confirm=false
+    @State private var fullscreen=false
+    @State private var requestControl=false
     @State private var certificate=PublicCertificate(data:Data())
     var body: some View {
         VStack(spacing:12) {
@@ -159,20 +192,29 @@ struct Viewer: View {
                     Button("Choose trusted host DER certificate") { importing=true }
                     if let pin { Text(DeviceIdentity.fingerprint(pin)).font(.caption.monospaced()).textSelection(.enabled) }
                     Toggle("Use approved device identity",isOn:$mutual)
+                    Toggle("Request touch control (Windows host)",isOn:$requestControl)
                     Button("Create / export my public certificate") {
                         do { certificate=PublicCertificate(data:try DeviceIdentity.load().0);exporting=true }
                         catch { model.status="Identity creation failed" }
                     }
-                    Text("Host: MJPEG, recovery enabled, no timestamped A/V. Approve this device’s certificate when mutual authentication is enabled.").font(.caption)
+                    Text("Host: independent H.264 or MJPEG, recovery enabled, no timestamped A/V. Approve this device’s certificate when mutual authentication is enabled.").font(.caption)
                     Button("Connect") { confirm=true }.buttonStyle(.borderedProminent)
                         .disabled(pin==nil || address.isEmpty || token.count != 64)
                 }.padding() }
             } else {
-                ZStack { Color.black
-                    if let image=model.image { Image(uiImage:image).resizable().scaledToFit() }
-                    else { ProgressView().tint(.white) }
+                GeometryReader { geometry in
+                    ZStack { Color.black
+                        AVCDisplay(frame:model.frame,presented:model.presented).allowsHitTesting(false)
+                        if let image=model.frame?.image { Image(uiImage:image).resizable().scaledToFit().allowsHitTesting(false) }
+                        if model.frame==nil { ProgressView().tint(.white) }
+                    }.contentShape(Rectangle()).gesture(DragGesture(minimumDistance:0).onChanged{value in model.move(value.location,view:geometry.size)}.onEnded{_ in model.up()})
+                    .onChange(of:geometry.size){_ in model.release()}
+                    .onChange(of:model.frame?.size){_ in model.release()}
                 }.frame(maxWidth:.infinity,maxHeight:.infinity)
-                HStack { Button(fullscreen ? "Exit fullscreen":"Fullscreen") { fullscreen.toggle() };Spacer();Button("Disconnect",role:.destructive) { model.stop();fullscreen=false } }.padding(.horizontal)
+                HStack { Button(fullscreen ? "Exit fullscreen":"Fullscreen") { model.release();fullscreen.toggle() };Spacer()
+                    Button(model.armed ? "Release touch":"Arm touch"){model.arm()}.disabled(!model.controlGranted)
+                    Button("Disconnect",role:.destructive) { model.stop();fullscreen=false }
+                }.padding(.horizontal)
             }
         }.padding(fullscreen ? 0:12).background(Color(UIColor.systemBackground))
         .statusBarHidden(fullscreen)
@@ -183,7 +225,7 @@ struct Viewer: View {
         .fileExporter(isPresented:$exporting,document:certificate,contentType:.data,defaultFilename:"confluence-ios-public.der") { _ in }
         .alert("Verify host identity",isPresented:$confirm) {
             Button("Cancel",role:.cancel) {}
-            Button("Connect") { if let pin { let secret=token;token="";model.start(address:address,token:secret,pin:pin,mutual:mutual) } }
+            Button("Connect") { if let pin { let secret=token;token="";model.start(address:address,token:secret,pin:pin,mutual:mutual,control:requestControl) } }
         } message: { Text("Independently confirm the host SHA-256 fingerprint:\n\n"+(pin.map(DeviceIdentity.fingerprint) ?? "")) }
         .onChange(of:phase) { state in if state != .active { model.stop();token="";fullscreen=false } }
         .onChange(of:model.connected) { active in if !active { fullscreen=false } }

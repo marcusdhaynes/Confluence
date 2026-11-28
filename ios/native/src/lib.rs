@@ -42,12 +42,31 @@ pub struct Callbacks{
     pub status:extern "C" fn(*mut c_void,*const u8,usize),
     pub frame:extern "C" fn(*mut c_void,*const u8,usize),
     pub stopped:extern "C" fn(*mut c_void)->i32,
+    pub wants_control:extern "C" fn(*mut c_void)->i32,
+    pub control:extern "C" fn(*mut c_void,i32),
+    pub poll_input:extern "C" fn(*mut c_void,*mut u8,usize)->i32,
 }
 impl Callbacks{
     fn status(&self,s:&str){(self.status)(self.context,s.as_ptr(),s.len());}
     fn frame(&self,s:&[u8]){(self.frame)(self.context,s.as_ptr(),s.len());}
     fn stop(&self)->bool{(self.stopped)(self.context)!=0}
 }
+fn independent_avc(body:&[u8])->bool{
+    let mut types=0u32;let mut first=None;let mut i=0;
+    while i+3<body.len(){
+        let n=if body[i..].starts_with(&[0,0,0,1]){4}else if body[i..].starts_with(&[0,0,1]){3}else{i+=1;continue};
+        if i+n>=body.len(){break;}let k=body[i+n]&31;
+        if first.is_none(){first=Some((i,k));}types|=1u32<<k;i+=n+1;
+    }
+    first==Some((0,9))&&types&((1<<7)|(1<<8)|(1<<5))==((1<<7)|(1<<8)|(1<<5))&&types&0x1e==0
+}
+async fn input_channel(c:&Connection)->Result<Option<quinn::SendStream>>{
+    timeout(Duration::from_secs(4),async{
+        let (mut tx,mut rx)=c.open_bi().await?;tx.write_all(b"CFI1").await?;
+        if rx.read_to_end(3).await?==b"YES"{Ok(Some(tx))}else{let _=tx.finish();Ok(None)}
+    }).await?
+}
+fn touch_valid(b:&[u8;40])->bool{b[0]==1&&b[1]<=1&&b[2]<=1&&b[3]==0&&(b[1]!=0||b[2]==0)&&b[8..].iter().all(|x|*x==0)}
 async fn receive(cb:&Callbacks,address:String,token:String,host:Vec<u8>,cert:Vec<u8>,key:Vec<u8>)->Result<()>{
     let addr:SocketAddr=address.parse().context("Expected numeric IPv4:port")?;
     ensure!(addr.is_ipv4()&&addr.port()!=0&&!addr.ip().is_unspecified()&&!addr.ip().is_multicast(),"Invalid endpoint");
@@ -60,16 +79,24 @@ async fn receive(cb:&Callbacks,address:String,token:String,host:Vec<u8>,cert:Vec
     let mut recovery:Option<Instant>=None;
     loop{
         if cb.stop(){break;}
-        cb.status("Connected — waiting for MJPEG");
+        (cb.control)(cb.context,0);
+        cb.status("Connected — waiting for video");
+        let mut input=if (cb.wants_control)(cb.context)!=0{input_channel(&c).await.unwrap_or(None)}else{None};
+        (cb.control)(cb.context,input.is_some() as i32);
         let mut assembler=Assembler::new(250);
         let started=Instant::now();let mut last=started;let mut feedback=started;let mut highest=0u64;let mut delivered=0u64;
         loop{
             if cb.stop(){c.close(0u32.into(),b"viewer stopped");return Ok(());}
-            match timeout(Duration::from_millis(100),c.read_datagram()).await{
+            if let Some(tx)=input.as_mut(){
+                let mut state=[0u8;40];let n=(cb.poll_input)(cb.context,state.as_mut_ptr(),state.len());
+                ensure!(n==0||n==40&&touch_valid(&state),"Invalid local input state");
+                if n==40&&!matches!(timeout(Duration::from_millis(250),tx.write_all(&state)).await,Ok(Ok(()))){break;}
+            }
+            match timeout(Duration::from_millis(16),c.read_datagram()).await{
                 Ok(Ok(d))=>if let Ok(p)=Packet::decode(&d){
                     let id=p.frame;
                     if let Ok(Some(body))=assembler.push(p,started.elapsed().as_millis() as u64){
-                        ensure!(body.starts_with(&[255,216])&&body.ends_with(&[255,217]),"Select MJPEG and disable timestamped A/V on host");
+                        ensure!(body.starts_with(&[255,216])&&body.ends_with(&[255,217])||independent_avc(&body),"Select independent H.264 or MJPEG and disable timestamped A/V");
                         cb.frame(&body);last=Instant::now();recovery=None;
                         if id>highest{highest=id;delivered=delivered.saturating_add(1);}
                         if feedback.elapsed()>=Duration::from_secs(2){
@@ -83,6 +110,7 @@ async fn receive(cb:&Callbacks,address:String,token:String,host:Vec<u8>,cert:Vec
             }
             if last.elapsed()>=Duration::from_secs(4)||recovery.is_some_and(|d|Instant::now()>=d){break;}
         }
+        (cb.control)(cb.context,0);if let Some(mut tx)=input{let _=tx.finish();}
         c.close(0u32.into(),b"viewer stalled");cb.status("Reconnecting");
         let deadline=*recovery.get_or_insert_with(||Instant::now()+Duration::from_secs(30));
         let mut delay=250u64;
@@ -115,7 +143,7 @@ pub unsafe extern "C" fn cf_ios_view(address:*const c_char,token:*const c_char,h
         let rt=tokio::runtime::Builder::new_current_thread().enable_all().build()?;
         rt.block_on(receive(cb,address,token,host,cert,key))
     }));
-    match result{Ok(Ok(()))=>{cb.status("Disconnected");0},Ok(Err(_))=>{cb.status("Connection ended. Check host identity, token, MJPEG and network.");1},Err(_)=>{cb.status("Native session failed");1}}
+    match result{Ok(Ok(()))=>{cb.status("Disconnected");0},Ok(Err(_))=>{cb.status("Connection ended. Check host identity, token, encoder and network.");1},Err(_)=>{cb.status("Native session failed");1}}
 }
 #[no_mangle]
 pub unsafe extern "C" fn cf_ios_generate(cert:*const c_char,key:*const c_char)->i32{
@@ -132,6 +160,11 @@ pub unsafe extern "C" fn cf_ios_generate(cert:*const c_char,key:*const c_char)->
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]fn independent_avc_and_touch_bounds(){
+        assert!(independent_avc(&[0,0,1,9,0,0,1,7,0,0,1,8,0,0,1,5,1]));
+        assert!(!independent_avc(&[0,0,1,9,0,0,1,7,0,0,1,8,0,0,1,1,1]));
+        let mut b=[0;40];b[0]=1;assert!(touch_valid(&b));b[2]=1;assert!(!touch_valid(&b));b[1]=1;assert!(touch_valid(&b));
+    }
     #[test]fn pinned_mutual_tls_and_token(){
         let rt=tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         rt.block_on(async{
