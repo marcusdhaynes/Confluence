@@ -13,6 +13,7 @@ import threading
 import queue
 from codec import MAX_FRAME, ENCODER_CHOICES, choose_encoder, encoder_command, h264_units, codec_format
 from pacing import FramePacer, parse_report
+from quality import Profile, QualityController, ladder
 ENCODERS = ('h264_nvenc', 'hevc_nvenc', 'av1_nvenc', 'h264_amf', 'hevc_amf', 'av1_amf', 'h264_qsv', 'hevc_qsv', 'av1_qsv', 'h264_videotoolbox', 'hevc_videotoolbox')
 
 def capture_args(source, fps, width, display=None, device=None, system=None):
@@ -117,13 +118,21 @@ def write_frame(pipe, frame):
 def serve(args):
     if not args.native or not args.cert or not args.key or not args.bind:
         raise ValueError('--serve requires --native, --cert, --key and explicit --bind IP:PORT')
-    base = capture_args(args.source, args.fps, args.width, device=args.device)
-    if args.source == 'synthetic':
-        base.insert(base.index('-i'), '-re')
+    capture_args(args.source, args.fps, args.width, device=args.device)
     probe_base = capture_args('synthetic', args.fps, args.width)
     encoder = choose_encoder(args.encoder, probe_base, args.bitrate)
     print(f'Encoder selected: {encoder}', file=sys.stderr, flush=True)
-    cmd = encoder_command(base, encoder, args.bitrate)
+    if args.adaptive_quality and args.fixed_rate:
+        raise ValueError('--adaptive-quality and --fixed-rate cannot be combined')
+    if args.adaptive_quality and encoder == 'mjpeg':
+        raise ValueError('Adaptive quality currently requires an H.264 encoder')
+    quality = QualityController(ladder(args.width, args.bitrate, args.fps)) if args.adaptive_quality else None
+    profile = Profile(args.width, args.bitrate, args.fps)
+    def command_for(p):
+        capture_base = capture_args(args.source, p.fps, p.width, device=args.device)
+        if args.source == 'synthetic':
+            capture_base.insert(capture_base.index('-i'), '-re')
+        return encoder_command(capture_base, encoder, p.kbps)
     native_cmd = [args.native,'--host','--bind',args.bind,'--cert',args.cert,'--key',args.key,'--frame-budget-ms',str(args.frame_budget_ms)]
     if args.allow_input:
         if platform.system()!='Windows' or args.source!='screen' or not args.allow_screen_capture:
@@ -138,6 +147,8 @@ def serve(args):
             print(line, file=sys.stderr, flush=True)
             report = parse_report(line)
             if report is not None:
+                if quality is not None:
+                    quality.observe(report)
                 changed = pacer.observe(report)
                 if changed is not None:
                     print(f'Adaptive send target: {changed:.1f} FPS (local queue pressure)', file=sys.stderr, flush=True)
@@ -145,31 +156,49 @@ def serve(args):
     diagnostics.start()
     capture = None
     worker = None
-    latest = queue.Queue(maxsize=1)
-    finished = threading.Event()
-    failure = []
-    def read_capture():
-        try:
-            iterator = frames(capture.stdout) if encoder == 'mjpeg' else h264_units(capture.stdout)
-            for frame in iterator:
-                # Replace queued stale frames rather than growing a latency backlog.
-                try:
-                    latest.put_nowait(frame)
-                except queue.Full:
-                    try: latest.get_nowait()
-                    except queue.Empty: pass
-                    latest.put_nowait(frame)
-            if capture.wait() != 0:
-                failure.append(RuntimeError('FFmpeg capture failed'))
-        except Exception as error:
-            failure.append(error)
-        finally:
-            finished.set()
+    def start_capture(p):
+        process = subprocess.Popen(command_for(p), stdout=subprocess.PIPE, bufsize=0)
+        pending = queue.Queue(maxsize=1)
+        finished = threading.Event()
+        failure = []
+        def read_capture():
+            try:
+                iterator = frames(process.stdout) if encoder == 'mjpeg' else h264_units(process.stdout)
+                for frame in iterator:
+                    try:
+                        pending.put_nowait(frame)
+                    except queue.Full:
+                        try: pending.get_nowait()
+                        except queue.Empty: pass
+                        pending.put_nowait(frame)
+                if process.wait() != 0:
+                    failure.append(RuntimeError('FFmpeg capture failed'))
+            except Exception as error:
+                failure.append(error)
+            finally:
+                finished.set()
+        thread = threading.Thread(target=read_capture, daemon=True)
+        thread.start()
+        return process, thread, pending, finished, failure
+    def close_capture(process, thread):
+        stop(process)
+        thread.join(timeout=3)
+        if thread.is_alive():
+            raise RuntimeError('Capture worker did not stop')
+        process.stdout.close()
     try:
-        capture = subprocess.Popen(cmd, stdout=subprocess.PIPE, bufsize=0)
-        worker = threading.Thread(target=read_capture, daemon=True)
-        worker.start()
+        capture, worker, latest, finished, failure = start_capture(profile)
         while host.poll() is None:
+            desired = quality.current() if quality is not None else profile
+            if desired != profile:
+                # Preserve the authenticated QUIC connection and control stream.
+                # Stop the previous encoder and discard its queue before switching.
+                close_capture(capture, worker)
+                capture = worker = None
+                profile = desired
+                print(f'Adaptive quality: width={profile.width} bitrate={profile.kbps} fps={profile.fps}',
+                      file=sys.stderr, flush=True)
+                capture, worker, latest, finished, failure = start_capture(profile)
             try:
                 frame = latest.get(timeout=0.2)
             except queue.Empty:
@@ -190,6 +219,7 @@ def serve(args):
         if host.poll() is None: stop(host)
         if host.stdin and not host.stdin.closed: host.stdin.close()
         if worker is not None: worker.join(timeout=2)
+        if capture is not None and worker is not None and not worker.is_alive(): capture.stdout.close()
         diagnostics.join(timeout=2)
         if host.stderr: host.stderr.close()
 
@@ -261,6 +291,7 @@ def main():
     parser.add_argument('--encoder', choices=ENCODER_CHOICES, default='auto', help='Live host codec; auto tests GPU encoders then falls back')
     parser.add_argument('--bitrate', type=int, default=3000, help='H.264 bitrate target in kbps')
     parser.add_argument('--frame-budget-ms', type=int, choices=range(10,251), default=100, metavar='10–250', help='Maximum per-frame send queue admission time in ms')
+    parser.add_argument('--adaptive-quality', action='store_true', help='Experimental H.264 resolution, bitrate and capture-rate switching')
     parser.add_argument('--fixed-rate', action='store_true', help='Disable adaptive native send pacing (diagnostics and queue bounds remain active)')
     parser.add_argument('--fps', type=int, default=30)
     parser.add_argument('--width', type=int, default=640)
