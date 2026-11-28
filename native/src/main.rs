@@ -243,6 +243,17 @@ async fn probe()->Result<()>{
 #[tokio::main]
 async fn main()->Result<()>{
  let args=std::env::args().skip(1).collect::<Vec<_>>();
+ if args.iter().any(|x|x=="--sign-relay-challenge"){
+  let challenge=flag_value(&args,"--challenge")?;
+  ensure!(challenge.len()==64&&challenge.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b)),"Invalid relay challenge");
+  let path=flag_value(&args,"--key")?;
+  ensure!(fs::metadata(&path)?.len()<=65536,"Private key too large");
+  let key=rustls::pki_types::PrivateKeyDer::Pkcs8(rustls::pki_types::PrivatePkcs8KeyDer::from(fs::read(path)?));
+  let signer=rustls::crypto::ring::sign::any_supported_type(&key)?;
+  let signer=signer.choose_scheme(&[rustls::SignatureScheme::ECDSA_NISTP256_SHA256]).context("Expected P-256 device key")?;
+  let signature=signer.sign(format!("CONFLUENCE-RELAY-PROOF/1:{challenge}").as_bytes())?;
+  println!("{}",signature.iter().map(|b|format!("{b:02x}")).collect::<String>());return Ok(());
+ }
  if args.iter().any(|x|x=="--check-identity"){identity::server(&flag_value(&args,"--cert")?,&flag_value(&args,"--key")?,None)?;println!("IDENTITY OK");return Ok(());}
  if args.iter().any(|x|x=="--check-public-cert"){identity::validate_public(&flag_value(&args,"--cert")?)?;println!("CERTIFICATE OK");return Ok(());}
  let relay_safe=args.iter().any(|x|x=="--relay-safe");

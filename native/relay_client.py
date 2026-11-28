@@ -13,7 +13,9 @@ def origin(url):
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):return None
 def request(url,path,token,body,ca=None):
-    if not valid_token(token):raise ValueError('Expected a fresh 64-character relay credential')
+    if path.startswith('/v1/account/'):
+        if not isinstance(token,str) or len(token)>8192 or not re.fullmatch(r'[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+',token):raise ValueError('Sign in first')
+    elif not valid_token(token):raise ValueError('Expected a fresh 64-character relay credential')
     ctx=ssl.create_default_context(cafile=ca);ctx.minimum_version=ssl.TLSVersion.TLSv1_2
     opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect(),urllib.request.HTTPSHandler(context=ctx))
     req=urllib.request.Request(origin(url)+path,data=json.dumps(body).encode(),headers={'Authorization':'Bearer '+token,'Content-Type':'application/json','Cache-Control':'no-store'},method='POST')
@@ -34,6 +36,23 @@ def redeem(url,ticket,role,ca=None):
     h,p=address(remote)
     if not p or not re.fullmatch(r'[A-Za-z0-9.-]{1,253}',h):raise ValueError('Invalid relay endpoint')
     return remote,{'role':role,'key':r['key']},r['expires_in']
+def account_ticket(url,token,host,viewer,role,native,key,ca=None):
+    import subprocess
+    pair={'host':host,'viewer':viewer}
+    if role not in ('host','viewer') or not valid_token(host) or not valid_token(viewer) or host==viewer:raise ValueError('Invalid registered device pair')
+    sid=''
+    if role=='viewer':
+        rows=request(url,'/v1/account/list',token,pair,ca).get('sessions')
+        if not isinstance(rows,list) or len(rows)!=1 or not isinstance(rows[0],str) or not SESSION.fullmatch(rows[0]):raise ValueError('No unique pending invitation for this device pair')
+        sid=rows[0]
+    challenge=request(url,'/v1/account/challenge',token,{**pair,'role':role,'session':sid},ca).get('nonce')
+    if not valid_token(challenge):raise ValueError('Invalid challenge')
+    result=subprocess.run([native,'--sign-relay-challenge','--key',key,'--challenge',challenge],capture_output=True,text=True,check=True,timeout=10)
+    signature=result.stdout.strip()
+    if not re.fullmatch(r'[a-f0-9]{16,256}',signature):raise ValueError('Invalid device signature')
+    result=request(url,'/v1/account/prove',token,{'nonce':challenge,'signature':signature},ca)
+    if result.get('role')!=role or not valid_token(result.get('ticket')) or not isinstance(result.get('session'),str) or not SESSION.fullmatch(result['session']) or role=='viewer' and result['session']!=sid:raise ValueError('Invalid role ticket')
+    return result['ticket']
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--service',required=True);p.add_argument('--ca')
     sub=p.add_subparsers(dest='action',required=True)

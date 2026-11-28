@@ -61,12 +61,15 @@ class Account:
     def signout(self):
         token=self.token;self.clear()
         if token:self.transport('/auth/v1/logout?scope=local',{},token)
-    def rpc(self,name,args=None):
-        if name not in RPC or not self.token:raise ValueError('Sign in first')
+    def access_token(self):
+        if not self.token:raise ValueError('Sign in first')
         if self.clock()+30>=self.expires:
             try:self._set(self.transport('/auth/v1/token?grant_type=refresh_token',{'refresh_token':self.refresh}))
             except Exception:self.clear();raise
-        return self.transport('/rest/v1/rpc/'+name,args or {},self.token)
+        return self.token
+    def rpc(self,name,args=None):
+        if name not in RPC:raise ValueError('Invalid account RPC')
+        return self.transport('/rest/v1/rpc/'+name,args or {},self.access_token())
     def list(self):
         rows=self.rpc('confluence_list_native_certificates')
         if not isinstance(rows,list) or len(rows)>100:raise ValueError('Invalid device list')

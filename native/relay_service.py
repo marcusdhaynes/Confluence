@@ -51,11 +51,11 @@ class Allocator:
     def _purge(self):
         for sid,a in list(self.sessions.items()):
             if self.clock()>=a.expires or not a.thread.is_alive():self._remove(sid)
-    def create(self,ttl):
+    def create(self,ttl,owner=None):
         if type(ttl) is not int or not 60<=ttl<=7200:raise ValueError('TTL must be 60–7200 seconds')
         with self.lock:
             self._purge()
-            if self.closed or len(self.sessions)>=self.capacity:raise OverflowError('Capacity reached')
+            if self.closed or len(self.sessions)>=self.capacity or owner is not None and any(getattr(a,'owner',None)==owner for a in self.sessions.values()):raise OverflowError('Capacity reached')
             sock=None
             for port in range(self.first_port,self.first_port+self.capacity) if self.first_port else [0]:
                 candidate=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
@@ -63,7 +63,7 @@ class Allocator:
                 except OSError:candidate.close();continue
                 sock=candidate;break
             if sock is None:raise OverflowError('No available relay port')
-            sid=secrets.token_hex(16);a=Allocation(sock,ttl,self.mbps,self.clock)
+            sid=secrets.token_hex(16);a=Allocation(sock,ttl,self.mbps,self.clock);a.owner=owner
             try:a.thread.start()
             except Exception:sock.close();raise
             self.sessions[sid]=a;result={'session':sid,'expires_in':ttl}
@@ -105,6 +105,11 @@ class Api(http.server.BaseHTTPRequestHandler):
             if len(length)!=1 or not length[0].isascii() or not length[0].isdigit() or not 2<=int(length[0])<=1024 or self.headers.get('Transfer-Encoding') or len(auth)!=1 or not auth[0].startswith('Bearer '):
                 return self.send_json(400,{'error':'invalid request'})
             token=auth[0][7:]
+            if self.path.startswith('/v1/account/'):
+                if self.server.accounts is None:return self.send_json(403,{'error':'account allocation disabled'})
+                body=json.loads(self.rfile.read(int(length[0])))
+                if not isinstance(body,dict):raise ValueError()
+                return self.send_json(200,self.server.accounts.handle(self.path.rsplit('/',1)[1],token,body))
             if not valid_token(token):return self.send_json(403,{'error':'denied'})
             admin=hmac.compare_digest(digest(token),self.server.admin)
             if self.path in ('/v1/allocate','/v1/revoke') and not admin:return self.send_json(403,{'error':'denied'})
@@ -121,6 +126,7 @@ class Api(http.server.BaseHTTPRequestHandler):
                 if set(body)!={'session'}:raise ValueError()
                 return self.send_json(200,{'revoked':self.server.allocator.revoke(body['session'])})
             return self.send_json(404,{'error':'unknown path'})
+        except PermissionError:self.send_json(403,{'error':'denied or expired'})
         except OverflowError:self.send_json(503,{'error':'capacity reached'})
         except (ValueError,TypeError,UnicodeError):self.send_json(400,{'error':'invalid request'})
         except (OSError,TimeoutError):pass
@@ -128,9 +134,9 @@ class Api(http.server.BaseHTTPRequestHandler):
 
 class HttpsServer(http.server.ThreadingHTTPServer):
     daemon_threads=True
-    def __init__(self,addr,allocator,admin,context):
+    def __init__(self,addr,allocator,admin,context,accounts=None):
         if not valid_token(admin):raise ValueError('Set a random 64-character CONFLUENCE_RELAY_ADMIN')
-        self.allocator=allocator;self.admin=digest(admin);self.context=context;self.slots=threading.BoundedSemaphore(8)
+        self.allocator=allocator;self.accounts=accounts;self.admin=digest(admin);self.context=context;self.slots=threading.BoundedSemaphore(8)
         super().__init__(addr,Api)
     def process_request(self,request,address):
         if not self.slots.acquire(False):self.shutdown_request(request);return
@@ -152,10 +158,14 @@ def main():
     p.add_argument('--https-bind',default='127.0.0.1');p.add_argument('--https-port',type=int,default=8443)
     p.add_argument('--udp-bind',default='127.0.0.1');p.add_argument('--advertise',required=True)
     p.add_argument('--first-port',type=int,default=42000);p.add_argument('--capacity',type=int,default=8);p.add_argument('--mbps',type=int,default=10)
-    p.add_argument('--cert',required=True);p.add_argument('--key',required=True)
+    p.add_argument('--accounts',action='store_true',help='Enable same-account device-proof allocations');p.add_argument('--cert',required=True);p.add_argument('--key',required=True)
     a=p.parse_args();context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);context.minimum_version=ssl.TLSVersion.TLSv1_2;context.load_cert_chain(a.cert,a.key)
     allocator=Allocator(a.udp_bind,a.advertise,a.first_port,a.capacity,a.mbps)
-    with HttpsServer((a.https_bind,a.https_port),allocator,os.environ.get('CONFLUENCE_RELAY_ADMIN'),context) as server:
+    accounts=None
+    if a.accounts:
+        from relay_accounts import Accounts
+        accounts=Accounts(allocator)
+    with HttpsServer((a.https_bind,a.https_port),allocator,os.environ.get('CONFLUENCE_RELAY_ADMIN'),context,accounts) as server:
         print('Relay allocation HTTPS service ready (operator preview)',flush=True)
         try:server.serve_forever()
         except KeyboardInterrupt:pass

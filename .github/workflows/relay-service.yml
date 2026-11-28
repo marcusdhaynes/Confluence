@@ -1,7 +1,7 @@
 name: Multi-session relay service
 on:
   push:
-    paths: ['native/relay*.py','native/test_relay_service.py','.github/workflows/relay-service.yml']
+    paths: ['native/relay*.py','native/test_relay*.py','native/src/main.rs','.github/workflows/relay-service.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -15,3 +15,4 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m unittest discover -s native -p test_relay_service.py -v
+      - run: python -m unittest discover -s native -p test_relay_accounts.py -v
