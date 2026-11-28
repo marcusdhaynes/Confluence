@@ -25,3 +25,5 @@ Security: device keys, MFA, revocable grants, visible access indicator, default-
 Free core: personal access, gaming, LAN/P2P, monitors, virtual displays, file transfers, self-hosted relays, customization; optional paid managed infrastructure/enterprise.
 
 Native same-account LAN/private VPN invitations now integrate temporary endpoint/token discovery with explicitly approved mutual-TLS identities; live SQL tests passed, desktop HTTP/GUI verification pending. Public NAT traversal, automated relay allocation and active-session cloud revocation remain pending.
+
+Integrated operator-configured relay adapters, direct-first automatic fallback and alternate-route recovery for mutually authenticated native view-only sessions are implemented; automated tests pending. Managed relay allocation, public Internet security review, NAT traversal, TCP fallback and remote-control relay support remain outstanding.

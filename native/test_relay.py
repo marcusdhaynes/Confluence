@@ -7,7 +7,7 @@ import sys
 import tempfile
 import time
 import unittest
-from relay import Relay,encode,decode,generate,MAX_INNER,ROLES,Budget,ReplayWindow
+from relay import Relay,encode,decode,generate,MAX_INNER,ROLES,Budget,ReplayWindow,LocalAdapter
 
 ROOT=pathlib.Path(__file__).resolve().parent
 NATIVE=ROOT/'target'/'release'/'confluence-native-probe'
@@ -94,6 +94,45 @@ class NativeRelayTests(unittest.TestCase):
                     size,=struct.unpack('>I',exact(view.stdout,4));self.assertEqual(exact(view.stdout,size),frame)
                 host.stdin.close();self.assertEqual(host.wait(timeout=10),0)
                 self.assertEqual(view.wait(timeout=10),0)
+            finally:
+                for p in reversed(processes):
+                    if p.poll() is None:p.kill();p.wait(timeout=5)
+                    for pipe in (p.stdin,p.stdout,p.stderr):
+                        if pipe and not pipe.closed:pipe.close()
+
+class FallbackTests(unittest.TestCase):
+    def test_integrated_adapter_and_direct_failure_fallback(self):
+        self.assertTrue(NATIVE.exists(),'Build native executable before integration test')
+        with tempfile.TemporaryDirectory() as td:
+            root=pathlib.Path(td);keys=root/'keys';generate(keys)
+            def identity(name):
+                cert=str(root/(name+'.der'));private=str(root/(name+'.key'))
+                subprocess.run([str(NATIVE),'--generate-identity','--cert',cert,'--key',private],check=True,capture_output=True,timeout=10)
+                return cert,private
+            hc,hk=identity('host');vc,vk=identity('viewer')
+            processes=[]
+            def spawn(cmd,**kw):
+                p=subprocess.Popen(cmd,**kw);processes.append(p);return p
+            def line(pipe,prefix):
+                data=pipe.readline().decode().strip()
+                self.assertTrue(data.startswith(prefix),data);return data[len(prefix):]
+            try:
+                host=spawn([str(NATIVE),'--host','--recover','--relay-safe','--bind','127.0.0.1:0','--cert',hc,'--key',hk,'--trust-viewer-cert',vc],stdin=subprocess.PIPE,stderr=subprocess.PIPE)
+                target=line(host.stderr,'LISTENING ');line(host.stderr,'CERTIFICATE ');token=line(host.stderr,'PAIRING TOKEN ')
+                relay=spawn([sys.executable,str(ROOT/'relay.py'),'serve','--bind','127.0.0.1:0','--config',str(keys/'relay.json')],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+                remote=line(relay.stdout,'RELAY LISTENING ')
+                with LocalAdapter(remote,str(keys/'host.json'),'host',target), LocalAdapter(remote,str(keys/'viewer.json'),'viewer') as viewer:
+                    with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as blackhole:
+                        blackhole.bind(('127.0.0.1',0))
+                        unreachable='127.0.0.1:'+str(blackhole.getsockname()[1])
+                        view=spawn([str(NATIVE),'--view','--recover','--relay-safe','--relay-address',viewer.local_address,'--address',unreachable,'--trust-cert',hc,'--viewer-cert',vc,'--viewer-key',vk],stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=dict(os.environ,CONFLUENCE_TOKEN=token))
+                        line(view.stderr,'ROUTE direct unavailable;');line(view.stderr,'CONNECTED securely');line(view.stderr,'ROUTE active relay')
+                        time.sleep(.15)
+                        body=b'relay authenticated frame'*500
+                        host.stdin.write(struct.pack('>I',len(body))+body);host.stdin.flush()
+                        size,=struct.unpack('>I',exact(view.stdout,4));self.assertEqual(exact(view.stdout,size),body)
+                        host.stdin.close();self.assertEqual(host.wait(timeout=10),0);self.assertEqual(view.wait(timeout=10),0)
+                self.assertFalse(viewer.thread.is_alive())
             finally:
                 for p in reversed(processes):
                     if p.poll() is None:p.kill();p.wait(timeout=5)

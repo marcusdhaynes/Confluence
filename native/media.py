@@ -149,6 +149,7 @@ def serve(args):
         return encoder_command(capture_base, encoder, p.kbps)
     native_cmd = [args.native,'--host','--bind',args.bind,'--cert',args.cert,'--key',args.key,'--frame-budget-ms',str(args.frame_budget_ms)]
     if args.trust_viewer_cert:native_cmd.extend(['--trust-viewer-cert',args.trust_viewer_cert])
+    if getattr(args,'relay_server',None):native_cmd.append('--relay-safe')
     if args.recover:
         native_cmd.append('--recover')
     if args.audio:
@@ -275,6 +276,9 @@ def view(args):
     cmd=[args.native,'--view','--address',args.address,'--trust-cert',args.trust_cert]
     if bool(args.viewer_cert)!=bool(args.viewer_key):raise ValueError('Viewer certificate and key must be supplied together')
     if args.viewer_cert:cmd.extend(['--viewer-cert',args.viewer_cert,'--viewer-key',args.viewer_key])
+    if getattr(args,'relay_server',None):
+        cmd.append('--relay-safe')
+        if args.relay_mode=='auto':cmd.extend(['--relay-address',args.relay_local])
     if args.recover:
         cmd.append('--recover')
     if args.audio:
@@ -360,6 +364,29 @@ def play_stream(native, audio_lib=None, volume=100, renderer='legacy',fps=60,hwd
         if audio_player is not None:audio_player.close()
         if player is not None:player.close()
 
+def routed_session(args,mode):
+    """Run an integrated local relay adapter, with explicit operator-provided credentials."""
+    if not args.relay_server and not args.relay_config:
+        if args.relay_mode!='direct':raise ValueError('Provide relay server and role-specific config')
+        return serve(args) if mode=='host' else view(args)
+    if not args.relay_server or not args.relay_config or not args.recover:
+        raise ValueError('Relay requires server, role-specific config and recovery on both devices')
+    from relay import LocalAdapter
+    if mode=='host':
+        if not args.trust_viewer_cert or not args.bind:raise ValueError('Relay host requires an approved viewer certificate')
+        ip,_,port=args.bind.rpartition(':')
+        if ip not in ('0.0.0.0','127.0.0.1') or not port.isdecimal() or not 1<=int(port)<=65535:raise ValueError('Relay host must bind loopback or wildcard and a fixed port')
+        target='127.0.0.1:'+port
+    else:
+        if args.relay_mode not in ('auto','relay-only') or args.control or not args.viewer_cert or not args.viewer_key:raise ValueError('Relay viewer requires view-only recovery and its own identity')
+        target=None
+    with LocalAdapter(args.relay_server,args.relay_config,mode if mode=='host' else 'viewer',target) as adapter:
+        print('Relay adapter ready (operator-configured)',file=sys.stderr,flush=True)
+        if mode=='viewer':
+            args.relay_local=adapter.local_address
+            if args.relay_mode=='relay-only':args.address=args.relay_local
+        return serve(args) if mode=='host' else view(args)
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     from render import RENDERERS,HWDEC
@@ -382,6 +409,9 @@ def main():
     parser.add_argument('--source', choices=['synthetic', 'screen'], default='synthetic')
     parser.add_argument('--allow-screen-capture', action='store_true')
     parser.add_argument('--allow-input', action='store_true', help='Explicitly allow the paired viewer to control this Windows screen host')
+    parser.add_argument('--relay-server',help='Authorized self-hosted IPv4 relay host:port')
+    parser.add_argument('--relay-config',help='Private role-specific relay config; never share')
+    parser.add_argument('--relay-mode',choices=['direct','auto','relay-only'],default='direct')
     parser.add_argument('--recover', action='store_true', help='Opt-in recovery with a 30-second reconnect window; enable on both endpoints')
     parser.add_argument('--audio', action='store_true', help='Opt-in Opus audio on view-only recoverable sessions')
     parser.add_argument('--allow-audio-capture', action='store_true')
@@ -416,9 +446,9 @@ def main():
     if args.serve:
         if args.source == 'screen' and not args.allow_screen_capture:
             parser.error('Screen capture requires explicit --allow-screen-capture')
-        raise SystemExit(serve(args))
+        raise SystemExit(routed_session(args,'host'))
     if args.view:
-        raise SystemExit(view(args))
+        raise SystemExit(routed_session(args,'viewer'))
     if not args.native or not args.output or not 1 <= args.count <= 300:
         parser.error('--native, --output and a frame count of 1–300 are required')
     if args.source == 'screen' and not args.allow_screen_capture:

@@ -14,9 +14,11 @@ const GRACE:Duration=Duration::from_secs(30);
 const STALL:Duration=Duration::from_secs(4);
 const HANDSHAKE:Duration=Duration::from_secs(4);
 
-fn transport()->Arc<TransportConfig>{
+fn transport(relay_safe:bool)->Arc<TransportConfig>{
     let mut t=TransportConfig::default();
     t.datagram_send_buffer_size(128*1024);
+    // Reserve space for relay envelope and outer IP/UDP headers.
+    if relay_safe{t.initial_mtu(1200);t.mtu_discovery_config(None);}
     t.max_idle_timeout(Some(Duration::from_secs(5).try_into().expect("valid idle timeout")));
     t.keep_alive_interval(Some(Duration::from_secs(1)));
     Arc::new(t)
@@ -110,12 +112,12 @@ async fn send_session(c:&Connection,rx:&mut watch::Receiver<Capture>,budget:Dura
     }
 }
 
-pub async fn host(bind:&str,cert:&str,key:&str,budget_ms:u64,allow_input:bool,gamepad_path:Option<String>,audio_enabled:bool,trusted_viewer:Option<&str>)->Result<()>{
+pub async fn host(bind:&str,cert:&str,key:&str,budget_ms:u64,allow_input:bool,gamepad_path:Option<String>,audio_enabled:bool,trusted_viewer:Option<&str>,relay_safe:bool)->Result<()>{
     ensure!(!allow_input||super::input::supported(),"recoverable remote input is supported only on Windows hosts");
     if allow_input{eprintln!("WARNING: remote control authorized for authenticated reconnects until host stops");}
     let viewer_pin=trusted_viewer.map(identity::pin).transpose()?;
     let mut cfg=identity::server(cert,key,viewer_pin.as_ref())?;
-    cfg.transport_config(transport());
+    cfg.transport_config(transport(relay_safe));
     let endpoint=Endpoint::server(cfg,bind.parse::<SocketAddr>()?)?;
     let mut secret=[0u8;32];rand::rngs::OsRng.fill_bytes(&mut secret);
     let token=secret.iter().map(|b|format!("{b:02x}")).collect::<String>();
@@ -179,21 +181,33 @@ async fn connect(endpoint:&Endpoint,address:SocketAddr,token:&[u8],deadline:Cloc
     }
 }
 
-pub async fn viewer(address:&str,cert:&str,control:bool,extended:bool,controller:bool,audio_enabled:bool,viewer_identity:Option<(&str,&str)>)->Result<()>{
+pub async fn viewer(address:&str,cert:&str,control:bool,extended:bool,controller:bool,audio_enabled:bool,viewer_identity:Option<(&str,&str)>,relay_safe:bool,relay_address:Option<&str>)->Result<()>{
     let host_pin=identity::pin(cert)?;
     let mut cfg=identity::client(&host_pin,viewer_identity)?;
-    cfg.transport_config(transport());
+    cfg.transport_config(transport(relay_safe));
     let mut endpoint=Endpoint::client("0.0.0.0:0".parse()?)?;
     endpoint.set_default_client_config(cfg);
     let addr:SocketAddr=address.parse()?;
+    let mut routes=vec![addr];
+    if let Some(address)=relay_address{let relay:SocketAddr=address.parse()?;ensure!(relay.ip().is_loopback()&&relay.port()!=0,"relay adapter must use a local socket");ensure!(relay!=addr,"relay route must differ from direct route");routes.push(relay);}
     let token=std::env::var("CONFLUENCE_TOKEN").context("set CONFLUENCE_TOKEN")?;
     ensure!(token.len()==64&&token.bytes().all(|b|b.is_ascii_hexdigit()),"invalid token");
-    let mut c=connect(&endpoint,addr,token.as_bytes(),Clock::now()+if control{HANDSHAKE}else{Duration::from_secs(15)},&host_pin).await?;
+    let mut current=0usize;
+    let mut c=match connect(&endpoint,routes[0],token.as_bytes(),Clock::now()+if control||routes.len()>1{HANDSHAKE}else{Duration::from_secs(15)},&host_pin).await{
+        Ok(c)=>c,
+        Err(e)=>{
+            if routes.len()==1{return Err(e);}
+            eprintln!("ROUTE direct unavailable; attempting approved relay");
+            current=1;
+            connect(&endpoint,routes[1],token.as_bytes(),Clock::now()+Duration::from_secs(12),&host_pin).await?
+        }
+    };
     let mut output=tokio::io::stdout();
     let mut recovery_deadline:Option<Clock>=None;
     let mut delay=Duration::from_millis(250);
     loop{
         eprintln!("CONNECTED securely to {}",c.remote_address());
+        if routes.len()>1{eprintln!("ROUTE active {}",if current==0{"direct"}else{"relay"});}
         // Control mode is one native process per attempt: the UI supervisor
         // creates a fresh input queue and decoder instead of replaying stdin.
         let _input=if control{let conn=c.clone();Some(AbortInput(tokio::spawn(async move{
@@ -240,9 +254,9 @@ pub async fn viewer(address:&str,cert:&str,control:bool,extended:bool,controller
             ensure!(Clock::now()<deadline,"recovery window expired");
             tokio::time::sleep_until((Clock::now()+delay).min(deadline)).await;
             ensure!(Clock::now()<deadline,"recovery window expired");
-            match connect(&endpoint,addr,token.as_bytes(),deadline.min(Clock::now()+HANDSHAKE),&host_pin).await{
+            match connect(&endpoint,routes[current],token.as_bytes(),deadline.min(Clock::now()+HANDSHAKE),&host_pin).await{
                 Ok(next)=>{c=next;break;}
-                Err(_)=>{delay=(delay*2).min(Duration::from_secs(2));}
+                Err(_)=>{current=(current+1)%routes.len();delay=(delay*2).min(Duration::from_secs(2));}
             }
         }
     }

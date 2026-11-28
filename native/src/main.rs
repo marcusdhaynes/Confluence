@@ -245,6 +245,10 @@ async fn main()->Result<()>{
  let args=std::env::args().skip(1).collect::<Vec<_>>();
  if args.iter().any(|x|x=="--check-identity"){identity::server(&flag_value(&args,"--cert")?,&flag_value(&args,"--key")?,None)?;println!("IDENTITY OK");return Ok(());}
  if args.iter().any(|x|x=="--check-public-cert"){identity::validate_public(&flag_value(&args,"--cert")?)?;println!("CERTIFICATE OK");return Ok(());}
+ let relay_safe=args.iter().any(|x|x=="--relay-safe");
+ let relay_address=if args.iter().any(|x|x=="--relay-address"){Some(flag_value(&args,"--relay-address")?)}else{None};
+ ensure!(!relay_safe||args.iter().any(|x|x=="--recover"),"relay transport requires --recover");
+ ensure!(relay_address.is_none()||relay_safe&&args.iter().any(|x|x=="--view")&&!args.iter().any(|x|x=="--control"),"alternate relay route requires recoverable view-only mode");
  let trust_viewer=if args.iter().any(|x|x=="--trust-viewer-cert"){
   ensure!(args.iter().any(|x|x=="--host"),"--trust-viewer-cert requires --host");Some(flag_value(&args,"--trust-viewer-cert")?)
  }else{None};
@@ -253,6 +257,7 @@ async fn main()->Result<()>{
  ensure!(viewer_cert.is_some()==viewer_key.is_some(),"viewer certificate and key must be supplied together");
  ensure!(viewer_cert.is_none()||args.iter().any(|x|x=="--view"),"viewer identity requires --view");
  let viewer_identity=viewer_cert.as_deref().zip(viewer_key.as_deref());
+ ensure!(!relay_safe||if args.iter().any(|x|x=="--host"){trust_viewer.is_some()}else{args.iter().any(|x|x=="--view")&&viewer_identity.is_some()&&!args.iter().any(|x|x=="--control")},"relay sessions require mutually authenticated identities and view-only viewer");
  let gamepad_path=if args.iter().any(|x|x=="--gamepad-dll"){
   ensure!(cfg!(windows)&&args.iter().any(|x|x=="--host")&&args.iter().any(|x|x=="--allow-input"),"--gamepad-dll requires explicit Windows host input authorization");
   let p=flag_value(&args,"--gamepad-dll")?;
@@ -266,8 +271,8 @@ async fn main()->Result<()>{
  if args.iter().any(|x|x=="--generate-identity"){return generate_identity(&flag_value(&args,"--cert")?,&flag_value(&args,"--key")?);}
  if args.iter().any(|x|x=="--recover"){
   ensure!(!args.iter().any(|x|matches!(x.as_str(),"--drop-first-shard"|"--drop-burst")),"recovery does not support diagnostic shard dropping");
-  if args.iter().any(|x|x=="--host"){return recovery::host(&flag_value(&args,"--bind")?,&flag_value(&args,"--cert")?,&flag_value(&args,"--key")?,optional_budget(&args)?,args.iter().any(|x|x=="--allow-input"),gamepad_path,audio_enabled,trust_viewer.as_deref()).await;}
-  if args.iter().any(|x|x=="--view"){return recovery::viewer(&flag_value(&args,"--address")?,&flag_value(&args,"--trust-cert")?,args.iter().any(|x|x=="--control"),args.iter().any(|x|x=="--extended-input"),controller,audio_enabled,viewer_identity).await;}
+  if args.iter().any(|x|x=="--host"){return recovery::host(&flag_value(&args,"--bind")?,&flag_value(&args,"--cert")?,&flag_value(&args,"--key")?,optional_budget(&args)?,args.iter().any(|x|x=="--allow-input"),gamepad_path,audio_enabled,trust_viewer.as_deref(),relay_safe).await;}
+  if args.iter().any(|x|x=="--view"){return recovery::viewer(&flag_value(&args,"--address")?,&flag_value(&args,"--trust-cert")?,args.iter().any(|x|x=="--control"),args.iter().any(|x|x=="--extended-input"),controller,audio_enabled,viewer_identity,relay_safe,relay_address.as_deref()).await;}
   anyhow::bail!("--recover requires --host or --view");
  }
  if args.iter().any(|x|x=="--host"){return remote_host(&flag_value(&args,"--bind")?,&flag_value(&args,"--cert")?,&flag_value(&args,"--key")?,args.iter().any(|x|x=="--drop-first-shard"),args.iter().any(|x|x=="--allow-input"),args.iter().any(|x|x=="--drop-burst"),optional_budget(&args)?,gamepad_path,trust_viewer.as_deref()).await;}

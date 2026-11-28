@@ -14,6 +14,7 @@ import select
 import socket
 import struct
 import time
+import threading
 
 MAGIC=b'CFR2'
 HEADER=struct.Struct('>4sBQ')
@@ -145,7 +146,7 @@ def server(bind,config,mbps,lifetime):
                 try:sock.sendto(packet,dest)
                 except OSError:pass
 
-def adapter(bind,remote,config,target=None,lifetime=7200):
+def adapter(bind,remote,config,target=None,lifetime=7200,stop_event=None,on_ready=None):
     cfg=read_config(config);role=ROLES[cfg['role']];secret=key(cfg['key'])
     if (role==1)!=(target is not None):raise ValueError('Host requires --target; viewer must not supply one')
     bind=local(bind);remote=resolved(remote)
@@ -155,14 +156,15 @@ def adapter(bind,remote,config,target=None,lifetime=7200):
     with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as inside,socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as outside:
         inside.bind(bind);outside.connect(remote)
         inside.setblocking(False);outside.setblocking(False)
-        print('ADAPTER LISTENING %s:%d'%inside.getsockname(),flush=True)
+        if on_ready:on_ready(inside.getsockname())
+        else:print('ADAPTER LISTENING %s:%d'%inside.getsockname(),flush=True)
         seq=0;replay=ReplayWindow();next_beat=0;end=time.monotonic()+lifetime
         def send(payload):
             nonlocal seq
             seq+=1
             try:outside.send(encode(secret,role,seq,payload))
             except OSError:pass
-        while time.monotonic()<end:
+        while time.monotonic()<end and not (stop_event and stop_event.is_set()):
             now=time.monotonic()
             if now>=next_beat:
                 send(b'');next_beat=now+HEARTBEAT
@@ -181,6 +183,32 @@ def adapter(bind,remote,config,target=None,lifetime=7200):
                         if not replay.admit(number):continue
                         if peer and payload:inside.sendto(payload,peer)
                 except OSError:continue
+
+class LocalAdapter:
+    """Own one fresh local adapter for the lifetime of a single media session."""
+    def __init__(self,remote,config,role,target=None):
+        cfg=read_config(config)
+        if cfg.get('role')!=role:raise ValueError('Relay configuration has the wrong role')
+        key(cfg['key'])
+        self.remote=address(remote);self.config=config;self.target=address(target) if target else None
+        if not self.remote[1]:raise ValueError('Relay port must be nonzero')
+        self.stop=threading.Event();self.ready=threading.Event();self.error=None;self.local_address=None
+        self.thread=threading.Thread(target=self.run,daemon=True)
+    def run(self):
+        def ready(addr):
+            self.local_address='%s:%d'%addr;self.ready.set()
+        try:adapter(('127.0.0.1',0),self.remote,self.config,self.target,stop_event=self.stop,on_ready=ready)
+        except Exception:self.error=RuntimeError('Relay adapter could not start or stopped unexpectedly')
+        finally:self.ready.set()
+    def __enter__(self):
+        self.thread.start()
+        if not self.ready.wait(8) or not self.local_address or self.error:
+            self.close();raise RuntimeError('Relay adapter startup failed')
+        return self
+    def close(self):
+        self.stop.set()
+        if self.thread.is_alive():self.thread.join(timeout=2)
+    def __exit__(self,*exc):self.close()
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)

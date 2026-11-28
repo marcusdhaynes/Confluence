@@ -79,6 +79,9 @@ class Options:
     trust_viewer_cert:str=''
     viewer_cert:str=''
     viewer_key:str=''
+    relay_server:str=''
+    relay_config:str=''
+    relay_mode:str='direct'
 
 def build(o,mode,system=None,which=shutil.which):
     system=system or platform.system()
@@ -146,6 +149,18 @@ def build(o,mode,system=None,which=shutil.which):
             if o.audio and not which('ffplay'):raise ValueError('Audio playback requires FFplay.')
             cmd+=['--renderer',o.renderer,'--hwdec',o.hwdec]
             if o.fullscreen:cmd+=['--fullscreen']
+    if o.relay_server or o.relay_config or o.relay_mode!='direct':
+        if not o.relay_server or not o.relay_config or not o.recover:raise ValueError('Relay requires a server, private configuration and recovery.')
+        from relay import read_config,key,address
+        remote=address(o.relay_server)
+        if not remote[1]:raise ValueError('Relay port must be nonzero.')
+        config=existing(o.relay_config,'Private relay config')
+        data=read_config(config);key(data['key'])
+        if data.get('role')!=mode:raise ValueError('Use the correct role-specific relay config.')
+        if mode=='host':
+            if not o.trust_viewer_cert or o.address.split(':')[0] not in ('0.0.0.0','127.0.0.1'):raise ValueError('Relay host requires an approved viewer and a loopback or wildcard bind.')
+        elif o.control or not o.viewer_cert or not o.viewer_key or o.relay_mode not in ('auto','relay-only'):raise ValueError('Relay viewer requires view-only recovery and its own certificate/key.')
+        cmd+=['--relay-server',o.relay_server,'--relay-config',config,'--relay-mode',o.relay_mode]
     return cmd,env
 
 def redact(line):
@@ -425,6 +440,14 @@ def main():
     invite_refresh=ttk.Button(invite_panel,text='Find Invitations',command=refresh_invitations);invite_refresh.grid(row=4,column=0,sticky='ew',pady=4)
     invite_claim=ttk.Button(invite_panel,text='Load Selected Invitation',command=claim_invitation);invite_claim.grid(row=4,column=1,sticky='ew',pady=4)
     ttk.Label(invite_panel,text='Same-account private IPv4 sessions only. Host and viewer certificates must already be registered. Invitation retrieval is single-use; explicitly click Connect after loading. Cancellation removes discovery, not an active native connection.',wraplength=620).grid(row=5,column=0,columnspan=3,sticky='w',pady=8)
+    routing=panel('Routing')
+    ttk.Label(routing,text='Optional operator-configured relay. Generate fresh role-specific keys and run the authorized single-pair relay server before each session. Do not expose the experimental server publicly.',wraplength=620).grid(row=0,column=0,columnspan=3,sticky='w',pady=8)
+    field(routing,1,'Relay server IPv4 / hostname:port','relay_server')
+    field(routing,2,'Host private relay configuration','host_relay_config',browse=True)
+    field(routing,3,'Viewer private relay configuration','viewer_relay_config',browse=True)
+    field(routing,4,'Enable relay on host','host_relay_enabled',False,boolean=True)
+    field(routing,5,'Viewer connection mode','relay_mode','direct',('direct','auto','relay-only'))
+    ttk.Label(routing,text='Auto prefers direct QUIC, then tries the configured relay if unavailable. Both routes use the same pinned host/viewer identities and pairing token. Relay fallback currently supports view-only recovery, not remote control.',wraplength=620).grid(row=6,column=0,columnspan=3,sticky='w',pady=8)
     diagnostics=panel('Diagnostics')
     log=tk.Text(diagnostics,height=16,bg='#101a26',fg='#c4e1ef',wrap='word',state='disabled');log.grid(row=0,column=0,columnspan=3,sticky='nsew')
     diagnostics.rowconfigure(0,weight=1)
@@ -436,7 +459,9 @@ def main():
     def options(mode):
         common=dict(native=get('native'),opus_library=get('opus_library'),volume=int(get('volume')))
         if mode=='host':
+            if get('host_relay_enabled'):common.update(relay_server=get('relay_server'),relay_config=get('host_relay_config'))
             return Options(**common,address=get('h_address'),cert=get('h_cert'),key=get('h_key'),source=get('source'),profile=get('h_profile'),encoder=get('encoder'),adaptive=get('adaptive'),control=get('h_control'),recover=get('h_recover'),gamepad_dll=get('gamepad_dll'),audio=get('h_audio'),audio_source=get('audio_source'),audio_device=get('audio_device'),screen_device=get('screen_device'),trust_viewer_cert=get('trust_viewer_cert'))
+        if get('relay_mode')!='direct':common.update(relay_server=get('relay_server'),relay_config=get('viewer_relay_config'),relay_mode=get('relay_mode'))
         return Options(**common,address=get('v_address'),cert=get('v_cert'),token=get('token'),profile=get('v_profile'),control=get('v_control'),extended=get('extended'),gamepad=get('gamepad'),recover=get('v_recover'),renderer=get('renderer'),hwdec=get('hwdec'),fullscreen=get('fullscreen'),audio=get('v_audio'),viewer_cert=get('viewer_cert'),viewer_key=get('viewer_key'))
     def start(mode):
         nonlocal host_snapshot,host_started,host_connected,loaded_until,published
@@ -445,6 +470,7 @@ def main():
             if mode=='host':
                 consent='Start '+o.source+' sharing on '+o.address+'?'
                 if o.trust_viewer_cert:consent+='\nRequire approved viewer fingerprint: '+certificate(o.trust_viewer_cert)
+                if o.relay_server:consent+='\nUse the explicitly configured relay as an additional encrypted transport route.'
                 if o.control:consent+='\nThe paired viewer can control this desktop until you stop sharing.'
                 if o.audio:consent+='\nAudio capture is enabled.'
                 if not messagebox.askyesno('Explicit sharing permission',consent,parent=root):return
