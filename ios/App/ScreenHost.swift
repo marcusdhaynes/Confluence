@@ -74,7 +74,7 @@ enum NativeHost {
     @Published private(set) var token=""
     @Published private(set) var sharing=false
     private var pipe:HostPipe?
-    private var stopping=false,starting=false,network=false
+    private var stopping=false,starting=false,network=false,captureStarted=false
     private let recorder=RPScreenRecorder.shared()
     func start(bind:String,viewer:Data){
         guard pipe==nil,!running,!recorder.isRecording,recorder.isAvailable else{status="ReplayKit unavailable or already active";return}
@@ -85,7 +85,7 @@ enum NativeHost {
             guard cert != viewer else{throw CloudError.invalid}
             let valid=cert.withUnsafeBytes{c in key.withUnsafeBytes{k in cf_ios_check_identity(c.bindMemory(to:UInt8.self).baseAddress,c.count,k.bindMemory(to:UInt8.self).baseAddress,k.count)}}
             guard valid==0 else{throw CloudError.invalid}
-            let p=HostPipe();pipe=p;running=true;starting=true;stopping=false;network=false;sharing=false;status="Awaiting ReplayKit consent"
+            let p=HostPipe();pipe=p;running=true;starting=true;stopping=false;network=false;captureStarted=false;sharing=false;status="Awaiting ReplayKit consent"
             p.onReady={[weak self,weak p] address,secret in
                 guard let self,let p,self.pipe===p,!p.isStopped() else{return};self.endpoint=address;self.token=secret;self.status="Waiting for approved viewer (60 seconds)"
             }
@@ -106,11 +106,12 @@ enum NativeHost {
                 if error != nil{DispatchQueue.main.async{if self?.pipe===p{self?.stop(reason:"ReplayKit capture interrupted")}};return}
                 guard type == .video,let pixel=CMSampleBufferGetImageBuffer(sample) else{return}
                 p.capture(pixel)
-            },completionHandler:{[weak self,weak p] error in
+            },completionHandler:{[self,p] error in
                 DispatchQueue.main.async{
-                    guard let self,let p,self.pipe===p else{return}
+                    guard self.pipe===p else{if error==nil{self.recorder.stopCapture(handler:nil)};return}
                     self.starting=false
                     if error != nil{self.stop(reason:"ReplayKit permission declined or unavailable");return}
+                    self.captureStarted=true
                     if p.isStopped(){self.finishCapture();return}
                     self.status="Starting encrypted host";self.network=true
                     DispatchQueue.global(qos:.userInitiated).async{
@@ -131,8 +132,12 @@ enum NativeHost {
     }
     private func finishCapture(){
         guard !stopping else{return}
-        if recorder.isRecording{
-            stopping=true;recorder.stopCapture{[weak self] _ in DispatchQueue.main.async{guard let self else{return};self.stopping=false;self.cleanup()}}
+        if captureStarted || recorder.isRecording{
+            stopping=true;recorder.stopCapture{[self] error in DispatchQueue.main.async{
+                self.captureStarted=false;self.stopping=false
+                if error != nil && self.recorder.isRecording { self.status="Capture stop reported an error; use the system recording control";return }
+                self.cleanup()
+            }}
         }else{cleanup()}
     }
     private func cleanup(){if !network && !starting && !stopping{pipe=nil;running=false}}
@@ -175,7 +180,7 @@ struct ScreenHostPanel:View {
                     }
                     Text(model.status).font(.footnote)
                 }.padding()
-            }.navigationTitle("Screen host").toolbar{ToolbarItem(placement:.cancellationAction){Button("Done"){model.stop();dismiss()}}}
+            }.navigationTitle("Screen host").toolbar{ToolbarItem(placement:.cancellationAction){Button("Done"){model.stop();dismiss()}.disabled(model.running)}}
             .fileImporter(isPresented:$importing,allowedContentTypes:[.data]){r in viewer=try? DeviceIdentity.importPin(r.get())}
             .fileExporter(isPresented:$exporting,document:certificate,contentType:.data,defaultFilename:"confluence-ios-host.der"){_ in}
             .alert("Approve this viewer",isPresented:$confirming){

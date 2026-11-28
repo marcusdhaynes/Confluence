@@ -33,14 +33,13 @@ impl HostCallbacks{
     fn stopped(&self)->bool{(self.stopped)(self.context)!=0}
     fn status(&self,s:&str){(self.status)(self.context,s.as_ptr(),s.len());}
     fn ready(&self,address:&str,token:&str){(self.ready)(self.context,address.as_ptr(),address.len(),token.as_ptr(),token.len());}
-    fn poll(&self,buffer:&mut Vec<u8>)->Result<bool>{
-        buffer.resize(MAX_FRAME,0);
+    fn poll(&self,buffer:&mut [u8])->Result<usize>{
         let n=(self.poll_frame)(self.context,buffer.as_mut_ptr(),buffer.len());
-        if n==0{return Ok(false);}
-        ensure!(n>4&&n<=MAX_FRAME,"Invalid captured frame size");
-        buffer.truncate(n);
-        ensure!(buffer.starts_with(&[255,216])&&buffer.ends_with(&[255,217]),"Invalid JPEG capture");
-        Ok(true)
+        if n==0{return Ok(0);}
+        ensure!(n>4&&n<=buffer.len(),"Invalid captured frame size");
+        let frame=&buffer[..n];
+        ensure!(frame.starts_with(&[255,216])&&frame.ends_with(&[255,217]),"Invalid JPEG capture");
+        Ok(n)
     }
 }
 async fn authenticate(c:&Connection,pin:&CertificateDer<'static>,token:&str)->Result<()>{
@@ -68,7 +67,7 @@ async fn serve(cb:&HostCallbacks,bind:String,cert:Vec<u8>,key:Vec<u8>,viewer:Vec
     let mut random=[0u8;32];SystemRandom::new().fill(&mut random).map_err(|_|anyhow::anyhow!("Random generation failed"))?;
     let token=random.iter().map(|b|format!("{b:02x}")).collect::<String>();
     cb.ready(&endpoint.local_addr()?.to_string(),&token);
-    let mut frame=Vec::with_capacity(MAX_FRAME);
+    let mut frame=vec![0u8;MAX_FRAME];
     let started=Instant::now();let mut deadline=Instant::now()+Duration::from_secs(60);
     loop{
         if cb.stopped()||started.elapsed()>=Duration::from_secs(7200){break;}
@@ -92,14 +91,16 @@ async fn serve(cb:&HostCallbacks,bind:String,cert:Vec<u8>,key:Vec<u8>,viewer:Vec
                 let _=timeout(Duration::from_secs(1),endpoint.wait_idle()).await;return Ok(());
             }
             if c.close_reason().is_some(){break;}
-            if cb.poll(&mut frame)?{
+            let size=cb.poll(&mut frame)?;
+            if size>0{
                 last_frame=Instant::now();
                 let end=Clock::now()+Duration::from_millis(35);
-                for p in fragment_resilient(id,&frame).map_err(|e|anyhow::anyhow!("Frame fragmentation: {e:?}"))?{
+                for p in fragment_resilient(id,&frame[..size]).map_err(|e|anyhow::anyhow!("Frame fragmentation: {e:?}"))?{
                     let bytes=p.encode().map_err(|e|anyhow::anyhow!("Frame packet: {e:?}"))?;
                     if !matches!(timeout_at(end,c.send_datagram_wait(bytes.into())).await,Ok(Ok(()))){break;}
                 }
                 id=id.checked_add(1).context("Frame counter exhausted")?;
+                tokio::task::yield_now().await;
             }else{tokio::time::sleep(Duration::from_millis(8)).await;}
             if last_frame.elapsed()>Duration::from_secs(15){deny.abort();anyhow::bail!("Capture stopped producing frames");}
         }
