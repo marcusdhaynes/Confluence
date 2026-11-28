@@ -25,7 +25,7 @@ jobs:
         with:
           node-version: '22'
       - run: node --check web/app.mjs
-      - run: node --test web/adaptive.test.mjs
+      - run: node --test web/*.test.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: confluence-browser
