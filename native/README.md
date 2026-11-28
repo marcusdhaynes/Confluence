@@ -13,27 +13,27 @@ This is an experimental one-way remote-view path, not yet a Parsec replacement. 
 
 ## Build and identity
 Install Rust, Python 3 and FFmpeg:
-\`\`\`sh
+```sh
 cargo build --release --manifest-path native/Cargo.toml
-\`\`\`
+```
 Create a host identity. Certificate and private key are DER files; never share the private key:
-\`\`\`sh
+```sh
 cargo run --manifest-path native/Cargo.toml -- --generate-identity --cert host-cert.der --key host-key.der
-\`\`\`
+```
 The private key is created with owner-only permissions on Unix. On Windows, keep it in a user-only directory. The command prints the certificate SHA-256 fingerprint.
 
 ## Host
 Use loopback for local tests. For another device on the same LAN, bind to the host's LAN address or 0.0.0.0 and allow the selected UDP port through the host firewall:
-\`\`\`sh
+```sh
 python native/media.py --serve --native native/target/release/confluence-native-probe --cert host-cert.der --key host-key.der --bind 0.0.0.0:45455 --source screen --allow-screen-capture
-\`\`\`
+```
 The host prints a one-time pairing token. Transfer the public certificate and token to the viewer using a trusted private channel.
 
 ## Viewer
-\`\`\`sh
+```sh
 python native/media.py --view --native native/target/release/confluence-native-probe --address HOST_IP:45455 --trust-cert host-cert.der --token YOUR_PRIVATE_TOKEN
-\`\`\`
-The viewer renders through FFplay. On Windows, use the .exe binary path. macOS requires screen-recording permission and an AVFoundation screen-device index via \`--device\`; Linux currently requires X11. Wayland portal capture is not implemented.
+```
+The viewer renders through FFplay. On Windows, use the .exe binary path. macOS requires screen-recording permission and an AVFoundation screen-device index via `--device`; Linux currently requires X11. Wayland portal capture is not implemented.
 
 ## Network and security limits
 The native prototype uses direct QUIC only. Internet connections may require UDP port forwarding; there is no native STUN/TURN, NAT hole punching, rendezvous service or relay. It accepts one viewer per host process. Use a VPN or trusted LAN until rate limits, denial-of-service protections and the public-network threat model are complete. Never publish the private key or pairing token.
@@ -41,9 +41,12 @@ The native prototype uses direct QUIC only. Internet connections may require UDP
 The browser WebRTC client has configurable STUN/TURN settings. TURN relay credentials must be supplied by the operator; no shared relay service or credentials are bundled.
 
 ## Diagnostics
-\`\`\`sh
+```sh
 cargo test --all-targets
 cargo test --manifest-path native/Cargo.toml
 python native/media.py --probe
 python -m unittest discover -s native -p test_media.py -v
-\`\`\`
+```
+
+## Live H.264 codec path
+The host defaults to `--encoder auto`: it tests NVENC, AMF, Quick Sync and VideoToolbox, then libx264, and finally MJPEG. A candidate must emit three independent IDR access units with SPS/PPS and pass a decode smoke test. Specify `--encoder libx264` or `--encoder mjpeg` to force a path, and `--bitrate 3000` to set the H.264 target. The viewer detects H.264 or MJPEG from the first received frame; changing codec requires a new session. All-intra H.264 intentionally sacrifices compression efficiency to avoid reference-frame corruption after datagram loss. GPU zero-copy, hardware decoding and inter-frame GOP recovery are not implemented. Hardware support is conditional on the local FFmpeg/driver and smoke-test success. Keep the prototype on a trusted LAN/VPN. Omit `--token` to prompt privately instead of passing a secret on the command line.

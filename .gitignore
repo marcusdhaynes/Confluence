@@ -6,3 +6,6 @@ node_modules/
 .env.*
 __pycache__/
 *.mjpeg
+
+*.der
+*.h264

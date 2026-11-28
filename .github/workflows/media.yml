@@ -15,6 +15,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: python3 -m unittest discover -s native -p test_media.py -v
       - run: cargo build --release --manifest-path native/Cargo.toml
+      - run: timeout 120 python3 -m unittest discover -s native -p test_codec.py -v
       - run: timeout 120 python3 native/media.py --native native/target/release/confluence-native-probe --output recovered.mjpeg --count 30
       - run: ffmpeg -v error -xerror -f mjpeg -i recovered.mjpeg -f null -
       - uses: actions/upload-artifact@v4

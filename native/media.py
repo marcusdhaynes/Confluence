@@ -8,9 +8,10 @@ import shutil
 import struct
 import subprocess
 import sys
-import time
-
-MAX_FRAME = 2_048_000
+import getpass
+import threading
+import queue
+from codec import MAX_FRAME, ENCODER_CHOICES, choose_encoder, encoder_command, h264_units, codec_format
 ENCODERS = ('h264_nvenc', 'hevc_nvenc', 'av1_nvenc', 'h264_amf', 'hevc_amf', 'av1_amf', 'h264_qsv', 'hevc_qsv', 'av1_qsv', 'h264_videotoolbox', 'hevc_videotoolbox')
 
 def capture_args(source, fps, width, display=None, device=None, system=None):
@@ -105,41 +106,111 @@ def stop(proc):
             proc.wait()
 
 
+def write_frame(pipe, frame):
+    if not 0 < len(frame) <= MAX_FRAME:
+        raise ValueError('Invalid frame length')
+    pipe.write(struct.pack('>I', len(frame)))
+    pipe.write(frame)
+    pipe.flush()
+
 def serve(args):
     if not args.native or not args.cert or not args.key or not args.bind:
         raise ValueError('--serve requires --native, --cert, --key and explicit --bind IP:PORT')
-    native_cmd=[args.native,'--host','--bind',args.bind,'--cert',args.cert,'--key',args.key]
-    capture=subprocess.Popen(capture_args(args.source,args.fps,args.width,device=args.device),stdout=subprocess.PIPE,bufsize=0)
+    base = capture_args(args.source, args.fps, args.width, device=args.device)
+    if args.source == 'synthetic':
+        base.insert(base.index('-i'), '-re')
+    probe_base = capture_args('synthetic', args.fps, args.width)
+    encoder = choose_encoder(args.encoder, probe_base, args.bitrate)
+    print(f'Encoder selected: {encoder}', file=sys.stderr, flush=True)
+    cmd = encoder_command(base, encoder, args.bitrate)
+    native_cmd = [args.native,'--host','--bind',args.bind,'--cert',args.cert,'--key',args.key]
+    host = subprocess.Popen(native_cmd, stdin=subprocess.PIPE)
+    capture = None
+    worker = None
+    latest = queue.Queue(maxsize=1)
+    finished = threading.Event()
+    failure = []
+    def read_capture():
+        try:
+            iterator = frames(capture.stdout) if encoder == 'mjpeg' else h264_units(capture.stdout)
+            for frame in iterator:
+                # Replace queued stale frames rather than growing a latency backlog.
+                try:
+                    latest.put_nowait(frame)
+                except queue.Full:
+                    try: latest.get_nowait()
+                    except queue.Empty: pass
+                    latest.put_nowait(frame)
+            if capture.wait() != 0:
+                failure.append(RuntimeError('FFmpeg capture failed'))
+        except Exception as error:
+            failure.append(error)
+        finally:
+            finished.set()
     try:
-        host=subprocess.Popen(native_cmd,stdin=capture.stdout)
-        capture.stdout.close()
-        return host.wait()
+        capture = subprocess.Popen(cmd, stdout=subprocess.PIPE, bufsize=0)
+        worker = threading.Thread(target=read_capture, daemon=True)
+        worker.start()
+        while host.poll() is None:
+            try:
+                frame = latest.get(timeout=0.2)
+            except queue.Empty:
+                if finished.is_set(): break
+                continue
+            write_frame(host.stdin, frame)
+        if failure:
+            raise failure[0]
+        if host.poll() is None:
+            host.stdin.close()
+            return host.wait(timeout=10)
+        return host.returncode
+    except BrokenPipeError:
+        return host.wait(timeout=5)
     finally:
-        stop(capture)
+        if capture is not None: stop(capture)
+        if host.poll() is None: stop(host)
+        if host.stdin and not host.stdin.closed: host.stdin.close()
+        if worker is not None: worker.join(timeout=2)
 
 def view(args):
-    if not args.native or not args.trust_cert or not args.token or not args.address:
-        raise ValueError('--view requires --native, --trust-cert, --token and --address')
+    if not args.native or not args.trust_cert or not args.address:
+        raise ValueError('--view requires --native, --trust-cert and --address')
     if not shutil.which('ffplay'):
         raise ValueError('ffplay is required for the live viewer')
-    env=os.environ.copy()
-    env['CONFLUENCE_TOKEN']=args.token
-    native=subprocess.Popen([args.native,'--view','--address',args.address,'--trust-cert',args.trust_cert],stdout=subprocess.PIPE,stderr=None,env=env,bufsize=0)
-    player=subprocess.Popen(['ffplay','-hide_banner','-loglevel','warning','-fflags','nobuffer','-flags','low_delay','-f','mjpeg','-i','pipe:0','-an','-framedrop','-window_title','Confluence'],stdin=subprocess.PIPE)
+    env = os.environ.copy()
+    env['CONFLUENCE_TOKEN'] = args.token or env.get('CONFLUENCE_TOKEN') or getpass.getpass('Host pairing token: ')
+    native = subprocess.Popen([args.native,'--view','--address',args.address,'--trust-cert',args.trust_cert],
+                              stdout=subprocess.PIPE, env=env, bufsize=0)
+    player = None
+    fmt = None
     try:
         while True:
-            first=native.stdout.read(1)
+            first = native.stdout.read(1)
             if not first: break
-            prefix=first+read_exact(native.stdout,3)
-            size,=struct.unpack('>I',prefix)
-            if not 0<size<=MAX_FRAME: raise ValueError('Invalid frame size from native client')
-            player.stdin.write(read_exact(native.stdout,size))
+            size, = struct.unpack('>I', first + read_exact(native.stdout, 3))
+            if not 0 < size <= MAX_FRAME: raise ValueError('Invalid native frame size')
+            frame = read_exact(native.stdout, size)
+            current = codec_format(frame)
+            if fmt is None:
+                fmt = current
+                player = subprocess.Popen(['ffplay','-hide_banner','-loglevel','warning',
+                    '-flags','low_delay','-probesize','32768','-analyzeduration','0',
+                    '-f',fmt,'-i','pipe:0','-an','-framedrop','-window_title','Confluence'],
+                    stdin=subprocess.PIPE)
+            elif current != fmt:
+                raise ValueError('Unexpected codec change; start a new session')
+            player.stdin.write(frame)
             player.stdin.flush()
-        return native.wait()
+        return native.wait(timeout=10)
+    except BrokenPipeError:
+        return 0 if player is not None and player.poll() == 0 else 1
     finally:
-        if player.stdin and not player.stdin.closed: player.stdin.close()
         stop(native)
-        stop(player)
+        if player is not None:
+            if player.stdin and not player.stdin.closed:
+                try: player.stdin.close()
+                except BrokenPipeError: pass
+            stop(player)
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -155,6 +226,8 @@ def main():
     parser.add_argument('--source', choices=['synthetic', 'screen'], default='synthetic')
     parser.add_argument('--allow-screen-capture', action='store_true')
     parser.add_argument('--device')
+    parser.add_argument('--encoder', choices=ENCODER_CHOICES, default='auto', help='Live host codec; auto tests GPU encoders then falls back')
+    parser.add_argument('--bitrate', type=int, default=3000, help='H.264 bitrate target in kbps')
     parser.add_argument('--fps', type=int, default=30)
     parser.add_argument('--width', type=int, default=640)
     parser.add_argument('--count', type=int, default=30)
