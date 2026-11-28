@@ -1,0 +1,45 @@
+name: iOS native preview
+on:
+  push:
+    paths: ['ios/**','engine/**','Cargo.toml','.github/workflows/ios.yml']
+  pull_request:
+    paths: ['ios/**','engine/**','Cargo.toml','.github/workflows/ios.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: confluence-ios-${{ github.sha }}
+  cancel-in-progress: false
+jobs:
+  apple-mobile:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+      - run: cargo test --manifest-path ios/native/Cargo.toml --lib
+      - run: |
+          cargo build --manifest-path ios/native/Cargo.toml --release --target aarch64-apple-ios
+          cargo build --manifest-path ios/native/Cargo.toml --release --target aarch64-apple-ios-sim
+      - run: brew install xcodegen
+      - run: cd ios && xcodegen generate
+      - name: Unsigned iPhone and iPad device build
+        run: xcodebuild -project ios/Confluence.xcodeproj -scheme Confluence -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath ios/build-device CODE_SIGNING_ALLOWED=NO build
+      - name: Simulator test
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(x["udid"] for k,v in d["devices"].items() if "iOS" in k for x in v if x["name"].startswith("iPhone")))')
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          xcodebuild -project ios/Confluence.xcodeproj -scheme Confluence -configuration Debug -destination "id=$UDID" -derivedDataPath ios/build-sim -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO test
+      - name: Package unsigned previews
+        run: |
+          mkdir -p ios/out
+          ditto -c -k --keepParent ios/build-device/Build/Products/Release-iphoneos/Confluence.app ios/out/Confluence-iOS-unsigned.zip
+          ditto -c -k --keepParent ios/build-sim/Build/Products/Debug-iphonesimulator/Confluence.app ios/out/Confluence-iOS-simulator.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Confluence-iOS-preview
+          path: ios/out/*.zip
+          if-no-files-found: error

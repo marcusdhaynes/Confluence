@@ -19,3 +19,10 @@ __pycache__/
 /android/app/src/main/jniLibs/
 /android/local.properties
 /mobile/native/target/
+
+/ios/native/target/
+/ios/Confluence.xcodeproj/
+/ios/App/Info.plist
+/ios/build-device/
+/ios/build-sim/
+/ios/out/

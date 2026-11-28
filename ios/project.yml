@@ -1,0 +1,53 @@
+name: Confluence
+options:
+  bundleIdPrefix: com.somniel
+  deploymentTarget:
+    iOS: "16.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    CODE_SIGNING_ALLOWED: NO
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+targets:
+  Confluence:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Confluence
+        UILaunchScreen: {}
+        NSLocalNetworkUsageDescription: Connect to your explicitly approved Confluence host on your local network.
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        "UISupportedInterfaceOrientations~ipad": [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.somniel.confluence.ios
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_OBJC_BRIDGING_HEADER: App/Bridge.h
+        "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]": "$(SRCROOT)/native/target/aarch64-apple-ios-sim/release"
+        "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]": "$(SRCROOT)/native/target/aarch64-apple-ios/release"
+        OTHER_LDFLAGS: ["-lconfluence_ios","-framework","Security","-framework","SystemConfiguration"]
+  ConfluenceTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests
+    dependencies:
+      - target: Confluence
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.somniel.confluence.ios.tests
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Confluence.app/Confluence"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+schemes:
+  Confluence:
+    build:
+      targets:
+        Confluence: all
+        ConfluenceTests: [test]
+    test:
+      targets: [ConfluenceTests]

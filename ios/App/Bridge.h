@@ -1,0 +1,10 @@
+#include <stddef.h>
+#include <stdint.h>
+typedef struct {
+ void *context;
+ void (*status)(void *, const uint8_t *, size_t);
+ void (*frame)(void *, const uint8_t *, size_t);
+ int32_t (*stopped)(void *);
+} CFCallbacks;
+int32_t cf_ios_view(const char *, const char *, const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *, size_t, const CFCallbacks *);
+int32_t cf_ios_generate(const char *, const char *);
