@@ -5,7 +5,7 @@
 <label for="mode">Streaming profile</label><select id="mode"><option value="1">Bad Internet</option><option value="3">Balanced</option><option value="4" selected>Gaming</option><option value="5">High Quality</option><option value="6">Extreme</option></select>
 <div class="actions"><button id="host">Start sharing</button><button id="viewer">Join with offer</button><button id="answer">Apply answer</button><button id="stop">Disconnect</button></div>
 <details class="network"><summary>Connection and relay settings</summary>
-<p>STUN helps devices discover direct routes. TURN can relay media when direct connections fail. Add your own TURN credentials for difficult NATs and restrictive networks. Credentials are stored only in this browser.</p>
+<p>STUN helps devices discover direct routes. TURN can relay media when direct connections fail. Add your own TURN credentials for difficult NATs and restrictive networks. TURN credentials are kept in this tab's session storage, not uploaded to Confluence. The selected TURN provider receives them for relay authentication.</p>
 <label for="iceConfig">ICE servers (JSON)</label><textarea id="iceConfig" rows="7" spellcheck="false"></textarea>
 <div class="actions"><button id="saveIce">Save connection settings</button><button id="defaultIce">Restore STUN defaults</button></div></details>
 <label for="incoming">Incoming pairing message</label><textarea id="incoming" rows="4" spellcheck="false" placeholder="Paste offer or answer here"></textarea>

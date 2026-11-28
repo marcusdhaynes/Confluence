@@ -4,7 +4,7 @@ const $=id=>document.getElementById(id);
 const video=$('video'), incoming=$('incoming'), outgoing=$('outgoing');
 let pc=null, capture=null, timer=null, epoch=0, busy=false, role=null, policy=null, previous=null, applied=null, sampling=false;
 const ICE_KEY='confluence.iceServers.v1';
-function currentIceServers(){try{const raw=localStorage.getItem(ICE_KEY);return raw?parseIceServers(raw):DEFAULT_ICE_SERVERS;}catch{return DEFAULT_ICE_SERVERS;}}
+function currentIceServers(){try{const raw=sessionStorage.getItem(ICE_KEY);return raw?parseIceServers(raw):DEFAULT_ICE_SERVERS;}catch{return DEFAULT_ICE_SERVERS;}}
 function loadIceSettings(){try{$('iceConfig').value=JSON.stringify(currentIceServers(),null,2);}catch{$('iceConfig').value=JSON.stringify(DEFAULT_ICE_SERVERS,null,2);}}
 const status=m=>{$('status').textContent=m;};
 function stop(){
@@ -90,6 +90,6 @@ $('viewer').onclick=()=>run(async id=>{
 });
 $('answer').onclick=()=>run(async id=>{const peer=pc;if(!peer||role!=='host')throw Error('No active host session');await peer.setRemoteDescription(parse('answer'));if(id===epoch)status('Answer applied; establishing connection.');});
 $('copy').onclick=async()=>{try{await navigator.clipboard.writeText(outgoing.value);status('Copied. Exchange privately.');}catch{outgoing.select();status('Select and copy the message manually.');}};
-$('saveIce').onclick=()=>{try{const servers=parseIceServers($('iceConfig').value);localStorage.setItem(ICE_KEY,JSON.stringify(servers));status('Connection settings saved. Disconnect and reconnect to apply them.');}catch(e){status('Invalid connection settings: '+e.message);}};
-$('defaultIce').onclick=()=>{localStorage.removeItem(ICE_KEY);loadIceSettings();status('Default STUN servers restored. Add a TURN server for relay fallback.');};
+$('saveIce').onclick=()=>{try{const servers=parseIceServers($('iceConfig').value);sessionStorage.setItem(ICE_KEY,JSON.stringify(servers));status('Connection settings saved. Disconnect and reconnect to apply them.');}catch(e){status('Invalid connection settings: '+e.message);}};
+$('defaultIce').onclick=()=>{sessionStorage.removeItem(ICE_KEY);loadIceSettings();status('Default STUN servers restored. Add a TURN server for relay fallback.');};
 $('stop').onclick=stop;window.addEventListener('pagehide',stop);loadIceSettings();controls();
