@@ -1,0 +1,16 @@
+name: Direct QUIC session integration
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  quic-session:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release --manifest-path native/Cargo.toml
+      - run: python3 -m unittest discover -s native -p test_quic_session.py -v

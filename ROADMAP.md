@@ -8,8 +8,8 @@
 | Native transport | QUIC loopback diagnostic + bounded packetization and single-erasure parity implemented; CI pending | encrypted QUIC datagrams, control streams, FEC, migration, pacing, bounded queues |
 | Native clients | planned | Windows, macOS, Linux, Android, iOS/iPadOS, Steam Deck, TV, Raspberry Pi where supported |
 | Codec pipeline | software MJPEG diagnostic + hardware encoder smoke probes; production GPU integration pending | AV1/HEVC/H264 negotiation, Opus, GPU zero-copy, D3D/Vulkan/Metal |
-| Connectivity | planned | authenticated signaling, Supabase accounts, trusted devices, encrypted relay, self-hosting, NAT traversal |
-| Desktop | planned | unattended access with consent, wake, multi/virtual monitors, files, clipboard, print, USB, mic/camera, privacy, app sharing, reboot |
+| Connectivity | direct QUIC host/viewer prototype with pinned host certificate and random 256-bit session token; NAT traversal/relay pending | authenticated signaling, Supabase accounts, trusted devices, encrypted relay, self-hosting, NAT traversal |
+| Desktop | one-way direct screen-view prototype; native input, multi-monitor, clipboard/files, unattended access pending | unattended access with consent, wake, multi/virtual monitors, files, clipboard, print, USB, mic/camera, privacy, app sharing, reboot |
 | Gaming | planned | guests, controller remap/haptics, wheels/HOTAS, touch/gyro, HDR/VRR, upscaling, rooms, game library, chat, spectators |
 | Creative | planned | 4:4:4, 10-bit/HDR, tablet pressure/tilt, crisp text, recording, annotations, collaboration |
 | Distribution | planned | Tauri/Svelte native shell, portable signed releases, GitHub Actions, rollback, no mandatory subscription for core features |

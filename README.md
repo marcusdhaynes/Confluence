@@ -10,3 +10,7 @@ Run `python -m http.server 8000 --directory web` and open http://localhost:8000 
 Run `cargo test` for the independent Rust adaptation controller and `node --test web/adaptive.test.mjs` for browser policy tests.
 
 See ROADMAP.md for planned features and verification gates. No superiority over Parsec is claimed until comparative benchmarks pass. This is not yet a native remote-control app.
+
+
+## Direct native viewing prototype
+See `native/README.md` for the experimental encrypted QUIC host/view commands. This build does not yet include remote input, audio, relays, NAT traversal or production GPU encoding.
