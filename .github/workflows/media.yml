@@ -1,0 +1,23 @@
+name: Native media integration
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  media:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: python3 -m unittest discover -s native -p test_media.py -v
+      - run: cargo build --release --manifest-path native/Cargo.toml
+      - run: timeout 120 python3 native/media.py --native native/target/release/confluence-native-probe --output recovered.mjpeg --count 30
+      - run: ffmpeg -v error -xerror -f mjpeg -i recovered.mjpeg -f null -
+      - uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-media-loopback
+          path: recovered.mjpeg

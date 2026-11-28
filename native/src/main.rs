@@ -76,9 +76,55 @@ async fn probe()->Result<()>{
     Ok(())
 }
 #[tokio::main]
-async fn main()->Result<()>{timeout(Duration::from_secs(15),probe()).await.context("diagnostic timed out")??;Ok(())}
+async fn main()->Result<()>{if std::env::args().nth(1).as_deref()==Some("--media"){return media_session().await;}timeout(Duration::from_secs(15),probe()).await.context("diagnostic timed out")??;Ok(())}
 #[cfg(test)]
 mod tests{
     #[tokio::test]
     async fn encrypted_loopback(){tokio::time::timeout(std::time::Duration::from_secs(15),super::probe()).await.unwrap().unwrap();}
+}
+
+async fn media_session()->Result<()>{
+    use std::io::{Read,Write};
+    use confluence_engine::packet::MAX_FRAME;
+    let (server,client)=endpoints()?;
+    let address=server.local_addr()?;
+    let accepted=async{Ok::<_,anyhow::Error>(server.accept().await.context("server closed")?.await?)};
+    let connected=async{Ok::<_,anyhow::Error>(client.connect(address,"localhost")?.await?)};
+    let (host,viewer)=timeout(Duration::from_secs(5),async{tokio::try_join!(accepted,connected)}).await??;
+    let max=host.max_datagram_size().context("datagrams not negotiated")?;
+    let mut input=std::io::stdin().lock();
+    let mut output=std::io::stdout().lock();
+    let start=Instant::now();
+    let mut assembler=Assembler::new(5000);
+    for frame_id in 1..=300u64{
+        let mut prefix=[0u8;4];
+        if input.read(&mut prefix[..1])?==0{break;}
+        input.read_exact(&mut prefix[1..])?;
+        let size=u32::from_be_bytes(prefix) as usize;
+        ensure!(size>0&&size<=MAX_FRAME,"invalid frame length");
+        let mut original=vec![0;size];input.read_exact(&mut original)?;
+        let packets=fragment(frame_id,&original,true).map_err(|e|anyhow::anyhow!("{e:?}"))?;
+        let mut recovered=None;
+        // Omit one data shard deliberately. Sequential send/receive isolates correctness,
+        // not streaming throughput or latency. Production scheduling remains separate.
+        timeout(Duration::from_secs(5),async{
+            for (i,packet) in packets.into_iter().enumerate(){
+                if i==0{continue;}
+                let data=packet.encode().map_err(|e|anyhow::anyhow!("{e:?}"))?;
+                ensure!(data.len()<=max,"datagram budget too small");
+                host.send_datagram(Bytes::from(data))?;
+                let received=viewer.read_datagram().await?;
+                let packet=Packet::decode(&received).map_err(|e|anyhow::anyhow!("{e:?}"))?;
+                if let Some(frame)=assembler.push(packet,start.elapsed().as_millis() as u64).map_err(|e|anyhow::anyhow!("{e:?}"))?{recovered=Some(frame);}
+            }
+            Ok::<_,anyhow::Error>(())
+        }).await??;
+        let frame=recovered.context("frame not recovered")?;
+        ensure!(frame==original,"recovered media mismatch");
+        output.write_all(&(frame.len() as u32).to_be_bytes())?;
+        output.write_all(&frame)?;output.flush()?;
+    }
+    host.close(0u32.into(),b"done");viewer.close(0u32.into(),b"done");
+    timeout(Duration::from_secs(5),async{server.wait_idle().await;client.wait_idle().await;}).await?;
+    Ok(())
 }

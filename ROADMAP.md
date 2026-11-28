@@ -4,10 +4,10 @@
 |---|---|---|
 | Browser screen viewing | implemented, device verification pending | two separate devices, consent, media/audio where supported |
 | Adaptation | browser policy + independent Rust controller | loss, jitter, bandwidth and recovery simulation; real packet impairment |
-| Windows native host | planned | DXGI/WGC capture, NVENC/AMF/QSV, native input with permission |
+| Windows native host | explicit FFmpeg screen capture adapter added; real screen and native integration verification pending | DXGI/WGC capture, NVENC/AMF/QSV, native input with permission |
 | Native transport | QUIC loopback diagnostic + bounded packetization and single-erasure parity implemented; CI pending | encrypted QUIC datagrams, control streams, FEC, migration, pacing, bounded queues |
 | Native clients | planned | Windows, macOS, Linux, Android, iOS/iPadOS, Steam Deck, TV, Raspberry Pi where supported |
-| Codec pipeline | planned | AV1/HEVC/H264 negotiation, Opus, GPU zero-copy, D3D/Vulkan/Metal |
+| Codec pipeline | software MJPEG diagnostic + hardware encoder smoke probes; production GPU integration pending | AV1/HEVC/H264 negotiation, Opus, GPU zero-copy, D3D/Vulkan/Metal |
 | Connectivity | planned | authenticated signaling, Supabase accounts, trusted devices, encrypted relay, self-hosting, NAT traversal |
 | Desktop | planned | unattended access with consent, wake, multi/virtual monitors, files, clipboard, print, USB, mic/camera, privacy, app sharing, reboot |
 | Gaming | planned | guests, controller remap/haptics, wheels/HOTAS, touch/gyro, HDR/VRR, upscaling, rooms, game library, chat, spectators |

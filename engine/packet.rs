@@ -42,7 +42,7 @@ impl Packet {
 }
 pub fn fragment(frame:u64, bytes:&[u8], parity:bool)->Result<Vec<Packet>,PacketError>{
     if bytes.is_empty()||bytes.len()>MAX_FRAME{return Err(PacketError::Size);}
-    let mut out=Vec::with_capacity(count(bytes.len())+usize::from(parity));
+    let mut out=Vec::with_capacity(count(bytes.len())+if parity {1}else{0});
     let mut xor=vec![0;SHARD];
     for (index,chunk) in bytes.chunks(SHARD).enumerate(){
         if parity { for (dst,src) in xor.iter_mut().zip(chunk){*dst^=*src;} }
