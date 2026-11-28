@@ -15,6 +15,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: python3 -m unittest discover -s native -p test_media.py -v
       - run: python3 -m unittest discover -s native -p test_control.py -v
+      - run: python3 -m unittest discover -s native -p test_pacing.py -v
       - run: python3 -m unittest discover -s native -p test_viewer.py -v
       - run: cargo build --release --manifest-path native/Cargo.toml
       - run: timeout 120 python3 -m unittest discover -s native -p test_codec.py -v

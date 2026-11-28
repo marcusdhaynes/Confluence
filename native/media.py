@@ -12,6 +12,7 @@ import getpass
 import threading
 import queue
 from codec import MAX_FRAME, ENCODER_CHOICES, choose_encoder, encoder_command, h264_units, codec_format
+from pacing import FramePacer, parse_report
 ENCODERS = ('h264_nvenc', 'hevc_nvenc', 'av1_nvenc', 'h264_amf', 'hevc_amf', 'av1_amf', 'h264_qsv', 'hevc_qsv', 'av1_qsv', 'h264_videotoolbox', 'hevc_videotoolbox')
 
 def capture_args(source, fps, width, display=None, device=None, system=None):
@@ -129,7 +130,19 @@ def serve(args):
             raise ValueError('Remote input requires a Windows screen host and explicit capture consent')
         print('WARNING: the paired viewer may control your desktop. Stop the host to revoke.',file=sys.stderr,flush=True)
         native_cmd.append('--allow-input')
-    host = subprocess.Popen(native_cmd, stdin=subprocess.PIPE)
+    pacer = FramePacer(args.fps, enabled=not args.fixed_rate)
+    host = subprocess.Popen(native_cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+    def read_diagnostics():
+        for raw in host.stderr:
+            line = raw.decode(errors='replace').rstrip('\r\n')
+            print(line, file=sys.stderr, flush=True)
+            report = parse_report(line)
+            if report is not None:
+                changed = pacer.observe(report)
+                if changed is not None:
+                    print(f'Adaptive send target: {changed:.1f} FPS (local queue pressure)', file=sys.stderr, flush=True)
+    diagnostics = threading.Thread(target=read_diagnostics, daemon=True)
+    diagnostics.start()
     capture = None
     worker = None
     latest = queue.Queue(maxsize=1)
@@ -162,7 +175,8 @@ def serve(args):
             except queue.Empty:
                 if finished.is_set(): break
                 continue
-            write_frame(host.stdin, frame)
+            if pacer.admit():
+                write_frame(host.stdin, frame)
         if failure:
             raise failure[0]
         if host.poll() is None:
@@ -176,6 +190,8 @@ def serve(args):
         if host.poll() is None: stop(host)
         if host.stdin and not host.stdin.closed: host.stdin.close()
         if worker is not None: worker.join(timeout=2)
+        diagnostics.join(timeout=2)
+        if host.stderr: host.stderr.close()
 
 def view(args):
     if not args.native or not args.trust_cert or not args.address:
@@ -245,6 +261,7 @@ def main():
     parser.add_argument('--encoder', choices=ENCODER_CHOICES, default='auto', help='Live host codec; auto tests GPU encoders then falls back')
     parser.add_argument('--bitrate', type=int, default=3000, help='H.264 bitrate target in kbps')
     parser.add_argument('--frame-budget-ms', type=int, choices=range(10,251), default=100, metavar='10–250', help='Maximum per-frame send queue admission time in ms')
+    parser.add_argument('--fixed-rate', action='store_true', help='Disable adaptive native send pacing (diagnostics and queue bounds remain active)')
     parser.add_argument('--fps', type=int, default=30)
     parser.add_argument('--width', type=int, default=640)
     parser.add_argument('--count', type=int, default=30)
