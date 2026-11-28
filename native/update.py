@@ -128,7 +128,9 @@ def extract(archive,dest,system=None):
     if system=='Windows':
         with zipfile.ZipFile(archive) as z:
             for m in z.infolist():
-                admit(m.filename,m.file_size)
+                # Inspect the original ZIP name before platform-specific normalization.
+                admit(m.orig_filename,m.file_size)
+                if m.filename!=m.orig_filename:raise ValueError('Normalized ZIP member name is not permitted')
                 mode=(m.external_attr>>16)&0xffff
                 if stat.S_ISLNK(mode):raise ValueError('ZIP symbolic link not permitted')
             z.extractall(dest)
