@@ -39,7 +39,7 @@ fn load_key(path:&str)->Result<PrivateKeyDer<'static>>{
  rustls_pemfile::private_key(&mut r)?.context("private key PEM not found")
 }
 fn constant_time_eq(a:&[u8],b:&[u8])->bool{
- if a.len()!=b.len(){return false;}a.iter().zip(b).fold(0u8,|d,(x,y)|d|(x^y))==0
+ if a.len()!=b.len(){return false;}a.iter().zip(b).fold(0u8,|d,(x,y)|d|(*x^*y))==0
 }
 async fn authenticate_host(c:&quinn::Connection,token:&[u8])->Result<()>{
  let (mut send,mut recv)=timeout(Duration::from_secs(10),c.accept_bi()).await.context("client did not open control stream")??;

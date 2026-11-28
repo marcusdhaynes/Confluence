@@ -34,3 +34,21 @@ python native/media.py --view --native native/target/release/confluence-native-p
 Allow UDP 45455 through the host firewall. Internet connections may require UDP port forwarding. This prototype has no NAT traversal, rendezvous service or relay. It accepts one viewer per host process. The viewer verifies the pinned certificate and the host verifies a random 256-bit one-session token. Never publish the private key or pairing token. Private key files are created with owner-only permissions on Unix; on Windows keep them in a user-only directory. Use a VPN or trusted LAN until public-network hardening, rate limits and denial-of-service protections are complete.
 
 The viewer renders through FFplay. This is an experimental one-way screen-view path using independent software-MJPEG frames, single-shard XOR recovery, and direct QUIC. It has no audio, remote keyboard/mouse/controller input, hardware encoder integration, adaptive congestion controller, multi-viewer support or relay. It is not yet a complete remote desktop/gaming application.
+
+## Direct encrypted host/view prototype
+Build the native binary and create a host identity once:
+```sh
+cargo build --release --manifest-path native/Cargo.toml
+cargo run --manifest-path native/Cargo.toml -- --generate-identity --cert host-cert.pem --key host-key.pem
+```
+On the host, start an explicitly bound stream (use loopback for local tests; a LAN interface or 0.0.0.0 is needed for remote devices):
+```sh
+python native/media.py --serve --native native/target/release/confluence-native-probe --cert host-cert.pem --key host-key.pem --bind 0.0.0.0:45455 --source screen --allow-screen-capture
+```
+The host prints a one-time pairing token. Transfer the public certificate file and token to the viewer through a trusted private channel. Then run:
+```sh
+python native/media.py --view --native native/target/release/confluence-native-probe --address HOST_IP:45455 --trust-cert host-cert.pem --token YOUR_PRIVATE_TOKEN
+```
+Allow UDP 45455 through the host firewall. Internet connections may require UDP port forwarding. This prototype has no NAT traversal, rendezvous service or relay. It accepts one viewer per host process. The viewer verifies the pinned certificate and the host verifies a random 256-bit one-session token. Never publish the private key or pairing token. Private key files are created with owner-only permissions on Unix; on Windows keep them in a user-only directory. Use a VPN or trusted LAN until public-network hardening, rate limits and denial-of-service protections are complete.
+
+The viewer renders through FFplay. This is an experimental one-way screen-view path using independent software-MJPEG frames, single-shard XOR recovery, and direct QUIC. It has no audio, remote keyboard/mouse/controller input, hardware encoder integration, adaptive congestion controller, multi-viewer support or relay. It is not yet a complete remote desktop/gaming application.

@@ -14,3 +14,7 @@ See ROADMAP.md for planned features and verification gates. No superiority over 
 
 ## Direct native viewing prototype
 See `native/README.md` for the experimental encrypted QUIC host/view commands. This build does not yet include remote input, audio, relays, NAT traversal or production GPU encoding.
+
+
+## Direct native viewing prototype
+See `native/README.md` for the experimental encrypted QUIC host/view commands. This build does not yet include remote input, audio, relays, NAT traversal or production GPU encoding.

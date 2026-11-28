@@ -35,6 +35,8 @@ class QuicSessionTests(unittest.TestCase):
                 line=host.stderr.readline().decode().strip()
                 self.assertTrue(line.startswith('LISTENING '),line)
                 address=line.split(' ',1)[1]
+                certline=host.stderr.readline().decode().strip()
+                self.assertTrue(certline.startswith('CERTIFICATE '),certline)
                 tokenline=host.stderr.readline().decode().strip()
                 self.assertTrue(tokenline.startswith('PAIRING TOKEN '),tokenline)
                 token=tokenline.split(' ',2)[2]
