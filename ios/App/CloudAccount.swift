@@ -101,6 +101,7 @@ actor CloudAccount {
     @Published var invites=[Invitation]()
     let account=CloudAccount()
     private var generation=0
+    var currentGeneration:Int{generation}
     func cancel(){generation+=1;invites=[];signedIn=false;status="Sign in again";Task{await account.clear()}}
     func work(_ action:@escaping()async throws->Void){
         guard !busy else{return};busy=true;let current=generation
@@ -138,7 +139,7 @@ struct CloudPanel:View{
             }.disabled(model.busy).navigationTitle("Cloud devices").toolbar{ToolbarItem(placement:.cancellationAction){Button("Done"){dismiss()}.disabled(model.busy)}}
             .alert("Confirm host fingerprint",isPresented:$confirm){
                 Button("Cancel",role:.cancel){}
-                Button("Claim"){if let invite=selected{model.work{let c=try DeviceIdentity.load().0;let connection=try await model.account.claim(invite,cert:c);loaded(connection);dismiss()}}}
+                Button("Claim"){if let invite=selected{let generation=model.currentGeneration;model.work{let c=try DeviceIdentity.load().0;let connection=try await model.account.claim(invite,cert:c);guard model.currentGeneration==generation else{return};loaded(connection);dismiss()}}}
             }message:{Text("Verify independently before claiming:\n"+(selected?.fingerprint ?? ""))}
         }.interactiveDismissDisabled(model.busy)
     }

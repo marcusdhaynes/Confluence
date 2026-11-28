@@ -207,11 +207,12 @@ struct Viewer: View {
             if !model.connected {
                 ScrollView { VStack(alignment:.leading,spacing:12) {
                     Button("Cloud devices / invitations"){clearInvite();showCloud=true}
-                    TextField("Host IPv4:port",text:$address).keyboardType(.numbersAndPunctuation).textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(.roundedBorder)
-                    SecureField("64-character pairing token",text:$token).textContentType(.oneTimeCode).textFieldStyle(.roundedBorder)
+                    TextField("Host IPv4:port",text:$address).keyboardType(.numbersAndPunctuation).textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(.roundedBorder).disabled(inviteDeadline>0)
+                    SecureField("64-character pairing token",text:$token).textContentType(.oneTimeCode).textFieldStyle(.roundedBorder).disabled(inviteDeadline>0)
+                    if inviteDeadline>0{Button("Clear invitation"){clearInvite()}}
                     Button("Choose trusted host DER certificate") { importing=true }
                     if let pin { Text(DeviceIdentity.fingerprint(pin)).font(.caption.monospaced()).textSelection(.enabled) }
-                    Toggle("Use approved device identity",isOn:$mutual)
+                    Toggle("Use approved device identity",isOn:$mutual).disabled(inviteDeadline>0)
                     Toggle("Request touch / keyboard control (Windows host)",isOn:$requestControl)
                     Toggle("Request physical controller (host virtual driver)",isOn:$requestGamepad)
                     Toggle("Receive host audio",isOn:$receiveAudio)

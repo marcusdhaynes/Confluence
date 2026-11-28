@@ -57,6 +57,30 @@ final class ViewerTests:XCTestCase {
         let invite=try Invitation(["id":"00000000-0000-4000-8000-000000000001","host_id":"00000000-0000-4000-8000-000000000002","host_fingerprint":DeviceIdentity.fingerprint(cert),"host_name":"Desktop"])
         XCTAssertEqual(invite.name,"Desktop")
     }
+    func testCloudClaimRejectsTamperedPinBeforeRedemption() async throws{
+        let (cert,_)=try DeviceIdentity.load()
+        let fp=DeviceIdentity.fingerprint(cert)
+        let viewer="00000000-0000-4000-8000-000000000001",host="00000000-0000-4000-8000-000000000002",id="00000000-0000-4000-8000-000000000003"
+        final class Fixture { var tampered=true;var claims=0 }
+        let fixture=Fixture()
+        let account=CloudAccount(transport:{path,body,token in
+            if path.contains("grant_type=password"){return ["access_token":"test","refresh_token":"test-refresh","expires_in":3600.0] as [String:Any]}
+            XCTAssertEqual(token,"test")
+            if path.hasSuffix("list_native_certificates"){return [["id":viewer,"public_key_fingerprint":fp]]}
+            if path.hasSuffix("list_native_invites"){XCTAssertEqual(body["p_viewer"] as? String,viewer);return [["id":id,"host_id":host,"host_fingerprint":fp,"host_name":"Desktop"]]}
+            if path.hasSuffix("read_native_certificate"){return [["id":host,"public_key_fingerprint":fp,"certificate_hex":fixture.tampered ? "3000":CloudAccount.hex(cert)]]}
+            if path.hasSuffix("claim_native_invite"){fixture.claims+=1;return [["host_id":host,"host_fingerprint":fp,"endpoint":"192.168.1.2","port":45455,"pairing_token":String(repeating:"a",count:64)] as [String:Any]]}
+            throw CloudError.invalid
+        })
+        try await account.signIn(email:"test@example.invalid",password:"test")
+        let invites=try await account.invitations(cert:cert)
+        let invitation=try XCTUnwrap(invites.first)
+        do{_=try await account.claim(invitation,cert:cert);XCTFail("Tampered pin accepted")}catch{}
+        XCTAssertEqual(fixture.claims,0)
+        fixture.tampered=false
+        let connection=try await account.claim(invitation,cert:cert)
+        XCTAssertEqual(connection.address,"192.168.1.2:45455");XCTAssertEqual(connection.pin,cert);XCTAssertEqual(fixture.claims,1)
+    }
     func testLatestFrameAndStop() {
         let s=Session();let expectation=expectation(description:"Image delivered")
         s.publish={ _ in expectation.fulfill();s.stop() }
