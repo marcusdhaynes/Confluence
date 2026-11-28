@@ -8,7 +8,7 @@ use confluence_engine::packet::{fragment, fragment_resilient, Assembler, Packet}
 use quinn::{ClientConfig, Endpoint, ServerConfig};
 use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
 use std::{net::{Ipv4Addr,SocketAddr},sync::Arc,time::{Duration,Instant}};
-use tokio::time::timeout;
+use tokio::time::{timeout,timeout_at,Instant as TokioInstant};
 
 use rand::RngCore;
 use sha2::{Digest, Sha256};
@@ -60,10 +60,26 @@ async fn authenticate_viewer(c:&quinn::Connection,token:&[u8])->Result<()>{
  let response=timeout(Duration::from_secs(10),recv.read_to_end(32)).await.context("host authentication timed out")??;
  ensure!(response==b"OK/1","host rejected pairing token");Ok(())
 }
-async fn remote_host(bind:&str,cert_path:&str,key_path:&str,drop_first:bool,allow_input:bool,drop_burst:bool)->Result<()>{
+// Apply one frame-wide deadline to queue admission; already queued datagrams
+// may still be delivered later. Do not restart the timeout for each shard.
+async fn queue_before(c:&quinn::Connection,data:Bytes,deadline:TokioInstant)->Result<bool>{
+ if TokioInstant::now()>=deadline{return Ok(false);}
+ let max=c.max_datagram_size().context("QUIC datagrams unavailable")?;
+ if data.len()>max{return Ok(false);}
+ match timeout_at(deadline,c.send_datagram_wait(data)).await{
+  Ok(Ok(()))=>Ok(true),
+  Ok(Err(e))=>Err(e.into()),
+  Err(_)=>Ok(false),
+ }
+}
+async fn remote_host(bind:&str,cert_path:&str,key_path:&str,drop_first:bool,allow_input:bool,drop_burst:bool,frame_budget_ms:u64)->Result<()>{
  ensure!(!allow_input||input::supported(),"remote input is currently supported only on Windows hosts");
  let certs=load_certs(cert_path)?;let key=load_key(key_path)?;
- let config=ServerConfig::with_single_cert(certs,key)?;
+ ensure!((10..=250).contains(&frame_budget_ms),"frame budget must be 10–250 ms");
+ let mut config=ServerConfig::with_single_cert(certs,key)?;
+ let mut transport=quinn::TransportConfig::default();
+ transport.datagram_send_buffer_size(128*1024);
+ config.transport_config(Arc::new(transport));
  let address:SocketAddr=bind.parse().context("invalid --bind address")?;
  let endpoint=Endpoint::server(config,address)?;
  let mut token=[0u8;32];let mut rng=rand::rngs::OsRng;rng.fill_bytes(&mut token);
@@ -74,21 +90,28 @@ async fn remote_host(bind:&str,cert_path:&str,key_path:&str,drop_first:bool,allo
  if let Err(error)=authenticate_host(&connection,token_hex.as_bytes()).await{connection.close(1u32.into(),b"pairing rejected");return Err(error);}
  eprintln!("CONNECTED {}",connection.remote_address());
  let _input_task=AbortInput(tokio::spawn(input::host(connection.clone(),allow_input)));
- let max=connection.max_datagram_size().context("QUIC datagrams unavailable")?;
+ connection.max_datagram_size().context("QUIC datagrams unavailable")?;
  let mut input=tokio::io::stdin();let mut frame_id=1u64;
+ let mut completed=0u64;let mut abandoned=0u64;let mut last_report=Instant::now();
  loop{
   let mut prefix=[0u8;4];if input.read(&mut prefix[..1]).await?==0{break;}
   input.read_exact(&mut prefix[1..]).await?;
   let size=u32::from_be_bytes(prefix) as usize;
   ensure!(size>0&&size<=confluence_engine::packet::MAX_FRAME,"invalid frame size");
   let mut frame=vec![0u8;size];input.read_exact(&mut frame).await?;
+  let deadline=TokioInstant::now()+Duration::from_millis(frame_budget_ms);
   let packets=fragment_resilient(frame_id,&frame).map_err(|e|anyhow::anyhow!("packetization: {e:?}"))?;
+  let mut all_queued=true;
   for packet in packets{
    if drop_first&&packet.index==0{continue;}
    if drop_burst&&packet.index<4&&frame.len()>=32_000{continue;}
    let encoded=packet.encode().map_err(|e|anyhow::anyhow!("packet encoding: {e:?}"))?;
-   ensure!(encoded.len()<=max,"path MTU does not support configured datagram shard size");
-   connection.send_datagram(Bytes::from(encoded))?;
+   if !queue_before(&connection,Bytes::from(encoded),deadline).await?{all_queued=false;break;}
+  }
+  if all_queued{completed+=1;}else{abandoned+=1;}
+  if last_report.elapsed()>=Duration::from_secs(2){
+   eprintln!("VIDEO queued={completed} abandoned={abandoned} rtt_ms={} free_queue_bytes={}",connection.rtt().as_millis(),connection.datagram_send_buffer_space());
+   last_report=Instant::now();
   }
   frame_id=frame_id.checked_add(1).context("frame sequence exhausted")?;
  }
@@ -119,6 +142,12 @@ async fn remote_view(address:&str,cert_path:&str,control:bool)->Result<()>{
   }
  }
  connection.close(0u32.into(),b"viewer stopped");if let Some(t)=input_task{t.abort();let _=t.await;}endpoint.wait_idle().await;Ok(())
+}
+fn optional_budget(args:&[String])->Result<u64>{
+ if args.iter().any(|x|x=="--frame-budget-ms"){
+  let value:u64=flag_value(args,"--frame-budget-ms")?.parse().context("invalid frame budget")?;
+  ensure!((10..=250).contains(&value),"frame budget must be 10–250 ms");Ok(value)
+ }else{Ok(100)}
 }
 fn flag_value(args:&[String],name:&str)->Result<String>{
  let i=args.iter().position(|x|x==name).with_context(||format!("missing {name}"))?;
@@ -198,7 +227,7 @@ async fn probe()->Result<()>{
 async fn main()->Result<()>{
  let args=std::env::args().skip(1).collect::<Vec<_>>();
  if args.iter().any(|x|x=="--generate-identity"){return generate_identity(&flag_value(&args,"--cert")?,&flag_value(&args,"--key")?);}
- if args.iter().any(|x|x=="--host"){return remote_host(&flag_value(&args,"--bind")?,&flag_value(&args,"--cert")?,&flag_value(&args,"--key")?,args.iter().any(|x|x=="--drop-first-shard"),args.iter().any(|x|x=="--allow-input"),args.iter().any(|x|x=="--drop-burst")).await;}
+ if args.iter().any(|x|x=="--host"){return remote_host(&flag_value(&args,"--bind")?,&flag_value(&args,"--cert")?,&flag_value(&args,"--key")?,args.iter().any(|x|x=="--drop-first-shard"),args.iter().any(|x|x=="--allow-input"),args.iter().any(|x|x=="--drop-burst"),optional_budget(&args)?).await;}
  if args.iter().any(|x|x=="--view"){return remote_view(&flag_value(&args,"--address")?,&flag_value(&args,"--trust-cert")?,args.iter().any(|x|x=="--control")).await;}
  if args.iter().any(|x|x=="--media"){return media_session().await;}
  timeout(Duration::from_secs(15),probe()).await.context("diagnostic timed out")??;Ok(())
@@ -253,4 +282,23 @@ async fn media_session()->Result<()>{
     host.close(0u32.into(),b"done");viewer.close(0u32.into(),b"done");
     timeout(Duration::from_secs(5),async{server.wait_idle().await;client.wait_idle().await;}).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod queue_tests{
+ use super::*;
+ #[test] fn frame_budget_validation(){
+  assert_eq!(optional_budget(&[]).unwrap(),100);
+  for (s,ok) in [("9",false),("10",true),("250",true),("251",false),("x",false)]{
+   assert_eq!(optional_budget(&["--frame-budget-ms".into(),s.into()]).is_ok(),ok);
+  }
+ }
+ #[tokio::test] async fn expired_queue_deadline_drops_without_sending(){
+  let (server,client)=endpoints().unwrap();
+  let address=server.local_addr().unwrap();
+  let (host,view)=tokio::join!(async{server.accept().await.unwrap().await.unwrap()},async{client.connect(address,"localhost").unwrap().await.unwrap()});
+  assert!(!queue_before(&host,Bytes::from_static(b"expired"),TokioInstant::now()).await.unwrap());
+  assert!(queue_before(&host,Bytes::from_static(b"fresh"),TokioInstant::now()+Duration::from_secs(1)).await.unwrap());
+  assert_eq!(timeout(Duration::from_secs(2),view.read_datagram()).await.unwrap().unwrap(),Bytes::from_static(b"fresh"));
+ }
 }

@@ -123,7 +123,7 @@ def serve(args):
     encoder = choose_encoder(args.encoder, probe_base, args.bitrate)
     print(f'Encoder selected: {encoder}', file=sys.stderr, flush=True)
     cmd = encoder_command(base, encoder, args.bitrate)
-    native_cmd = [args.native,'--host','--bind',args.bind,'--cert',args.cert,'--key',args.key]
+    native_cmd = [args.native,'--host','--bind',args.bind,'--cert',args.cert,'--key',args.key,'--frame-budget-ms',str(args.frame_budget_ms)]
     if args.allow_input:
         if platform.system()!='Windows' or args.source!='screen' or not args.allow_screen_capture:
             raise ValueError('Remote input requires a Windows screen host and explicit capture consent')
@@ -244,6 +244,7 @@ def main():
     parser.add_argument('--device')
     parser.add_argument('--encoder', choices=ENCODER_CHOICES, default='auto', help='Live host codec; auto tests GPU encoders then falls back')
     parser.add_argument('--bitrate', type=int, default=3000, help='H.264 bitrate target in kbps')
+    parser.add_argument('--frame-budget-ms', type=int, choices=range(10,251), default=100, metavar='10–250', help='Maximum per-frame send queue admission time in ms')
     parser.add_argument('--fps', type=int, default=30)
     parser.add_argument('--width', type=int, default=640)
     parser.add_argument('--count', type=int, default=30)
