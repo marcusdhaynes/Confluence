@@ -7,6 +7,7 @@ use rustls::{RootCertStore,pki_types::{CertificateDer,PrivateKeyDer,PrivatePkcs8
 use std::{net::SocketAddr,sync::Arc,time::{Duration,Instant}};
 use tokio::time::timeout;
 mod relay;
+mod host;
 
 fn status(env:&mut JNIEnv,cb:&JObject,message:&str)->Result<()>{
     let s=env.new_string(message)?;let object=JObject::from(s);

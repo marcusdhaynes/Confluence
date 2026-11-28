@@ -17,5 +17,9 @@ public final class NativeClient {
         default byte[] pollInput(){return null;}
     }
     public static native int run(String address,String token,byte[] host,byte[] viewerCert,byte[] viewerKey,Callbacks callbacks);
+    public interface HostCallbacks {
+        boolean isStopped();byte[] pollFrame();void onReady(String endpoint,String token);void onStatus(String message);
+    }
+    public static native int host(String bind,byte[] cert,byte[] key,byte[] approvedViewer,HostCallbacks callbacks);
     public static native int generate(String certificatePath,String keyPath);
 }

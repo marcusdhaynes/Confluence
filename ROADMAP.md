@@ -45,3 +45,5 @@ Android native optional Opus/AudioTrack playback, keyboard snapshots and separat
 Android account-based native device registration, targeted invitation discovery/claim, private endpoint validation and fingerprint-verified connection autofill implemented against existing Supabase RPCs. SDK setup passed; duplicate cargo-ndk manifest argument corrected. APK and real account/device validation pending.
 
 Android ARM64/x86-64 native cross-compilation passed. Java Opus buffer return-type compilation fix submitted. Android CFR2 direct-first/fallback/relay-only view sessions with mutual TLS, HMAC and replay validation implemented; native protocol unit tests and real Android relay fallback gate added. APK/emulator verification pending.
+
+Android native screen host preview implemented: explicit MediaProjection consent, foreground sharing service and Stop action, approved single-viewer mutual TLS, randomized pairing, bounded MJPEG capture and resilient QUIC datagrams. Real OS capture and physical network validation pending; test gate exercises JNI host with synthetic frames. Prior Android APK generation passed, emulator verification still running at submission.

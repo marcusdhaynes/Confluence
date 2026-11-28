@@ -11,6 +11,37 @@ import org.junit.runner.RunWith;
 import static org.junit.Assert.*;
 @RunWith(AndroidJUnit4.class)
 public class NativeSessionTest {
+    @Test public void androidHostAuthenticatesAndStreams() throws Exception{
+        Bundle a=InstrumentationRegistry.getArguments();
+        byte[] hc=Base64.decode(a.getString("hostCert"),Base64.DEFAULT),hk=Base64.decode(a.getString("hostKey"),Base64.DEFAULT);
+        byte[] vc=Base64.decode(a.getString("viewerCert"),Base64.DEFAULT),vk=Base64.decode(a.getString("viewerKey"),Base64.DEFAULT);
+        Bitmap bitmap=Bitmap.createBitmap(160,90,Bitmap.Config.ARGB_8888);bitmap.eraseColor(0xff345678);
+        java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream();bitmap.compress(Bitmap.CompressFormat.JPEG,65,out);bitmap.recycle();byte[] jpeg=out.toByteArray();
+        AtomicBoolean stop=new AtomicBoolean(),viewerStop=new AtomicBoolean();
+        java.util.concurrent.CountDownLatch ready=new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicReference<String> endpoint=new java.util.concurrent.atomic.AtomicReference<>(),token=new java.util.concurrent.atomic.AtomicReference<>();
+        AtomicInteger hostResult=new AtomicInteger(-1),frames=new AtomicInteger();
+        Thread host=new Thread(()->hostResult.set(NativeClient.host("127.0.0.1:0",hc,hk,vc,new NativeClient.HostCallbacks(){
+            public boolean isStopped(){return stop.get();}
+            public byte[] pollFrame(){try{Thread.sleep(25);}catch(InterruptedException ignored){}return jpeg;}
+            public void onReady(String address,String secret){endpoint.set(address);token.set(secret);ready.countDown();}
+            public void onStatus(String message){}
+        })));host.start();
+        try{
+            assertTrue(ready.await(10,java.util.concurrent.TimeUnit.SECONDS));
+            NativeClient.Callbacks cb=new NativeClient.Callbacks(){
+                public boolean isStopped(){return viewerStop.get();}
+                public boolean wantsControl(){return true;}
+                public void onControl(boolean granted){assertFalse(granted);}
+                public void onStatus(String s){}
+                public void onFrame(byte[] data){Bitmap b=Frames.decode(data);if(b!=null){b.recycle();if(frames.incrementAndGet()>=3)viewerStop.set(true);}}
+            };
+            String secret=token.get();String wrong=(secret.charAt(0)=='a'?"b":"a")+secret.substring(1);
+            assertNotEquals(0,NativeClient.run(endpoint.get(),wrong,hc,vc,vk,cb));assertEquals(0,frames.get());
+            assertEquals(0,NativeClient.run(endpoint.get(),secret,hc,vc,vk,cb));assertTrue(frames.get()>=3);
+        }finally{stop.set(true);host.join(10000);}
+        assertFalse(host.isAlive());assertEquals(0,hostResult.get());
+    }
     @Test public void cloudInvitationValidatesCertificateBeforeClaim() throws Exception {
         Bundle args=InstrumentationRegistry.getArguments();
         byte[] host=Base64.decode(args.getString("hostCert"),Base64.DEFAULT),local=Base64.decode(args.getString("viewerCert"),Base64.DEFAULT),key=Base64.decode(args.getString("viewerKey"),Base64.DEFAULT);

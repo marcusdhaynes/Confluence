@@ -41,6 +41,7 @@ public final class MainActivity extends Activity {
         scroll=new ScrollView(this);scroll.addView(setup);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,3));
         address=input("Host IPv4:port",false);token=input("64-character pairing token",true);
         cloud=button("Cloud devices / invitations",this::cloudMenu);setup.addView(cloud);
+        setup.addView(button("Host Android screen",()->startActivity(new Intent(this,HostActivity.class))));
         setup.addView(address);setup.addView(token);
         choose=button("Choose trusted host certificate (.der)",()->pick(false));setup.addView(choose);
         hostLabel=text("No trusted host certificate selected");setup.addView(hostLabel);
