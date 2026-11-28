@@ -1,0 +1,341 @@
+"""Confluence desktop launcher. No account credentials or pairing secrets on disk."""
+import hashlib
+import ipaddress
+import os
+import pathlib
+import platform
+import queue
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import webbrowser
+from dataclasses import dataclass
+from codec import ENCODER_CHOICES
+from render import RENDERERS,HWDEC
+
+ROOT=pathlib.Path(__file__).resolve().parent
+BROWSER='https://marcusdhaynes.github.io/Confluence/'
+TOKEN=re.compile(r'^[0-9a-fA-F]{64}$')
+PROFILES={'Bad Internet':(320,20,750),'Balanced':(640,30,2500),'Gaming':(1280,60,6000),'High Quality':(1920,60,12000)}
+
+def existing(value,label):
+    p=pathlib.Path(value).expanduser()
+    if not value or not p.is_file():raise ValueError(label+' must be an existing file.')
+    return str(p.resolve())
+
+def endpoint(value,bind=False):
+    ip,sep,port=value.strip().rpartition(':')
+    if not sep or not port.isdecimal() or not 1<=int(port)<=65535:
+        raise ValueError('Enter an IPv4 address or hostname and port.')
+    if bind:
+        try:ipaddress.IPv4Address(ip)
+        except ValueError:raise ValueError('Host bind must be an IPv4 address.')
+    elif not re.fullmatch(r'[A-Za-z0-9.-]{1,253}',ip):
+        raise ValueError('Invalid host address.')
+    return ip+':'+str(int(port))
+
+def certificate(path):
+    p=pathlib.Path(existing(path,'Public certificate'))
+    if not 1<=p.stat().st_size<=65536:raise ValueError('Invalid public certificate size.')
+    raw=p.read_bytes()
+    if raw[0]!=0x30:raise ValueError('Expected public DER certificate.')
+    return hashlib.sha256(raw).hexdigest()
+
+@dataclass
+class Options:
+    native:str
+    address:str='127.0.0.1:45455'
+    cert:str=''
+    key:str=''
+    source:str='synthetic'
+    profile:str='Balanced'
+    encoder:str='auto'
+    renderer:str='auto'
+    hwdec:str='auto-safe'
+    recover:bool=True
+    adaptive:bool=False
+    control:bool=False
+    extended:bool=False
+    gamepad:str='Off'
+    gamepad_dll:str=''
+    audio:bool=False
+    audio_source:str='synthetic'
+    audio_device:str=''
+    opus_library:str=''
+    volume:int=100
+    fullscreen:bool=False
+    screen_device:str=''
+    token:str=''
+
+def build(o,mode,system=None,which=shutil.which):
+    system=system or platform.system()
+    if mode not in ('host','viewer'):raise ValueError('Invalid session mode.')
+    if not which('ffmpeg'):raise ValueError('Install FFmpeg and put it on PATH.')
+    native=existing(o.native,'Native executable')
+    if o.profile not in PROFILES:raise ValueError('Invalid streaming profile.')
+    width,fps,kbps=PROFILES[o.profile]
+    cmd=['--native',native,'--fps',str(fps)]
+    env={}
+    if o.recover:cmd+=['--recover']
+    if o.audio:
+        if not o.recover or o.control:raise ValueError('Audio currently requires view-only recovery mode.')
+        if not 0<=o.volume<=100:raise ValueError('Audio volume must be 0–100.')
+        if system=='Windows' and not o.opus_library:raise ValueError('Select a trusted local Opus DLL.')
+        cmd+=['--audio','--audio-volume',str(o.volume)]
+        if o.opus_library:cmd+=['--opus-library',existing(o.opus_library,'Opus library')]
+    if mode=='host':
+        if o.source not in ('synthetic','screen') or o.encoder not in ENCODER_CHOICES:raise ValueError('Invalid capture option.')
+        if o.adaptive and o.encoder=='mjpeg':raise ValueError('Adaptive quality requires H.264.')
+        cert=existing(o.cert,'Public certificate');private=existing(o.key,'Private key')
+        if cert==private:raise ValueError('Public certificate and private key must be different files.')
+        cmd+=['--serve','--bind',endpoint(o.address,True),'--cert',cert,'--key',private,
+              '--source',o.source,'--encoder',o.encoder,'--width',str(width),'--bitrate',str(kbps)]
+        if o.source=='screen':
+            cmd+=['--allow-screen-capture']
+            if system=='Darwin':
+                if not o.screen_device.isdecimal():raise ValueError('Enter AVFoundation screen index.')
+                cmd+=['--device',o.screen_device]
+        if o.control:
+            if system!='Windows' or o.source!='screen':raise ValueError('Remote control requires Windows screen capture.')
+            cmd+=['--allow-input']
+        if o.gamepad_dll:
+            if not o.control:raise ValueError('Virtual controller requires explicit input authorization.')
+            cmd+=['--gamepad-dll',existing(o.gamepad_dll,'Virtual controller DLL')]
+        if o.adaptive:cmd+=['--adaptive-quality']
+        if o.audio:
+            if o.audio_source not in ('synthetic','system'):raise ValueError('Invalid audio source.')
+            if o.audio_source=='system' and not o.audio_device.strip():raise ValueError('Select an explicit loopback audio device.')
+            cmd+=['--allow-audio-capture','--audio-source',o.audio_source]
+            if o.audio_device:cmd+=['--audio-device',o.audio_device]
+    else:
+        cert=existing(o.cert,'Trusted public certificate')
+        if not TOKEN.fullmatch(o.token):raise ValueError('Enter the 64-character host pairing token.')
+        env['CONFLUENCE_TOKEN']=o.token
+        cmd+=['--view','--address',endpoint(o.address),'--trust-cert',cert]
+        if o.control:
+            cmd+=['--control']
+            if o.extended:cmd+=['--extended-input']
+            if o.gamepad!='Off':
+                if system!='Windows' or o.gamepad not in ('0','1','2','3'):raise ValueError('Controller requires Windows and slot 0–3.')
+                cmd+=['--gamepad',o.gamepad]
+        else:
+            if o.gamepad!='Off' or o.extended:raise ValueError('Controller and relative mouse require control mode.')
+            if o.renderer not in RENDERERS or o.hwdec not in HWDEC:raise ValueError('Invalid renderer option.')
+            if not which('mpv') and not which('ffplay'):raise ValueError('Install mpv or FFplay.')
+            if o.audio and not which('ffplay'):raise ValueError('Audio playback requires FFplay.')
+            cmd+=['--renderer',o.renderer,'--hwdec',o.hwdec]
+            if o.fullscreen:cmd+=['--fullscreen']
+    return cmd,env
+
+def redact(line):
+    if 'PAIRING TOKEN ' in line:
+        token=line.split('PAIRING TOKEN ',1)[1].strip()
+        if TOKEN.fullmatch(token):return ('token',token)
+        return ('log','[Pairing token omitted]')
+    return ('log',re.sub(r'(?i)(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])','[64-character value omitted]',line)[:500])
+
+class Session:
+    def __init__(self):
+        self.proc=None;self.temp=None;self.reader=None;self.messages=queue.Queue(maxsize=256)
+        self.stop_at=None;self.forced=False;self.lock=threading.Lock();self.secret=None
+    def active(self):return self.proc is not None
+    def start(self,args,extra_env):
+        if self.active():raise RuntimeError('Disconnect the active session first.')
+        self.temp=tempfile.TemporaryDirectory(prefix='confluence-session-')
+        self.stop_at=None;self.forced=False
+        with self.lock:self.secret=None
+        while True:
+            try:self.messages.get_nowait()
+            except queue.Empty:break
+        env=os.environ.copy();env.pop('CONFLUENCE_TOKEN',None);env.update(extra_env);env['PYTHONUNBUFFERED']='1'
+        flags={'creationflags':subprocess.CREATE_NEW_PROCESS_GROUP} if os.name=='nt' else {'start_new_session':True}
+        try:
+            self.proc=subprocess.Popen([sys.executable,str(ROOT/'media.py'),*args,'--stop-file',str(pathlib.Path(self.temp.name)/'stop')],
+                  stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,env=env,bufsize=0,**flags)
+        except Exception:
+            self.temp.cleanup();self.temp=None;raise
+        proc=self.proc
+        def read():
+            for raw in iter(proc.stdout.readline,b''):
+                kind,value=redact(raw.decode(errors='replace').rstrip())
+                if kind=='token':
+                    with self.lock:self.secret=value
+                    continue
+                try:self.messages.put_nowait(value)
+                except queue.Full:pass
+        self.reader=threading.Thread(target=read,daemon=True);self.reader.start()
+    def take_token(self):
+        with self.lock:
+            token=self.secret;self.secret=None;return token
+    def request_stop(self):
+        if self.active() and self.stop_at is None:
+            pathlib.Path(self.temp.name,'stop').touch()
+            self.stop_at=time.monotonic()
+    def poll(self):
+        if not self.active():return None
+        if self.stop_at is not None and time.monotonic()-self.stop_at>18 and self.proc.poll() is None and not self.forced:
+            self.forced=True
+            # Last resort: force the child tree only after graceful stop failed.
+            if os.name=='nt':
+                subprocess.Popen(['taskkill','/PID',str(self.proc.pid),'/T','/F'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            else:
+                try:os.killpg(self.proc.pid,signal.SIGKILL)
+                except ProcessLookupError:pass
+        code=self.proc.poll()
+        if code is None:return None
+        self.reader.join(timeout=.2)
+        if not self.reader.is_alive():self.proc.stdout.close()
+        self.proc=None;self.temp.cleanup();self.temp=None
+        with self.lock:self.secret=None
+        return code,self.forced
+
+def main():
+    import tkinter as tk
+    from tkinter import ttk,filedialog,messagebox
+    root=tk.Tk();root.title('Confluence | Desktop');root.geometry('900x760');root.minsize(780,620)
+    root.configure(bg='#101a26')
+    style=ttk.Style(root);style.theme_use('clam')
+    style.configure('.',background='#182637',foreground='#e8f1f7',fieldbackground='#25384b',font=('Segoe UI',10))
+    style.configure('TButton',padding=7);style.configure('TNotebook.Tab',padding=(18,8))
+    style.configure('Title.TLabel',font=('Segoe UI',22,'bold'),foreground='#a7dbf0',background='#101a26')
+    ttk.Label(root,text='CONFLUENCE',style='Title.TLabel').pack(anchor='w',padx=20,pady=(16,2))
+    ttk.Label(root,text='Direct encrypted desktop streaming · Experimental native launcher').pack(anchor='w',padx=20,pady=(0,12))
+    session=Session();closing=False;identity_busy=False;identity_results=queue.Queue()
+    host_token=tk.StringVar();status=tk.StringVar(value='Ready · no session active')
+    notebook=ttk.Notebook(root);notebook.pack(fill='both',expand=True,padx=16,pady=8)
+    default=ROOT/'target'/'release'/('confluence-native-probe.exe' if os.name=='nt' else 'confluence-native-probe')
+    vars={}
+    def panel(name):
+        p=ttk.Frame(notebook,padding=14);notebook.add(p,text=name);p.columnconfigure(1,weight=1);return p
+    def field(p,row,label,key,value='',choices=None,secret=False,browse=False,boolean=False):
+        ttk.Label(p,text=label).grid(row=row,column=0,sticky='w',pady=4,padx=(0,12))
+        v=(tk.BooleanVar(value=value) if boolean else tk.StringVar(value=value));vars[key]=v
+        if boolean:w=ttk.Checkbutton(p,variable=v)
+        elif choices:w=ttk.Combobox(p,textvariable=v,values=choices,state='readonly')
+        else:w=ttk.Entry(p,textvariable=v,show='•' if secret else '')
+        w.grid(row=row,column=1,sticky='ew',pady=4)
+        if browse:
+            def pick():
+                path=filedialog.askopenfilename(parent=root)
+                if path:v.set(path)
+            ttk.Button(p,text='Browse',command=pick).grid(row=row,column=2,padx=(8,0))
+    host=panel('Host')
+    field(host,0,'Bind address','h_address','127.0.0.1:45455')
+    field(host,1,'Public certificate','h_cert',browse=True)
+    field(host,2,'Private key (never share)','h_key',browse=True)
+    field(host,3,'Capture source','source','synthetic',('synthetic','screen'))
+    field(host,4,'macOS screen index','screen_device')
+    field(host,5,'Streaming profile','h_profile','Balanced',tuple(PROFILES))
+    field(host,6,'Video encoder','encoder','auto',ENCODER_CHOICES)
+    field(host,7,'Adaptive quality','adaptive',False,boolean=True)
+    field(host,8,'Allow remote keyboard/mouse','h_control',False,boolean=True)
+    field(host,9,'Virtual controller DLL (optional)','gamepad_dll',browse=True)
+    field(host,10,'Recovery','h_recover',True,boolean=True)
+    join=panel('Connect')
+    field(join,0,'Host or local relay address','v_address','127.0.0.1:45455')
+    field(join,1,'Trusted public certificate','v_cert',browse=True)
+    field(join,2,'Pairing token','token',secret=True)
+    field(join,3,'Streaming profile / expected FPS','v_profile','Balanced',tuple(PROFILES))
+    field(join,4,'Remote control','v_control',False,boolean=True)
+    field(join,5,'Relative mouse / wheel','extended',False,boolean=True)
+    field(join,6,'Controller slot','gamepad','Off',('Off','0','1','2','3'))
+    field(join,7,'Recovery','v_recover',True,boolean=True)
+    field(join,8,'Video renderer (view only)','renderer','auto',RENDERERS)
+    field(join,9,'Hardware decoder (view only)','hwdec','auto-safe',HWDEC)
+    field(join,10,'Fullscreen (view only)','fullscreen',False,boolean=True)
+    settings=panel('Settings')
+    field(settings,0,'Native executable','native',str(default),browse=True)
+    field(settings,1,'Host audio','h_audio',False,boolean=True)
+    field(settings,2,'Viewer audio','v_audio',False,boolean=True)
+    field(settings,3,'Host audio source','audio_source','synthetic',('synthetic','system'))
+    field(settings,4,'Explicit audio loopback device','audio_device')
+    field(settings,5,'Trusted Opus library','opus_library',browse=True)
+    field(settings,6,'Audio volume (0–100)','volume','100')
+    ttk.Label(settings,text='Account and device registry open in the browser; native account signaling is not integrated.').grid(row=7,column=0,columnspan=3,sticky='w',pady=8)
+    ttk.Button(settings,text='Open Account and Browser Client',command=lambda:webbrowser.open(BROWSER)).grid(row=8,column=0,columnspan=3,sticky='w')
+    ttk.Label(settings,text='Self-hosted relay: run relay.py adapters separately, then connect using the local viewer address.').grid(row=9,column=0,columnspan=3,sticky='w',pady=8)
+    diagnostics=panel('Diagnostics')
+    log=tk.Text(diagnostics,height=16,bg='#101a26',fg='#c4e1ef',wrap='word',state='disabled');log.grid(row=0,column=0,columnspan=3,sticky='nsew')
+    diagnostics.rowconfigure(0,weight=1)
+    def append(line):
+        log.configure(state='normal');log.insert('end',line+'\n')
+        if int(log.index('end-1c').split('.')[0])>250:log.delete('1.0','30.0')
+        log.see('end');log.configure(state='disabled')
+    def get(k):return vars[k].get()
+    def options(mode):
+        common=dict(native=get('native'),opus_library=get('opus_library'),volume=int(get('volume')))
+        if mode=='host':
+            return Options(**common,address=get('h_address'),cert=get('h_cert'),key=get('h_key'),source=get('source'),profile=get('h_profile'),encoder=get('encoder'),adaptive=get('adaptive'),control=get('h_control'),recover=get('h_recover'),gamepad_dll=get('gamepad_dll'),audio=get('h_audio'),audio_source=get('audio_source'),audio_device=get('audio_device'),screen_device=get('screen_device'))
+        return Options(**common,address=get('v_address'),cert=get('v_cert'),token=get('token'),profile=get('v_profile'),control=get('v_control'),extended=get('extended'),gamepad=get('gamepad'),recover=get('v_recover'),renderer=get('renderer'),hwdec=get('hwdec'),fullscreen=get('fullscreen'),audio=get('v_audio'))
+    def start(mode):
+        try:
+            o=options(mode);args,env=build(o,mode)
+            if mode=='host':
+                consent='Start '+o.source+' sharing on '+o.address+'?'
+                if o.control:consent+='\nThe paired viewer can control this desktop until you stop sharing.'
+                if o.audio:consent+='\nAudio capture is enabled.'
+                if not messagebox.askyesno('Explicit sharing permission',consent,parent=root):return
+            elif not messagebox.askyesno('Verify host identity','Confirm this SHA-256 fingerprint with the host through a trusted channel:\n\n'+certificate(o.cert),parent=root):return
+            session.start(args,env);vars['token'].set('');host_token.set('');status.set('Starting '+mode+' session…')
+            append('Starting '+mode+' session (secrets omitted).')
+        except Exception as e:messagebox.showerror('Cannot start',str(e),parent=root)
+    def identity():
+        nonlocal identity_busy
+        try:
+            native=existing(get('native'),'Native executable')
+            base=filedialog.askdirectory(parent=root,title='Choose a private parent directory for a new identity')
+            if not base:return
+            folder=pathlib.Path(base)/('confluence-identity-'+os.urandom(5).hex());folder.mkdir(mode=0o700)
+            cert=folder/'host-cert.der';key=folder/'host-key.der';identity_busy=True
+            def work():
+                try:
+                    subprocess.run([native,'--generate-identity','--cert',str(cert),'--key',str(key)],check=True,capture_output=True,timeout=15)
+                    identity_results.put((str(cert),str(key),None))
+                except Exception as e:identity_results.put((None,None,str(e)))
+            threading.Thread(target=work,daemon=True).start()
+        except Exception as e:messagebox.showerror('Identity error',str(e),parent=root)
+    make_identity=ttk.Button(host,text='Create New Host Identity',command=identity);make_identity.grid(row=11,column=0,columnspan=3,sticky='w',pady=6)
+    host_button=ttk.Button(host,text='Start Sharing',command=lambda:start('host'));host_button.grid(row=12,column=0,columnspan=3,sticky='ew',pady=4)
+    viewer_button=ttk.Button(join,text='Connect',command=lambda:start('viewer'));viewer_button.grid(row=11,column=0,columnspan=3,sticky='ew',pady=8)
+    footer=ttk.Frame(root,padding=10);footer.pack(fill='x',padx=16)
+    ttk.Label(footer,textvariable=status).pack(side='left',fill='x',expand=True)
+    stop_button=ttk.Button(footer,text='Stop Session',command=session.request_stop);stop_button.pack(side='right')
+    def copy_token():
+        if host_token.get():root.clipboard_clear();root.clipboard_append(host_token.get());status.set('Pairing token copied; share privately.')
+    token_button=ttk.Button(footer,text='Copy Host Token',command=copy_token);token_button.pack(side='right',padx=5)
+    def close():
+        nonlocal closing
+        if identity_busy:messagebox.showinfo('Identity creation','Finish identity generation before closing.',parent=root);return
+        closing=True;session.request_stop()
+        if not session.active():root.destroy()
+    def tick():
+        nonlocal identity_busy
+        while True:
+            try:line=session.messages.get_nowait();append(line)
+            except queue.Empty:break
+        token=session.take_token()
+        if token and session.active():host_token.set(token);status.set('Host ready · share certificate and pairing token privately.')
+        try:
+            cert,key,error=identity_results.get_nowait();identity_busy=False
+            if error:messagebox.showerror('Identity creation failed',error,parent=root)
+            else:vars['h_cert'].set(cert);vars['h_key'].set(key);append('New local host identity created. Protect the private directory.')
+        except queue.Empty:pass
+        result=session.poll()
+        if result is not None:
+            code,forced=result;host_token.set('');status.set('Session ended'+(' · forced shutdown; verify host input released' if forced else ' · code '+str(code)))
+            append(status.get())
+        active=session.active()
+        for button in (host_button,viewer_button,make_identity):button.configure(state='disabled' if active or identity_busy or closing else 'normal')
+        stop_button.configure(state='normal' if active and session.stop_at is None else 'disabled')
+        token_button.configure(state='normal' if active and host_token.get() else 'disabled')
+        if active and session.stop_at is not None:status.set('Stopping session…')
+        if closing and not active:root.destroy();return
+        root.after(100,tick)
+    root.protocol('WM_DELETE_WINDOW',close);tick();root.mainloop()
+
+if __name__=='__main__':main()

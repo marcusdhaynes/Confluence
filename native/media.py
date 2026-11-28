@@ -116,6 +116,18 @@ def write_frame(pipe, frame):
     pipe.write(frame)
     pipe.flush()
 
+def stop_requested(args):
+    return bool(getattr(args,'stop_file',None) and os.path.isfile(args.stop_file))
+
+def watch_view_stop(args,native):
+    if not getattr(args,'stop_file',None):return
+    def watch():
+        while native.poll() is None:
+            if stop_requested(args):
+                stop(native);return
+            time.sleep(.1)
+    threading.Thread(target=watch,daemon=True).start()
+
 def serve(args):
     if not args.native or not args.cert or not args.key or not args.bind:
         raise ValueError('--serve requires --native, --cert, --key and explicit --bind IP:PORT')
@@ -123,6 +135,7 @@ def serve(args):
     probe_base = capture_args('synthetic', args.fps, args.width)
     encoder = choose_encoder(args.encoder, probe_base, args.bitrate)
     print(f'Encoder selected: {encoder}', file=sys.stderr, flush=True)
+    if stop_requested(args):return 0
     if args.adaptive_quality and args.fixed_rate:
         raise ValueError('--adaptive-quality and --fixed-rate cannot be combined')
     if args.adaptive_quality and encoder == 'mjpeg':
@@ -209,7 +222,7 @@ def serve(args):
         if args.audio:
             from audio import Capture
             audio_capture=Capture(audio_lib,audio_cmd,args.audio_bitrate*1000,send_audio)
-        while host.poll() is None:
+        while host.poll() is None and not stop_requested(args):
             if audio_capture is not None and audio_capture.error:raise audio_capture.error
             desired = quality.current() if quality is not None else profile
             if desired != profile:
@@ -228,7 +241,7 @@ def serve(args):
                 continue
             if pacer.admit():
                 with write_lock:write_frame(host.stdin, frame)
-        if failure:
+        if failure and not stop_requested(args):
             raise failure[0]
         if audio_capture is not None:audio_capture.close();audio_capture=None
         if host.poll() is None:
@@ -274,7 +287,9 @@ def view(args):
         import tkinter
         from control import run_panel
         def attempt():
+            if stop_requested(args):return ('closed',False) if args.recover else 0
             native=subprocess.Popen(cmd+['--control']+(['--extended-input'] if args.extended_input else [])+(['--gamepad'] if args.gamepad is not None else []),stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env,bufsize=0)
+            watch_view_stop(args,native)
             try:return run_panel(native, recover=args.recover, extended=args.extended_input or args.gamepad is not None, controller_index=args.gamepad)
             finally:
                 stop(native)
@@ -283,7 +298,9 @@ def view(args):
         if args.recover:
             return recover_control(attempt)
         return attempt()
+    if stop_requested(args):return 0
     native=subprocess.Popen(cmd,stdout=subprocess.PIPE,env=env,bufsize=0)
+    watch_view_stop(args,native)
     return play_stream(native, audio_lib if args.audio else None, args.audio_volume, renderer,args.fps,args.hwdec,args.fullscreen)
 
 def recover_control(attempt, clock=time.monotonic, sleep=time.sleep):
@@ -346,6 +363,7 @@ def main():
     parser.add_argument('--renderer',choices=RENDERERS,default='auto',help='View-only output: mpv GPU, mpv software decoding, or legacy ffplay')
     parser.add_argument('--hwdec',choices=HWDEC,default='auto-safe',help='Requested mpv hardware decoder; software fallback enabled')
     parser.add_argument('--fullscreen',action='store_true',help='Start the view-only player fullscreen')
+    parser.add_argument('--stop-file',help='Private launcher stop-request file; no remote control of this path')
     parser.add_argument('--probe', action='store_true')
     parser.add_argument('--serve', action='store_true', help='Host a direct encrypted QUIC screen stream')
     parser.add_argument('--view', action='store_true', help='View a direct encrypted QUIC stream')
