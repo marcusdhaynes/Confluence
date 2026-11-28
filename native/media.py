@@ -309,7 +309,7 @@ def view(args):
     if args.gamepad is not None and (not args.control or platform.system() not in ('Windows','Linux')):
         raise ValueError('--gamepad requires Windows/Linux viewer with --control')
     if args.gamepad is not None and platform.system()=='Linux' and args.renderer=='legacy':raise ValueError('Linux gamepad requires SDL renderer')
-    if args.handheld_controls and (platform.system()!='Linux' or args.gamepad is None or not args.control or args.renderer=='legacy'):raise ValueError('Handheld controls require Linux SDL gamepad mode')
+    if getattr(args,'handheld_controls',False) and (platform.system()!='Linux' or args.gamepad is None or not args.control or args.renderer=='legacy'):raise ValueError('Handheld controls require Linux SDL gamepad mode')
     if args.extended_input and not args.control:
         raise ValueError('--extended-input requires --control')
     if args.control:
@@ -329,9 +329,9 @@ def view(args):
                         timeline=Timeline();audio_player=TimedPlayback(audio_lib,args.audio_volume,timeline)
                     else:audio_player=Playback(audio_lib,args.audio_volume,gate_video=True)
                 if args.renderer!='legacy':
-                    try:return run_gpu(native,args.recover,args.extended_input or args.gamepad is not None,args.gamepad,accelerated=args.renderer!='software',fullscreen=args.fullscreen,hwdec='no' if args.renderer=='software' else args.hwdec,audio_player=audio_player,timeline=timeline,handheld=args.handheld_controls)
+                    try:return run_gpu(native,args.recover,args.extended_input or args.gamepad is not None,args.gamepad,accelerated=args.renderer!='software',fullscreen=args.fullscreen,hwdec='no' if args.renderer=='software' else args.hwdec,audio_player=audio_player,timeline=timeline,handheld=getattr(args,'handheld_controls',False))
                     except DisplayUnavailable:
-                        if args.av_sync or args.handheld_controls or (args.gamepad is not None and platform.system()=='Linux'):raise
+                        if args.av_sync or getattr(args,'handheld_controls',False) or (args.gamepad is not None and platform.system()=='Linux'):raise
                         print('SDL display unavailable; falling back to focused Tk control panel',file=sys.stderr,flush=True)
                 return run_panel(native, recover=args.recover, extended=args.extended_input or args.gamepad is not None, controller_index=args.gamepad,audio_player=audio_player)
             finally:

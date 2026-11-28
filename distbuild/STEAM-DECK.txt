@@ -15,7 +15,7 @@ Select View only or explicitly request keyboard/mouse/controller. Controller
 requires the approved Windows host with a compatible virtual Xbox driver.
 During controller streaming: Back (View) arms/releases remote controller;
 hold Start then press Back to disconnect. Back is reserved locally.
-F12 disconnects in handheld control mode. Esc releases remote input.
+F12 disconnects in handheld controller mode. Esc releases remote input.
 Steam overlay can also stop the non-Steam game.
 No physical Steam Deck, Gamescope, GPU, suspend/resume or driver validation
 yet. Linux SDL dummy display, controller initialization and frozen package
