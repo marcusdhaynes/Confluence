@@ -1,5 +1,5 @@
 import unittest
-from control import snapshot,key_code
+from control import snapshot,key_code,InputQueue
 class InputTests(unittest.TestCase):
     def test_snapshot(self):
         p=snapshot([65],1,(65535,0))
@@ -11,6 +11,16 @@ class InputTests(unittest.TestCase):
         self.assertEqual(key_code('a'),65)
         self.assertEqual(key_code('Left'),37)
         self.assertIsNone(key_code('Super_L'))
+    def test_order_and_backpressure(self):
+        q=InputQueue()
+        pressed=snapshot([65]);released=snapshot()
+        self.assertTrue(q.put(pressed,True))
+        self.assertTrue(q.put(released,True))
+        self.assertEqual(q.get(.1),pressed)
+        self.assertEqual(q.get(.1),released)
+        for _ in range(16):self.assertTrue(q.put(pressed,True))
+        self.assertTrue(q.put(released))
+        self.assertFalse(q.put(released,True))
     def test_invalid(self):
         for args in [([0],0,None),([],1,None),([],0,(-1,0))]:
             with self.assertRaises(ValueError):snapshot(*args)

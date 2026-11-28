@@ -1,5 +1,7 @@
 //! Native QUIC transport; remote input is explicitly opt-in.
 mod input;
+struct AbortInput(tokio::task::JoinHandle<()>);
+impl Drop for AbortInput {fn drop(&mut self){self.0.abort();}}
 use anyhow::{ensure, Context, Result};
 use bytes::Bytes;
 use confluence_engine::packet::{fragment, Assembler, Packet};
@@ -71,7 +73,7 @@ async fn remote_host(bind:&str,cert_path:&str,key_path:&str,drop_first:bool,allo
  let connection=timeout(Duration::from_secs(60),incoming).await.context("connection timed out")??;
  if let Err(error)=authenticate_host(&connection,token_hex.as_bytes()).await{connection.close(1u32.into(),b"pairing rejected");return Err(error);}
  eprintln!("CONNECTED {}",connection.remote_address());
- let input_task=tokio::spawn(input::host(connection.clone(),allow_input));
+ let _input_task=AbortInput(tokio::spawn(input::host(connection.clone(),allow_input)));
  let max=connection.max_datagram_size().context("QUIC datagrams unavailable")?;
  let mut input=tokio::io::stdin();let mut frame_id=1u64;
  loop{
@@ -89,7 +91,7 @@ async fn remote_host(bind:&str,cert_path:&str,key_path:&str,drop_first:bool,allo
   }
   frame_id=frame_id.checked_add(1).context("frame sequence exhausted")?;
  }
- connection.close(0u32.into(),b"host stopped");input_task.abort();let _=input_task.await;endpoint.wait_idle().await;Ok(())
+ connection.close(0u32.into(),b"host stopped");endpoint.wait_idle().await;Ok(())
 }
 async fn remote_view(address:&str,cert_path:&str,control:bool)->Result<()>{
  let certs=load_certs(cert_path)?;let mut roots=rustls::RootCertStore::empty();

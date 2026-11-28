@@ -78,6 +78,7 @@ async fn receive<B:Backend>(c:&quinn::Connection,enabled:bool,backend:B)->Result
         burst+=1;ensure!(burst<=180,"input snapshot rate exceeded");
         held.apply(State::decode(&b)?)?;
     }
+    let _=recv.stop(0u32.into());
     eprintln!("REMOTE INPUT ENDED; releasing held inputs");
     Ok(())
 }

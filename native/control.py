@@ -28,6 +28,20 @@ def snapshot(keys=(),buttons=0,pointer=None):
     if not 0<=x<=65535 or not 0<=y<=65535: raise ValueError('Invalid pointer')
     return struct.pack('>BBBBHH',1,int(pointer is not None),buttons,0,x,y)+bits
 
+class InputQueue:
+    """Ordered transitions, bounded backlog, and best-effort heartbeat updates."""
+    def __init__(self):
+        self.queue=queue.Queue(maxsize=16)
+    def put(self,data,critical=False):
+        try:
+            self.queue.put_nowait(data)
+            return True
+        except queue.Full:
+            # Never silently discard a press, release or focus-loss transition.
+            return not critical
+    def get(self,timeout):
+        return self.queue.get(timeout=timeout)
+
 def run_panel(native,play):
     import tkinter as tk
     root=tk.Tk();root.title('Confluence • Remote input');root.geometry('540x330')
@@ -38,15 +52,14 @@ def run_panel(native,play):
     pad.pack(fill='both',expand=True,padx=12,pady=4)
     pad.create_text(15,15,anchor='nw',fill='white',text='Click here to focus. Move and click to control the host.\nVideo opens separately. Focus loss releases held input.')
     tk.Label(root,text='Close this window to disconnect. Control only with host consent.',bg='#182330',fg='white',pady=8).pack()
-    latest=queue.Queue(maxsize=1);messages=queue.Queue();done=threading.Event()
+    latest=InputQueue();messages=queue.Queue();done=threading.Event()
     keys={};buttons=0;pointer=None;active=False;granted=False
-    def publish():
-        data=snapshot(keys.values() if active and granted else (),buttons if active and granted else 0,pointer if active and granted else None)
-        try: latest.put_nowait(data)
-        except queue.Full:
-            try: latest.get_nowait()
-            except queue.Empty: pass
-            latest.put_nowait(data)
+    def publish(critical=False):
+        if not granted: return
+        data=snapshot(keys.values() if active else (),buttons if active else 0,pointer if active else None)
+        if not latest.put(data,critical):
+            status.set('Input backlog exceeded; disconnecting safely')
+            done.set()
     def writer():
         try:
             while not done.is_set():
@@ -64,7 +77,7 @@ def run_panel(native,play):
         finally: done.set()
     def release(_=None):
         nonlocal buttons,pointer,active
-        keys.clear();buttons=0;pointer=None;active=False;publish()
+        keys.clear();buttons=0;pointer=None;active=False;publish(critical=True)
     def focus(_=None):
         nonlocal active
         active=True
@@ -74,7 +87,7 @@ def run_panel(native,play):
             code=key_code(event.keysym)
             if code is not None: keys[event.keycode]=code
         else: keys.pop(event.keycode,None)
-        publish()
+        publish(critical=True)
         return 'break'
     def move(event):
         nonlocal pointer
@@ -87,10 +100,10 @@ def run_panel(native,play):
         if not active or not granted: return
         bit={1:1,3:2,2:4}.get(event.num,0)
         buttons=(buttons|bit) if down else (buttons&~bit)
-        publish()
+        publish(critical=True)
     def leave(_):
         nonlocal buttons,pointer
-        buttons=0;pointer=None;publish()
+        buttons=0;pointer=None;publish(critical=True)
     def tick():
         nonlocal granted
         while True:
