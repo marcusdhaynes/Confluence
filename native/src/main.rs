@@ -95,7 +95,7 @@ async fn remote_view(address:&str,cert_path:&str)->Result<()>{
  let bind:SocketAddr="0.0.0.0:0".parse()?;let mut endpoint=Endpoint::client(bind)?;
  endpoint.set_default_client_config(config);
  let remote:SocketAddr=address.parse().context("invalid --address; use IP:port")?;
- let connection=timeout(Duration::from_secs(30),endpoint.connect(remote,"confluence-host")?.await).await.context("connection timed out")??;
+ let connection=timeout(Duration::from_secs(30),endpoint.connect(remote,"confluence-host")?).await.context("connection timed out")??;
  let token=std::env::var("CONFLUENCE_TOKEN").context("set CONFLUENCE_TOKEN to the host pairing token")?;
  authenticate_viewer(&connection,token.as_bytes()).await?;
  eprintln!("CONNECTED securely to {}",connection.remote_address());
