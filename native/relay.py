@@ -49,9 +49,27 @@ class Budget:
         if self.bytes<n or self.packets<1:return False
         self.bytes-=n;self.packets-=1;return True
 
+class ReplayWindow:
+    """Bounded replay bitmap accepts ordinary UDP reordering exactly once."""
+    WIDTH=128
+    MASK=(1<<WIDTH)-1
+    def __init__(self):
+        self.high=0;self.bits=0
+    def admit(self,seq):
+        if seq<=0:return False
+        if seq>self.high:
+            shift=seq-self.high
+            self.bits=1 if shift>=self.WIDTH else ((self.bits<<shift)|1)&self.MASK
+            self.high=seq
+            return True
+        delta=self.high-seq
+        if delta>=self.WIDTH or self.bits&(1<<delta):return False
+        self.bits|=1<<delta
+        return True
+
 class Peer:
     def __init__(self,key,mbps):
-        self.key=key;self.high=0;self.out=0;self.address=None;self.seen=0;self.budget=Budget(mbps)
+        self.key=key;self.replay=ReplayWindow();self.out=0;self.address=None;self.seen=0;self.budget=Budget(mbps)
 
 class Relay:
     def __init__(self,host_key,viewer_key,mbps=30,clock=time.monotonic):
@@ -64,8 +82,11 @@ class Relay:
         decoded=decode(peer.key,wire,role)
         if decoded is None:return None
         seq,payload=decoded
-        if seq<=peer.high:return None
-        peer.high=seq;peer.address=source;peer.seen=self.clock()
+        newest=seq>peer.replay.high
+        if not peer.replay.admit(seq):return None
+        # Late packets may be forwarded but cannot move the current route backward.
+        if newest:peer.address=source;peer.seen=self.clock()
+        elif source!=peer.address:return None
         if not payload:return None
         other=self.peers[3-role]
         if other.address is None or self.clock()-other.seen>PEER_IDLE:return None
@@ -135,7 +156,7 @@ def adapter(bind,remote,config,target=None,lifetime=7200):
         inside.bind(bind);outside.connect(remote)
         inside.setblocking(False);outside.setblocking(False)
         print('ADAPTER LISTENING %s:%d'%inside.getsockname(),flush=True)
-        seq=high=0;next_beat=0;end=time.monotonic()+lifetime
+        seq=0;replay=ReplayWindow();next_beat=0;end=time.monotonic()+lifetime
         def send(payload):
             nonlocal seq
             seq+=1
@@ -157,8 +178,7 @@ def adapter(bind,remote,config,target=None,lifetime=7200):
                         wire=outside.recv(MAX_WIRE+1);decoded=decode(secret,wire,role,down=True)
                         if decoded is None:continue
                         number,payload=decoded
-                        if number<=high:continue
-                        high=number
+                        if not replay.admit(number):continue
                         if peer and payload:inside.sendto(payload,peer)
                 except OSError:continue
 

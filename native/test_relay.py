@@ -7,7 +7,7 @@ import sys
 import tempfile
 import time
 import unittest
-from relay import Relay,encode,decode,generate,MAX_INNER,ROLES,Budget
+from relay import Relay,encode,decode,generate,MAX_INNER,ROLES,Budget,ReplayWindow
 
 ROOT=pathlib.Path(__file__).resolve().parent
 NATIVE=ROOT/'target'/'release'/'confluence-native-probe'
@@ -26,6 +26,18 @@ class RelayTests(unittest.TestCase):
         self.assertIsNone(decode(v,wire,2,False))
         self.assertEqual(r.receive(encode(v,2,2,b'answer'),('viewer',2))[0],('host',4))
         with self.assertRaises(ValueError):encode(h,1,3,b'x'*(MAX_INNER+1))
+    def test_reordering_does_not_revert_authenticated_route(self):
+        w=ReplayWindow()
+        self.assertTrue(w.admit(100));self.assertTrue(w.admit(98))
+        self.assertFalse(w.admit(98));self.assertTrue(w.admit(230))
+        self.assertFalse(w.admit(100));self.assertTrue(w.admit(229))
+        h=b'h'*32;v=b'v'*32;r=Relay(h,v)
+        r.receive(encode(v,2,1),('viewer',2))
+        r.receive(encode(h,1,10,b'first'),('host',1))
+        r.receive(encode(h,1,12,b'new route'),('host',3))
+        self.assertIsNone(r.receive(encode(h,1,11,b'late old route'),('host',1)))
+        self.assertIsNotNone(r.receive(encode(h,1,9,b'reordered'),('host',3)))
+        self.assertEqual(r.receive(encode(v,2,2,b'answer'),('viewer',2))[0],('host',3))
     def test_peer_expiry_and_rate_limit(self):
         now=[0];r=Relay(b'h'*32,b'v'*32,clock=lambda:now[0])
         r.receive(encode(b'v'*32,2,1),('viewer',2))
