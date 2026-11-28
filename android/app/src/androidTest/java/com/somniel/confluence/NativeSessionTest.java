@@ -11,6 +11,25 @@ import org.junit.runner.RunWith;
 import static org.junit.Assert.*;
 @RunWith(AndroidJUnit4.class)
 public class NativeSessionTest {
+    @Test public void realAvcSurfaceDecode() throws Exception {
+        byte[] unit=Base64.decode(InstrumentationRegistry.getArguments().getString("avc"),Base64.DEFAULT);
+        byte[] sps=AvcDecoder.nal(unit,7);assertNotNull(sps);assertArrayEquals(new int[]{320,180},AvcDecoder.dimensions(sps));
+        android.media.ImageReader reader=android.media.ImageReader.newInstance(320,180,android.graphics.ImageFormat.PRIVATE,3);
+        android.os.HandlerThread thread=new android.os.HandlerThread("avc-test");thread.start();
+        AtomicInteger rendered=new AtomicInteger(),received=new AtomicInteger();
+        reader.setOnImageAvailableListener(r->{try(android.media.Image i=r.acquireLatestImage()){if(i!=null)received.incrementAndGet();}},new android.os.Handler(thread.getLooper()));
+        try(AvcDecoder decoder=new AvcDecoder(reader.getSurface(),new AvcDecoder.Listener(){
+            public void format(int w,int h,boolean hardware){assertEquals(320,w);assertEquals(180,h);}
+            public void presented(){rendered.incrementAndGet();}
+        })){
+            long deadline=android.os.SystemClock.elapsedRealtime()+8000;
+            while(android.os.SystemClock.elapsedRealtime()<deadline&&(rendered.get()<3||received.get()<1)){
+                decoder.feed(unit);decoder.drain();Thread.sleep(30);
+            }
+            assertTrue("Expected MediaCodec output",rendered.get()>=3);
+            assertTrue("Expected actual surface image",received.get()>=1);
+        }finally{reader.close();thread.quitSafely();thread.join(1000);}
+    }
     @Test public void touchRequiresArmingAndPreservesTransitions(){
         TouchInput input=new TouchInput();assertFalse(input.arm());input.grant(true);assertTrue(input.arm());
         assertNull(TouchInput.map(0,0,100,100,160,90));int[] p=TouchInput.map(50,50,100,100,160,90);assertNotNull(p);

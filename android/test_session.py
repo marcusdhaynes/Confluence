@@ -11,6 +11,7 @@ def main():
             return cert,key
         hc,hk=identity('host');vc,vk=identity('viewer')
         jpeg=subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-f','lavfi','-i','testsrc2=size=320x180:rate=30','-frames:v','1','-threads','1','-c:v','mjpeg','-f','image2pipe','pipe:1'],check=True,capture_output=True,timeout=15).stdout
+        avc=subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-f','lavfi','-i','testsrc2=size=320x180:rate=30','-frames:v','1','-c:v','libx264','-preset','ultrafast','-tune','zerolatency','-g','1','-bf','0','-x264-params','aud=1:repeat-headers=1','-f','h264','pipe:1'],check=True,capture_output=True,timeout=15).stdout
         host=subprocess.Popen([str(NATIVE),'--host','--recover','--bind','127.0.0.1:0','--cert',str(hc),'--key',str(hk),'--trust-viewer-cert',str(vc)],stdin=subprocess.PIPE,stderr=subprocess.PIPE)
         stop=threading.Event()
         def send():
@@ -24,11 +25,11 @@ def main():
             assert re.fullmatch('[a-f0-9]{64}',token)
             worker=threading.Thread(target=send,daemon=True);worker.start()
             def b64(path):return base64.b64encode(path.read_bytes()).decode()
-            cmd=['adb','shell','am','instrument','-w','-r','-e','endpoint','10.0.2.2:'+addr.rsplit(':',1)[1],'-e','token',token,'-e','hostCert',b64(hc),'-e','viewerCert',b64(vc),'-e','viewerKey',b64(vk),'com.somniel.confluence.test/androidx.test.runner.AndroidJUnitRunner']
+            cmd=['adb','shell','am','instrument','-w','-r','-e','endpoint','10.0.2.2:'+addr.rsplit(':',1)[1],'-e','token',token,'-e','hostCert',b64(hc),'-e','viewerCert',b64(vc),'-e','viewerKey',b64(vk),'-e','avc',base64.b64encode(avc).decode(),'com.somniel.confluence.test/androidx.test.runner.AndroidJUnitRunner']
             r=subprocess.run(cmd,check=True,capture_output=True,text=True,timeout=80)
             # Never emit test credentials or raw instrumentation argument dumps.
-            if 'OK (2 tests)' not in r.stdout or 'FAILURES!!!' in r.stdout:raise RuntimeError('Android native session instrumentation failed')
-            print('PASS: Android rejected wrong token and decoded authenticated desktop MJPEG frames')
+            if 'OK (3 tests)' not in r.stdout or 'FAILURES!!!' in r.stdout:raise RuntimeError('Android native session instrumentation failed')
+            print('PASS: Android mutual TLS, wrong-token rejection, MJPEG, touch authorization and MediaCodec surface decode')
         finally:
             stop.set()
             if host.poll() is None:host.kill();host.wait(timeout=5)
