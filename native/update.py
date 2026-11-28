@@ -34,7 +34,9 @@ def platform_tag(system=None,machine=None):
     return osname+'-'+arch, '.zip' if system=='Windows' else '.tar.gz'
 
 def read_build(app_dir):
-    p=pathlib.Path(app_dir)/'BUILD.json'
+    directory=pathlib.Path(app_dir)
+    p=directory/'BUILD.json'
+    if not p.exists() and directory.name=='MacOS' and directory.parent.name=='Contents':p=directory.parent/'Resources'/'BUILD.json'
     if not p.is_file() or p.stat().st_size>4096:raise ValueError('Updates require a packaged preview build.')
     data=json.loads(p.read_text(encoding='utf-8'))
     if not TAG.fullmatch(data.get('tag','')) or not re.fullmatch('[0-9a-f]{40}',data.get('commit','')) or data['tag']!='preview-'+data['commit'][:12]:

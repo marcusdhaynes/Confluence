@@ -15,7 +15,7 @@ def read_exact(stream, size):
         out.extend(data)
     return bytes(out)
 
-def ppm_frames(stream):
+def ppm_frames(stream,max_width=MAX_WIDTH,max_height=MAX_HEIGHT):
     # FFmpeg's PPM encoder emits P6, one dimensions line and maxval 255.
     while True:
         magic=stream.readline(16)
@@ -24,15 +24,15 @@ def ppm_frames(stream):
         dims=stream.readline(64).split()
         if len(dims)!=2: raise ValueError('Invalid video dimensions')
         w,h=map(int,dims)
-        if not 1<=w<=MAX_WIDTH or not 1<=h<=MAX_HEIGHT: raise ValueError('Video dimensions exceed viewer bounds')
+        if not 1<=w<=max_width or not 1<=h<=max_height: raise ValueError('Video dimensions exceed viewer bounds')
         if stream.readline(16)!=b'255\n': raise ValueError('Unsupported PPM format')
         yield w,h,read_exact(stream,w*h*3)
 
-def decode_command(fmt):
+def decode_command(fmt,max_width=MAX_WIDTH,max_height=MAX_HEIGHT):
     if fmt not in ('h264','mjpeg'): raise ValueError('Unsupported video format')
     return ['ffmpeg','-nostdin','-hide_banner','-loglevel','error','-threads','1',
             '-flags','low_delay','-probesize','32','-analyzeduration','0','-f',fmt,'-i','pipe:0',
-            '-an','-vf',f'scale={MAX_WIDTH}:{MAX_HEIGHT}:force_original_aspect_ratio=decrease',
+            '-an','-vf',f'scale={max_width}:{max_height}:force_original_aspect_ratio=decrease',
             '-c:v','ppm','-threads','1','-flush_packets','1','-f','image2pipe','pipe:1']
 
 def fit_rect(canvas_w,canvas_h,frame_w,frame_h):
@@ -45,13 +45,13 @@ def map_pointer(x,y,rect):
     if not (left<=x<left+w and top<=y<top+h): return None
     return round((x-left)/max(1,w-1)*65535),round((y-top)/max(1,h-1)*65535)
 
-def stream(native, publish, done):
+def stream(native, publish, done,max_width=MAX_WIDTH,max_height=MAX_HEIGHT):
     decoder=None
     reader=None
     errors=[]
     def read_video():
         try:
-            for frame in ppm_frames(decoder.stdout):
+            for frame in ppm_frames(decoder.stdout,max_width,max_height):
                 if done.is_set(): break
                 publish(frame)
         except Exception as e:
@@ -69,7 +69,7 @@ def stream(native, publish, done):
             current=codec_format(frame)
             if decoder is None:
                 fmt=current
-                decoder=subprocess.Popen(decode_command(fmt),stdin=subprocess.PIPE,stdout=subprocess.PIPE)
+                decoder=subprocess.Popen(decode_command(fmt,max_width,max_height),stdin=subprocess.PIPE,stdout=subprocess.PIPE)
                 reader=threading.Thread(target=read_video,daemon=True);reader.start()
             if current!=fmt: raise ValueError('Codec changed during session')
             decoder.stdin.write(frame);decoder.stdin.flush()

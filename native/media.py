@@ -269,8 +269,10 @@ def view(args):
         from render import choose
         renderer=choose(args.renderer)
         if args.audio and not shutil.which('ffplay'):raise ValueError('ffplay is required for audio output')
-    elif args.renderer!='auto' or args.hwdec!='auto-safe' or args.fullscreen:
-        raise ValueError('GPU renderer options currently require the view-only player')
+    elif args.hwdec!='auto-safe':
+        raise ValueError('Control viewer currently CPU-decodes video; hardware decoder options require view-only mode')
+    elif args.renderer=='legacy' and args.fullscreen:
+        raise ValueError('Fullscreen requires SDL control display')
     env = os.environ.copy()
     env['CONFLUENCE_TOKEN'] = args.token or env.get('CONFLUENCE_TOKEN') or getpass.getpass('Host pairing token: ')
     cmd=[args.native,'--view','--address',args.address,'--trust-cert',args.trust_cert]
@@ -291,13 +293,18 @@ def view(args):
     if args.extended_input and not args.control:
         raise ValueError('--extended-input requires --control')
     if args.control:
-        import tkinter
         from control import run_panel
+        from gpu_control import run as run_gpu,DisplayUnavailable
         def attempt():
             if stop_requested(args):return ('closed',False) if args.recover else 0
             native=subprocess.Popen(cmd+['--control']+(['--extended-input'] if args.extended_input else [])+(['--gamepad'] if args.gamepad is not None else []),stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env,bufsize=0)
             watch_view_stop(args,native)
-            try:return run_panel(native, recover=args.recover, extended=args.extended_input or args.gamepad is not None, controller_index=args.gamepad)
+            try:
+                if args.renderer!='legacy':
+                    try:return run_gpu(native,args.recover,args.extended_input or args.gamepad is not None,args.gamepad,accelerated=args.renderer!='software',fullscreen=args.fullscreen)
+                    except DisplayUnavailable:
+                        print('SDL display unavailable; falling back to focused Tk control panel',file=sys.stderr,flush=True)
+                return run_panel(native, recover=args.recover, extended=args.extended_input or args.gamepad is not None, controller_index=args.gamepad)
             finally:
                 stop(native)
                 for pipe in (native.stdin,native.stdout,native.stderr):

@@ -59,11 +59,14 @@ def main():
     if system=='Darwin':bundle=DIST/'Confluence.app'/'Contents'/'MacOS'
     native='confluence-native-probe'+suffix
     shutil.copy2(ROOT/'native'/'target'/'release'/native,bundle/native)
-    shutil.copy2(ROOT/'distbuild'/'PREVIEW.txt',bundle/'README.txt')
-    write_text(bundle/'VERSION',VERSION+'\n')
+    metadata=bundle.parent/'Resources' if system=='Darwin' else bundle
+    metadata.mkdir(parents=True,exist_ok=True)
+    shutil.copy2(ROOT/'distbuild'/'PREVIEW.txt',metadata/'README.txt')
+    write_text(metadata/'VERSION',VERSION+'\n')
     commit=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip()
-    write_text(bundle/'BUILD.json',json.dumps({'tag':'preview-'+commit[:12],'commit':commit,'version':VERSION})+'\n')
+    write_text(metadata/'BUILD.json',json.dumps({'tag':'preview-'+commit[:12],'commit':commit,'version':VERSION})+'\n')
     if system=='Darwin':
+        run('codesign','--force','--sign','-',bundle/native,timeout=90)
         run('codesign','--force','--deep','--sign','-',DIST/'Confluence.app',timeout=90)
         run('codesign','--verify','--deep','--strict',DIST/'Confluence.app',timeout=90)
     # Test the actual frozen app, not the source interpreter.

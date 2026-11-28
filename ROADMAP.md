@@ -27,3 +27,5 @@ Free core: personal access, gaming, LAN/P2P, monitors, virtual displays, file tr
 Native same-account LAN/private VPN invitations now integrate temporary endpoint/token discovery with explicitly approved mutual-TLS identities; live SQL tests passed, desktop HTTP/GUI verification pending. Public NAT traversal, automated relay allocation and active-session cloud revocation remain pending.
 
 Integrated operator-configured relay adapters, direct-first automatic fallback and alternate-route recovery for mutually authenticated native view-only sessions are implemented; automated tests pending. Managed relay allocation, public Internet security review, NAT traversal, TCP fallback and remote-control relay support remain outstanding.
+
+Integrated SDL accelerated control viewer with CPU-decoded bounded 1080p RGB texture presentation, explicit focused input, relative mouse, controller arming and software/Tk fallback implemented. Physical GPU/input testing and hardware decoding/zero-copy remain pending.
