@@ -125,7 +125,7 @@ async fn remote_host(bind:&str,cert_path:&str,key_path:&str,drop_first:bool,allo
  }
  connection.close(0u32.into(),b"host stopped");endpoint.wait_idle().await;Ok(())
 }
-async fn remote_view(address:&str,cert_path:&str,control:bool)->Result<()>{
+async fn remote_view(address:&str,cert_path:&str,control:bool,extended:bool)->Result<()>{
  let certs=load_certs(cert_path)?;let mut roots=rustls::RootCertStore::empty();
  for cert in certs{roots.add(cert)?;}
  let config=ClientConfig::with_root_certificates(Arc::new(roots))?;
@@ -136,7 +136,7 @@ async fn remote_view(address:&str,cert_path:&str,control:bool)->Result<()>{
  let token=std::env::var("CONFLUENCE_TOKEN").context("set CONFLUENCE_TOKEN to the host pairing token")?;
  authenticate_viewer(&connection,token.as_bytes()).await?;
  eprintln!("CONNECTED securely to {}",connection.remote_address());
- let input_task=if control{let c=connection.clone();Some(tokio::spawn(async move{if let Err(e)=input::viewer(c).await{eprintln!("INPUT DENIED: {e}");}}))}else{None};
+ let input_task=if control{let c=connection.clone();Some(tokio::spawn(async move{if let Err(e)=input::viewer(c,extended).await{eprintln!("INPUT DENIED: {e}");}}))}else{None};
  let mut assembler=Assembler::new(250);let start=Instant::now();let mut output=tokio::io::stdout();
  let mut report=feedback::Report::default();let mut last_feedback=Instant::now();
  loop{
@@ -242,11 +242,11 @@ async fn main()->Result<()>{
  if args.iter().any(|x|x=="--recover"){
   ensure!(!args.iter().any(|x|matches!(x.as_str(),"--drop-first-shard"|"--drop-burst")),"recovery does not support diagnostic shard dropping");
   if args.iter().any(|x|x=="--host"){return recovery::host(&flag_value(&args,"--bind")?,&flag_value(&args,"--cert")?,&flag_value(&args,"--key")?,optional_budget(&args)?,args.iter().any(|x|x=="--allow-input")).await;}
-  if args.iter().any(|x|x=="--view"){return recovery::viewer(&flag_value(&args,"--address")?,&flag_value(&args,"--trust-cert")?,args.iter().any(|x|x=="--control")).await;}
+  if args.iter().any(|x|x=="--view"){return recovery::viewer(&flag_value(&args,"--address")?,&flag_value(&args,"--trust-cert")?,args.iter().any(|x|x=="--control"),args.iter().any(|x|x=="--extended-input")).await;}
   anyhow::bail!("--recover requires --host or --view");
  }
  if args.iter().any(|x|x=="--host"){return remote_host(&flag_value(&args,"--bind")?,&flag_value(&args,"--cert")?,&flag_value(&args,"--key")?,args.iter().any(|x|x=="--drop-first-shard"),args.iter().any(|x|x=="--allow-input"),args.iter().any(|x|x=="--drop-burst"),optional_budget(&args)?).await;}
- if args.iter().any(|x|x=="--view"){return remote_view(&flag_value(&args,"--address")?,&flag_value(&args,"--trust-cert")?,args.iter().any(|x|x=="--control")).await;}
+ if args.iter().any(|x|x=="--view"){return remote_view(&flag_value(&args,"--address")?,&flag_value(&args,"--trust-cert")?,args.iter().any(|x|x=="--control"),args.iter().any(|x|x=="--extended-input")).await;}
  if args.iter().any(|x|x=="--media"){return media_session().await;}
  timeout(Duration::from_secs(15),probe()).await.context("diagnostic timed out")??;Ok(())
 }

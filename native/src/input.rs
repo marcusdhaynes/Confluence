@@ -5,19 +5,31 @@ use tokio::time::timeout;
 pub const SIZE:usize=40;
 const LEASE:Duration=Duration::from_millis(1200);
 const MAGIC:&[u8;4]=b"CFI1";
+const MAGIC2:&[u8;4]=b"CFI2";
 
 #[derive(Clone,Copy,Debug,Default,PartialEq,Eq)]
-pub struct State { pub keys:[u8;32], pub buttons:u8, pub pointer:Option<(u16,u16)> }
+pub struct State { pub keys:[u8;32], pub buttons:u8, pub pointer:Option<(u16,u16)>, pub motion:Option<(i16,i16)>, pub wheel:Option<(i16,i16)> }
 pub fn allowed(k:u8)->bool {
     matches!(k,8|9|13|16|17|18|19|20|27|32..=40|45|46|48..=57|65..=90|96..=111|112..=123|144|145|186..=192|219..=222)
 }
 impl State {
     pub fn decode(b:&[u8])->Result<Self>{
-        ensure!(b.len()==SIZE&&b[0]==1&&b[1]<=1&&b[2]<=7&&b[3]==0,"invalid input snapshot");
+        Self::decode_version(b,false)
+    }
+    fn decode_version(b:&[u8],extended:bool)->Result<Self>{
+        ensure!(b.len()==SIZE&&b[1]<=1&&b[2]<=7,"invalid input snapshot");
+        let absolute=b[0]==1&&b[3]==0;
+        let impulse=extended&&b[0]==2&&b[1]==0&&matches!(b[3],1|2);
+        ensure!(absolute||impulse,"invalid or unnegotiated input mode");
         let mut keys=[0;32];keys.copy_from_slice(&b[8..]);
         for k in 0..=255u8 {ensure!(!Self::pressed(&keys,k)||allowed(k),"unsupported key");}
-        ensure!(b[1]!=0||b[2]==0,"mouse buttons require an active pointer");
-        Ok(Self{keys,buttons:b[2],pointer:if b[1]==1{Some((u16::from_be_bytes([b[4],b[5]]),u16::from_be_bytes([b[6],b[7]])))}else{None}})
+        ensure!(impulse||b[1]!=0||b[2]==0,"mouse buttons require an active pointer");
+        let delta=(i16::from_be_bytes([b[4],b[5]]),i16::from_be_bytes([b[6],b[7]]));
+        if impulse{
+            ensure!((delta.0 as i32).abs()<=4096&&(delta.1 as i32).abs()<=4096,"input delta out of bounds");
+        }
+        Ok(Self{keys,buttons:b[2],pointer:if b[1]==1{Some((u16::from_be_bytes([b[4],b[5]]),u16::from_be_bytes([b[6],b[7]])))}else{None},
+            motion:(impulse&&b[3]==1).then_some(delta),wheel:(impulse&&b[3]==2).then_some(delta)})
     }
     fn pressed(keys:&[u8;32],k:u8)->bool{keys[k as usize/8]&(1<<(k%8))!=0}
 }
@@ -25,6 +37,8 @@ pub trait Backend {
     fn key(&mut self,k:u8,down:bool)->Result<()>;
     fn button(&mut self,k:u8,down:bool)->Result<()>;
     fn pointer(&mut self,x:u16,y:u16)->Result<()>;
+    fn relative(&mut self,_x:i16,_y:i16)->Result<()>{anyhow::bail!("relative input unavailable")}
+    fn wheel(&mut self,_x:i16,_y:i16)->Result<()>{anyhow::bail!("wheel input unavailable")}
 }
 struct Held<B:Backend>{backend:B,state:State}
 impl<B:Backend> Held<B>{
@@ -46,7 +60,11 @@ impl<B:Backend> Held<B>{
                 if old!=new&&new==down{self.backend.button(k,new)?;if new{self.state.buttons|=mask;}else{self.state.buttons&=!mask;}}
             }
         }
-        self.state.pointer=next.pointer;Ok(())
+        if let Some((x,y))=next.motion{if x!=0||y!=0{self.backend.relative(x,y)?;}}
+        if let Some((x,y))=next.wheel{if x!=0||y!=0{self.backend.wheel(x,y)?;}}
+        // Impulses are never stored/replayed as held state.
+        if next.wheel.is_none(){self.state.pointer=next.pointer;}
+        Ok(())
     }
 }
 impl<B:Backend> Drop for Held<B>{
@@ -59,7 +77,8 @@ impl<B:Backend> Drop for Held<B>{
 async fn receive<B:Backend>(c:&quinn::Connection,enabled:bool,backend:B)->Result<()>{
     let (mut send,mut recv)=c.accept_bi().await?;
     let mut hello=[0;4];timeout(Duration::from_secs(5),recv.read_exact(&mut hello)).await??;
-    ensure!(&hello==MAGIC,"invalid input request");
+    let extended=&hello==MAGIC2;
+    ensure!(&hello==MAGIC||extended,"invalid input request");
     if !enabled {
         send.write_all(b"NO!").await?;send.finish()?;
         let _=timeout(Duration::from_secs(2),send.stopped()).await;
@@ -78,7 +97,7 @@ async fn receive<B:Backend>(c:&quinn::Connection,enabled:bool,backend:B)->Result
         }
         if last.elapsed()>=Duration::from_secs(1){last=Instant::now();burst=0;}
         burst+=1;ensure!(burst<=180,"input snapshot rate exceeded");
-        held.apply(State::decode(&b)?)?;
+        held.apply(State::decode_version(&b,extended)?)?;
     }
     let _=recv.stop(0u32.into());
     eprintln!("REMOTE INPUT ENDED; releasing held inputs");
@@ -88,9 +107,9 @@ async fn receive<B:Backend>(c:&quinn::Connection,enabled:bool,backend:B)->Result
 pub async fn host(c:quinn::Connection,enabled:bool){
     if let Err(e)=receive(&c,enabled,OsBackend).await{eprintln!("Input channel closed: {e}");}
 }
-pub async fn viewer(c:quinn::Connection)->Result<()>{
+pub async fn viewer(c:quinn::Connection,extended:bool)->Result<()>{
     let (mut send,mut recv)=timeout(Duration::from_secs(5),c.open_bi()).await??;
-    send.write_all(MAGIC).await?;
+    send.write_all(if extended{MAGIC2}else{MAGIC}).await?;
     let response=timeout(Duration::from_secs(5),recv.read_to_end(3)).await??;
     if response!=b"YES"{eprintln!("INPUT DENIED");return Ok(());}
     eprintln!("INPUT GRANTED");
@@ -105,7 +124,7 @@ pub async fn viewer(c:quinn::Connection)->Result<()>{
         tokio::select!{
             _=c.closed()=>break,
             b=rx.recv()=>match b{
-                Some(b)=>{State::decode(&b)?;timeout(LEASE,send.write_all(&b)).await??;}
+                Some(b)=>{State::decode_version(&b,extended)?;timeout(LEASE,send.write_all(&b)).await??;}
                 None=>break,
             }
         }
@@ -123,14 +142,15 @@ impl Backend for OsBackend{
 #[cfg(windows)]
 mod win{
     use super::*;
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{SendInput,INPUT,INPUT_0,INPUT_KEYBOARD,INPUT_MOUSE,KEYBDINPUT,MOUSEINPUT,KEYEVENTF_KEYUP,KEYEVENTF_EXTENDEDKEY,MOUSEEVENTF_ABSOLUTE,MOUSEEVENTF_VIRTUALDESK,MOUSEEVENTF_MOVE,MOUSEEVENTF_LEFTDOWN,MOUSEEVENTF_LEFTUP,MOUSEEVENTF_RIGHTDOWN,MOUSEEVENTF_RIGHTUP,MOUSEEVENTF_MIDDLEDOWN,MOUSEEVENTF_MIDDLEUP};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{SendInput,INPUT,INPUT_0,INPUT_KEYBOARD,INPUT_MOUSE,KEYBDINPUT,MOUSEINPUT,KEYEVENTF_KEYUP,KEYEVENTF_EXTENDEDKEY,MOUSEEVENTF_ABSOLUTE,MOUSEEVENTF_VIRTUALDESK,MOUSEEVENTF_MOVE,MOUSEEVENTF_LEFTDOWN,MOUSEEVENTF_LEFTUP,MOUSEEVENTF_RIGHTDOWN,MOUSEEVENTF_RIGHTUP,MOUSEEVENTF_MIDDLEDOWN,MOUSEEVENTF_MIDDLEUP,MOUSEEVENTF_WHEEL,MOUSEEVENTF_HWHEEL};
     fn inject(event:INPUT)->Result<()>{
         let n=unsafe{SendInput(1,&event,std::mem::size_of::<INPUT>() as i32)};
         ensure!(n==1,"Windows SendInput refused event (secure/elevated desktops may block input)");Ok(())
     }
-    fn mouse(flags:u32,x:i32,y:i32)->Result<()>{
-        inject(INPUT{r#type:INPUT_MOUSE,Anonymous:INPUT_0{mi:MOUSEINPUT{dx:x,dy:y,mouseData:0,dwFlags:flags,time:0,dwExtraInfo:0}}})
+    fn mouse_data(flags:u32,x:i32,y:i32,data:u32)->Result<()>{
+        inject(INPUT{r#type:INPUT_MOUSE,Anonymous:INPUT_0{mi:MOUSEINPUT{dx:x,dy:y,mouseData:data,dwFlags:flags,time:0,dwExtraInfo:0}}})
     }
+    fn mouse(flags:u32,x:i32,y:i32)->Result<()>{mouse_data(flags,x,y,0)}
     impl Backend for OsBackend{
         fn key(&mut self,k:u8,down:bool)->Result<()>{
             let extended=if matches!(k,33..=40|45|46|111){KEYEVENTF_EXTENDEDKEY}else{0};
@@ -141,6 +161,12 @@ mod win{
             mouse(flag,0,0)
         }
         fn pointer(&mut self,x:u16,y:u16)->Result<()>{mouse(MOUSEEVENTF_MOVE|MOUSEEVENTF_ABSOLUTE|MOUSEEVENTF_VIRTUALDESK,x as i32,y as i32)}
+        fn relative(&mut self,x:i16,y:i16)->Result<()>{mouse(MOUSEEVENTF_MOVE,x as i32,y as i32)}
+        fn wheel(&mut self,x:i16,y:i16)->Result<()>{
+            if x!=0{mouse_data(MOUSEEVENTF_HWHEEL,0,0,x as i32 as u32)?;}
+            if y!=0{mouse_data(MOUSEEVENTF_WHEEL,0,0,y as i32 as u32)?;}
+            Ok(())
+        }
     }
 }
 #[cfg(test)]
@@ -154,12 +180,32 @@ mod tests{
         fn button(&mut self,k:u8,d:bool)->Result<()>{self.0.lock().unwrap().push((k,d));Ok(())}
         fn pointer(&mut self,_:u16,_:u16)->Result<()>{Ok(())}
     }
+    #[derive(Default)]
+    struct MotionMock(Vec<(i16,i16,u8)>);
+    impl Backend for MotionMock{
+        fn key(&mut self,_:u8,_:bool)->Result<()>{Ok(())}
+        fn button(&mut self,_:u8,_:bool)->Result<()>{Ok(())}
+        fn pointer(&mut self,_:u16,_:u16)->Result<()>{Ok(())}
+        fn relative(&mut self,x:i16,y:i16)->Result<()>{self.0.push((x,y,1));Ok(())}
+        fn wheel(&mut self,x:i16,y:i16)->Result<()>{self.0.push((x,y,2));Ok(())}
+    }
+    #[test] fn negotiated_impulses_and_neutral_heartbeat(){
+        let mut b=[0;SIZE];b[0]=2;b[3]=1;b[4..6].copy_from_slice(&(-12i16).to_be_bytes());b[6..8].copy_from_slice(&20i16.to_be_bytes());
+        assert!(State::decode(&b).is_err());
+        let mut h=Held::new(MotionMock::default());
+        h.apply(State::decode_version(&b,true).unwrap()).unwrap();
+        h.apply(State::decode_version(&b,true).unwrap()).unwrap();
+        b[4..8].fill(0);h.apply(State::decode_version(&b,true).unwrap()).unwrap();
+        b[3]=2;b[6..8].copy_from_slice(&(-120i16).to_be_bytes());h.apply(State::decode_version(&b,true).unwrap()).unwrap();
+        assert_eq!(h.backend.0,vec![(-12,20,1),(-12,20,1),(0,-120,2)]);
+        b[4..6].copy_from_slice(&4097i16.to_be_bytes());assert!(State::decode_version(&b,true).is_err());
+    }
     fn packet()->[u8;SIZE]{let mut b=[0;SIZE];b[0]=1;b[8+65/8]=1<<(65%8);b}
     #[test] fn reject_invalid(){let mut b=packet();b[8]=1;assert!(State::decode(&b).is_err());b=packet();b[2]=1;assert!(State::decode(&b).is_err());assert!(State::decode(&b[..39]).is_err());}
     #[test] fn deduplicate_and_release(){let m=Mock::default();{let mut h=Held::new(m.clone());let s=State::decode(&packet()).unwrap();h.apply(s).unwrap();h.apply(s).unwrap();}assert_eq!(*m.0.lock().unwrap(),vec![(65,true),(65,false)]);}
     #[tokio::test]
     async fn authorization_and_lease(){
-        for enabled in [false,true]{
+        for (enabled,extended) in [(false,false),(true,false),(false,true),(true,true)]{
             let (server,client)=crate::endpoints().unwrap();
             let addr=server.local_addr().unwrap();
             let (host,view)=tokio::join!(async{server.accept().await.unwrap().await.unwrap()},async{client.connect(addr,"localhost").unwrap().await.unwrap()});
@@ -167,7 +213,7 @@ mod tests{
             let host_for_task=host.clone();
             let task=tokio::spawn(async move{receive(&host_for_task,enabled,other).await.unwrap()});
             let (mut tx,mut rx)=view.open_bi().await.unwrap();
-            tx.write_all(MAGIC).await.unwrap();
+            tx.write_all(if extended{MAGIC2}else{MAGIC}).await.unwrap();
             let reply=rx.read_to_end(3).await.unwrap();
             if enabled{assert_eq!(reply,b"YES");tx.write_all(&packet()).await.unwrap();}
             else{assert_eq!(reply,b"NO!");}

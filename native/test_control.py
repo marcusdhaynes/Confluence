@@ -1,5 +1,5 @@
 import unittest
-from control import snapshot,key_code,InputQueue
+from control import snapshot,key_code,InputQueue,impulse
 class InputTests(unittest.TestCase):
     def test_snapshot(self):
         p=snapshot([65],1,(65535,0))
@@ -24,6 +24,14 @@ class InputTests(unittest.TestCase):
     def test_invalid(self):
         for args in [([0],0,None),([],1,None),([],0,(-1,0))]:
             with self.assertRaises(ValueError):snapshot(*args)
+    def test_extended_impulse_encoding(self):
+        p=impulse([65],1,(-20,120))
+        self.assertEqual(len(p),40)
+        self.assertEqual(p[:8],bytes.fromhex('02000101ffec0078'))
+        self.assertEqual(p[8+65//8],2)
+        self.assertEqual(impulse(delta=(0,-120),mode=2)[:8],bytes.fromhex('020000020000ff88'))
+        for delta,mode in [((4097,0),1),((0,-4097),2),((0,0),3)]:
+            with self.assertRaises(ValueError):impulse(delta=delta,mode=mode)
     def test_reconnect_supervisor(self):
         from media import recover_control
         now=[0]

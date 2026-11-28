@@ -236,12 +236,14 @@ def view(args):
     cmd=[args.native,'--view','--address',args.address,'--trust-cert',args.trust_cert]
     if args.recover:
         cmd.append('--recover')
+    if args.extended_input and not args.control:
+        raise ValueError('--extended-input requires --control')
     if args.control:
         import tkinter
         from control import run_panel
         def attempt():
-            native=subprocess.Popen(cmd+['--control'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env,bufsize=0)
-            try:return run_panel(native, recover=args.recover)
+            native=subprocess.Popen(cmd+['--control']+(['--extended-input'] if args.extended_input else []),stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env,bufsize=0)
+            try:return run_panel(native, recover=args.recover, extended=args.extended_input)
             finally:
                 stop(native)
                 for pipe in (native.stdin,native.stdout,native.stderr):
@@ -318,6 +320,7 @@ def main():
     parser.add_argument('--allow-screen-capture', action='store_true')
     parser.add_argument('--allow-input', action='store_true', help='Explicitly allow the paired viewer to control this Windows screen host')
     parser.add_argument('--recover', action='store_true', help='Opt-in recovery with a 30-second reconnect window; enable on both endpoints')
+    parser.add_argument('--extended-input', action='store_true', help='Negotiate relative mouse and wheel input on an updated host')
     parser.add_argument('--control', action='store_true', help='Open a focused input panel; the host must authorize input')
     parser.add_argument('--device')
     parser.add_argument('--encoder', choices=ENCODER_CHOICES, default='auto', help='Live host codec; auto tests GPU encoders then falls back')

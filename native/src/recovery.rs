@@ -152,7 +152,7 @@ async fn connect(endpoint:&Endpoint,address:SocketAddr,token:&[u8],deadline:Cloc
     }
 }
 
-pub async fn viewer(address:&str,cert:&str,control:bool)->Result<()>{
+pub async fn viewer(address:&str,cert:&str,control:bool,extended:bool)->Result<()>{
     let mut roots=rustls::RootCertStore::empty();
     for c in load_certs(cert)?{roots.add(c)?;}
     let mut cfg=ClientConfig::with_root_certificates(Arc::new(roots))?;
@@ -171,7 +171,7 @@ pub async fn viewer(address:&str,cert:&str,control:bool)->Result<()>{
         // Control mode is one native process per attempt: the UI supervisor
         // creates a fresh input queue and decoder instead of replaying stdin.
         let _input=if control{let conn=c.clone();Some(AbortInput(tokio::spawn(async move{
-            if let Err(e)=super::input::viewer(conn).await{eprintln!("INPUT DENIED: {e}");}
+            if let Err(e)=super::input::viewer(conn,extended).await{eprintln!("INPUT DENIED: {e}");}
         })))}else{None};
         let mut assembler=Assembler::new(250);
         let start=Instant::now();
