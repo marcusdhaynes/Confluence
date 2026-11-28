@@ -476,6 +476,10 @@ def main(pi=False):
     field(routing,8,'Host one-time relay ticket','host_relay_ticket',secret=True)
     field(routing,9,'Viewer one-time relay ticket','viewer_relay_ticket',secret=True)
     ttk.Label(routing,text='With a trusted HTTPS origin, role tickets replace manual relay files. Enable host relay / select Auto or Relay only on viewer. Do not reuse tickets.',wraplength=620).grid(row=10,column=0,columnspan=3,sticky='w',pady=4)
+    relay_grants={}
+    def relay_pair(role):
+        from relay_client import origin
+        return (origin(get('relay_service')),certificate(get('h_cert' if role=='host' else 'v_cert')),certificate(get('trust_viewer_cert' if role=='host' else 'viewer_cert')))
     def account_relay(role):
         try:
             from relay_client import origin,account_ticket
@@ -486,7 +490,8 @@ def main(pi=False):
             key=existing(get('h_key' if role=='host' else 'viewer_key'),'Private device key')
             if not messagebox.askyesno('Authorize account relay','Trust this relay service with your account access token?\n'+url+'\nHost: '+host+'\nViewer: '+viewer+'\nVerify both fingerprints independently. View only; pairing token still required.',parent=root):return
             def work():
-                return account_ticket(url,cloud_account.access_token(),host,viewer,role,native,key)
+                ticket=account_ticket(url,cloud_account.access_token(),host,viewer,role,native,key)
+                return (ticket,(url,host,viewer),time.monotonic()+45)
             cloud_work('relay_'+role,work)
         except Exception as e:messagebox.showerror('Relay setup',str(e),parent=root)
     account_host=ttk.Button(routing,text='Allocate for approved viewer',command=lambda:account_relay('host'));account_host.grid(row=11,column=0,sticky='ew',pady=4)
@@ -513,7 +518,11 @@ def main(pi=False):
     def start(mode):
         nonlocal host_snapshot,host_started,host_connected,loaded_until,published
         try:
-            o=options(mode);args,env=build(o,mode)
+            o=options(mode)
+            grant=relay_grants.get(mode)
+            if grant and o.relay_ticket==grant[0] and (time.monotonic()>=grant[2] or relay_pair(mode)!=grant[1] or not cloud_account.signed_in):
+                vars[mode+'_relay_ticket'].set('');relay_grants.pop(mode,None);raise ValueError('Relay approval changed or expired; request again.')
+            args,env=build(o,mode)
             if mode=='host':
                 consent='Start '+o.source+' sharing on '+o.address+'?'
                 if o.trust_viewer_cert:consent+='\nRequire approved viewer fingerprint: '+certificate(o.trust_viewer_cert)
@@ -523,7 +532,8 @@ def main(pi=False):
                 if not messagebox.askyesno('Explicit sharing permission',consent,parent=root):return
             elif not messagebox.askyesno('Verify host identity','Confirm this SHA-256 fingerprint with the host through a trusted channel:\n\n'+certificate(o.cert),parent=root):return
             snapshot=(certificate(o.cert),certificate(o.trust_viewer_cert),o.address) if mode=='host' and o.trust_viewer_cert else None
-            session.start(args,env);vars['host_relay_ticket' if mode=='host' else 'viewer_relay_ticket'].set('');host_snapshot=snapshot;host_started=time.monotonic();host_connected=False;published=None;loaded_until=0
+            if grant and o.relay_ticket==grant[0] and (time.monotonic()>=grant[2] or relay_pair(mode)!=grant[1]):raise ValueError('Relay approval expired; request again.')
+            session.start(args,env);relay_grants.pop(mode,None);vars['host_relay_ticket' if mode=='host' else 'viewer_relay_ticket'].set('');host_snapshot=snapshot;host_started=time.monotonic();host_connected=False;published=None;loaded_until=0
             vars['token'].set('');host_token.set('');status.set('Starting '+mode+' session…')
             append('Starting '+mode+' session (secrets omitted).')
         except Exception as e:messagebox.showerror('Cannot start',str(e),parent=root)
@@ -569,11 +579,17 @@ def main(pi=False):
                 for row in cloud_rows:cloud_list.insert('end',row['display_name']+' · '+row['public_key_fingerprint'][:16])
                 cloud_status.set(str(len(cloud_rows))+' active public certificates. Private-key proof occurs during mutual TLS.')
             elif kind in ('relay_host','relay_viewer'):
-                role=kind.split('_')[1];vars[role+'_relay_ticket'].set(value)
-                if role=='host':vars['host_relay_enabled'].set(True)
-                else:vars['relay_mode'].set('relay-only')
-                cloud_status.set('One-time role ticket loaded. Start the approved session promptly. Pairing token still required.')
-                status.set('Relay ticket ready · '+role)
+                role=kind.split('_')[1];ticket,pair,deadline=value
+                try:matches=relay_pair(role)==pair
+                except Exception:matches=False
+                if not matches or time.monotonic()>=deadline:
+                    cloud_status.set('Relay approval changed or expired; request again.')
+                else:
+                    relay_grants[role]=(ticket,pair,deadline);vars[role+'_relay_ticket'].set(ticket)
+                    if role=='host':vars['host_relay_enabled'].set(True)
+                    else:vars['relay_mode'].set('relay-only')
+                    cloud_status.set('One-time role ticket loaded. Start within 45 seconds; pairing token still required.')
+                    status.set('Relay ticket ready · '+role)
             elif kind=='invite_publish':published=value;invite_status.set('Invitation published for up to 45 seconds.');cloud_status.set('Invitation published.')
             elif kind=='invite_cancel':published=None;invite_status.set('Invitation removed from discovery.')
             elif kind=='invite_list':
@@ -584,7 +600,7 @@ def main(pi=False):
                 vars['v_cert'].set(value['cert']);vars['v_address'].set(value['address']);vars['token'].set(value['token']);loaded_until=time.monotonic()+20
                 invite_rows=[];invite_list.delete(0,'end');invite_status.set('Invitation loaded. Connect now, before the host pairing window closes.');notebook.select(join)
             elif kind=='logout':
-                cloud_status.set('Signed out.');vars['host_relay_ticket'].set('');vars['viewer_relay_ticket'].set('');invite_rows=[];invite_list.delete(0,'end');published=None
+                cloud_status.set('Signed out.');relay_grants.clear();vars['host_relay_ticket'].set('');vars['viewer_relay_ticket'].set('');invite_rows=[];invite_list.delete(0,'end');published=None
                 if loaded_until:vars['token'].set('');loaded_until=0
             else:vars[kind].set(value);cloud_status.set('Public certificate pinned locally. Connection still requires pairing and explicit approval.')
             if not cloud_account.signed_in:cloud_rows=[];cloud_list.delete(0,'end')
@@ -617,6 +633,10 @@ def main(pi=False):
             vars['token'].set('');loaded_until=0;invite_status.set('Loaded invitation cleared. Request a fresh host session.')
         active=session.active()
         for button in (host_button,viewer_button,make_identity):button.configure(state='disabled' if active or identity_busy or update_busy or cloud_busy or closing else 'normal')
+        for role,grant in list(relay_grants.items()):
+            if time.monotonic()>=grant[2] or not cloud_account.signed_in:
+                if get(role+'_relay_ticket')==grant[0]:vars[role+'_relay_ticket'].set('')
+                relay_grants.pop(role,None)
         for button in (account_host,account_viewer):button.configure(state='normal' if cloud_account.signed_in and not (active or cloud_busy or identity_busy or update_busy or closing) else 'disabled')
         for button,need in cloud_buttons:button.configure(state='normal' if not (active or cloud_busy or identity_busy or update_busy or closing) and cloud_account.signed_in==need else 'disabled')
         invite_ready=cloud_account.signed_in and not (cloud_busy or identity_busy or update_busy or closing)

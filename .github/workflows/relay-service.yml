@@ -15,4 +15,6 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m unittest discover -s native -p test_relay_service.py -v
-      - run: python -m unittest discover -s native -p test_relay_accounts.py -v
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --manifest-path native/Cargo.toml
+      - run: CONFLUENCE_TEST_NATIVE="$PWD/native/target/debug/confluence-native-probe" python -m unittest discover -s native -p test_relay_accounts.py -v

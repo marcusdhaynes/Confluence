@@ -19,3 +19,5 @@ invitations, no mobile account relay client, no immediate account revocation of
 already claimed UDP keys, and no public deployment. The service retains
 ephemeral offers in memory. Lost HTTP responses require a fresh allocation
 after expiry or operator revocation. Requires server OpenSSL and system CA.
+
+Desktop account-granted tickets are bound to the approved HTTPS origin and both certificate fingerprints, checked again at connection consent, and cleared after 45 seconds or logout. Dedicated CI also exercises actual native P-256 signing and account ticket allocation/claim over TLS using a mocked registry; no real account credentials in CI.
