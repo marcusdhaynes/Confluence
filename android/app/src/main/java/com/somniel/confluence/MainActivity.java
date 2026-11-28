@@ -284,6 +284,10 @@ public final class MainActivity extends Activity {
     }
     @Override public boolean dispatchKeyEvent(android.view.KeyEvent event){
         Session s=active;int code=event.getKeyCode();
+        if(tv&&s==null&&(code==android.view.KeyEvent.KEYCODE_DPAD_UP||code==android.view.KeyEvent.KEYCODE_DPAD_DOWN)){
+            if(event.getAction()==android.view.KeyEvent.ACTION_DOWN&&TvUi.move(setup,getCurrentFocus(),code==android.view.KeyEvent.KEYCODE_DPAD_DOWN))return true;
+            if(event.getAction()==android.view.KeyEvent.ACTION_UP)return true;
+        }
         if(s!=null&&tv&&(code==android.view.KeyEvent.KEYCODE_BACK||code==android.view.KeyEvent.KEYCODE_ESCAPE)){
             if(event.getAction()==android.view.KeyEvent.ACTION_DOWN&&event.getRepeatCount()==0){if(s.input.isArmed()){s.input.release();arm.setText(armLabel(false));arm.requestFocus();}else stop();}return true;
         }

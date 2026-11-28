@@ -47,6 +47,11 @@ final class TvUi {
             else{v.setNextFocusUpId(before);v.setNextFocusDownId(after);}
         }
     }
+    static boolean move(LinearLayout panel,View focused,boolean forward){
+        if(focused==null||focused.getParent()!=panel)return false;
+        int id=forward?focused.getNextFocusDownId():focused.getNextFocusUpId();
+        View next=panel.findViewById(id);return next!=null&&next.isEnabled()&&next.requestFocus();
+    }
     static boolean gamepad(android.view.KeyEvent event){
         android.view.InputDevice d=event.getDevice();
         return (event.getSource()&android.view.InputDevice.SOURCE_GAMEPAD)==android.view.InputDevice.SOURCE_GAMEPAD ||

@@ -15,6 +15,7 @@ import socket
 import struct
 import time
 import threading
+from punch import Rendezvous,DirectPath
 
 MAGIC=b'CFR2'
 HEADER=struct.Struct('>4sBQ')
@@ -112,12 +113,13 @@ def write_private(path,value):
     fd=os.open(path,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600)
     with os.fdopen(fd,'w',encoding='utf-8') as out:json.dump(value,out);out.write('\n')
 
-def generate(directory):
+def generate(directory,punch=False):
     root=pathlib.Path(directory);root.mkdir(mode=0o700,parents=False,exist_ok=False)
     host=secrets.token_hex(32);viewer=secrets.token_hex(32)
-    write_private(root/'relay.json',{'host':host,'viewer':viewer})
-    write_private(root/'host.json',{'role':'host','key':host})
-    write_private(root/'viewer.json',{'role':'viewer','key':viewer})
+    peer=secrets.token_hex(32) if punch else None
+    write_private(root/'relay.json',{'host':host,'viewer':viewer,**({'punch':True} if punch else {})})
+    write_private(root/'host.json',{'role':'host','key':host,**({'peer_key':peer} if punch else {})})
+    write_private(root/'viewer.json',{'role':'viewer','key':viewer,**({'peer_key':peer} if punch else {})})
 
 def read_config(path):
     with open(path,encoding='utf-8') as f:
@@ -132,6 +134,7 @@ def key(value):
 
 def server(bind,config,mbps,lifetime):
     cfg=read_config(config);relay=Relay(key(cfg['host']),key(cfg['viewer']),mbps)
+    rendezvous=Rendezvous(relay.peers) if cfg.get('punch') is True else None
     with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:
         sock.bind(bind);sock.settimeout(.5)
         print('RELAY LISTENING %s:%d'%sock.getsockname(),flush=True)
@@ -140,34 +143,43 @@ def server(bind,config,mbps,lifetime):
             try:wire,source=sock.recvfrom(MAX_WIRE+1)
             except socket.timeout:continue
             except ConnectionResetError:continue
-            result=relay.receive(wire,source)
+            result=rendezvous.receive(wire,source) if rendezvous and wire.startswith(b'CFN1') else relay.receive(wire,source)
             if result:
                 dest,packet=result
                 try:sock.sendto(packet,dest)
                 except OSError:pass
 
-def adapter(bind,remote,config,target=None,lifetime=7200,stop_event=None,on_ready=None):
+def adapter(bind,remote,config,target=None,lifetime=7200,stop_event=None,on_ready=None,enable_punch=True,on_route=None):
     cfg=read_config(config);role=ROLES[cfg['role']];secret=key(cfg['key'])
     if (role==1)!=(target is not None):raise ValueError('Host requires --target; viewer must not supply one')
     bind=local(bind);remote=resolved(remote)
     if remote[1]==0:raise ValueError('Relay port must be nonzero')
     peer=local(target) if target else None
     if peer and peer[1]==0:raise ValueError('Host target port must be nonzero')
+    direct=DirectPath(role,secret,key(cfg['peer_key']),ReplayWindow) if enable_punch and 'peer_key' in cfg else None
     with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as inside,socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as outside:
-        inside.bind(bind);outside.connect(remote)
+        inside.bind(bind);outside.bind(('0.0.0.0',0))
         inside.setblocking(False);outside.setblocking(False)
         if on_ready:on_ready(inside.getsockname())
         else:print('ADAPTER LISTENING %s:%d'%inside.getsockname(),flush=True)
-        seq=0;replay=ReplayWindow();next_beat=0;end=time.monotonic()+lifetime
+        seq=0;replay=ReplayWindow();next_beat=0;end=time.monotonic()+lifetime;route=None
+        def sendto(payload,dest):
+            try:outside.sendto(payload,dest);return True
+            except OSError:return False
         def send(payload):
             nonlocal seq
             seq+=1
-            try:outside.send(encode(secret,role,seq,payload))
-            except OSError:pass
+            sendto(encode(secret,role,seq,payload),remote)
         while time.monotonic()<end and not (stop_event and stop_event.is_set()):
             now=time.monotonic()
             if now>=next_beat:
                 send(b'');next_beat=now+HEARTBEAT
+            if direct:
+                direct.tick(sendto,remote)
+                selected='peer-to-peer' if direct.usable() else 'relay'
+                if selected!=route:
+                    route=selected
+                    if on_route:on_route(route)
             ready,_,_=select.select([inside,outside],[],[],min(.25,max(0,next_beat-now)))
             for sock in ready:
                 try:
@@ -175,9 +187,17 @@ def adapter(bind,remote,config,target=None,lifetime=7200,stop_event=None,on_read
                         payload,source=inside.recvfrom(MAX_INNER+1)
                         if not payload or len(payload)>MAX_INNER or source[0]!='127.0.0.1':continue
                         if peer is None:peer=source
-                        if source==peer:send(payload)
+                        if source==peer and not (direct and direct.transmit(payload,sendto)):send(payload)
                     else:
-                        wire=outside.recv(MAX_WIRE+1);decoded=decode(secret,wire,role,down=True)
+                        wire,source=outside.recvfrom(MAX_WIRE+8)
+                        if source!=remote:
+                            if direct:
+                                reply,payload=direct.receive(wire,source)
+                                if reply:sendto(reply,source)
+                                if peer and payload:inside.sendto(payload,peer)
+                            continue
+                        if direct and wire.startswith(b'CFN1'):direct.offer(wire);continue
+                        decoded=decode(secret,wire,role,down=True)
                         if decoded is None:continue
                         number,payload=decoded
                         if not replay.admit(number):continue
@@ -186,18 +206,19 @@ def adapter(bind,remote,config,target=None,lifetime=7200,stop_event=None,on_read
 
 class LocalAdapter:
     """Own one fresh local adapter for the lifetime of a single media session."""
-    def __init__(self,remote,config,role,target=None):
+    def __init__(self,remote,config,role,target=None,enable_punch=True):
         cfg=read_config(config)
         if cfg.get('role')!=role:raise ValueError('Relay configuration has the wrong role')
         key(cfg['key'])
         self.remote=address(remote);self.config=config;self.target=address(target) if target else None
         if not self.remote[1]:raise ValueError('Relay port must be nonzero')
-        self.stop=threading.Event();self.ready=threading.Event();self.error=None;self.local_address=None
+        self.stop=threading.Event();self.ready=threading.Event();self.error=None;self.local_address=None;self.route='relay';self.enable_punch=enable_punch
         self.thread=threading.Thread(target=self.run,daemon=True)
     def run(self):
         def ready(addr):
             self.local_address='%s:%d'%addr;self.ready.set()
-        try:adapter(('127.0.0.1',0),self.remote,self.config,self.target,stop_event=self.stop,on_ready=ready)
+        def route(value):self.route=value
+        try:adapter(('127.0.0.1',0),self.remote,self.config,self.target,stop_event=self.stop,on_ready=ready,enable_punch=self.enable_punch,on_route=route)
         except Exception:self.error=RuntimeError('Relay adapter could not start or stopped unexpectedly')
         finally:self.ready.set()
     def __enter__(self):
@@ -213,11 +234,11 @@ class LocalAdapter:
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     sub=parser.add_subparsers(dest='mode',required=True)
-    gen=sub.add_parser('generate');gen.add_argument('directory')
+    gen=sub.add_parser('generate');gen.add_argument('directory');gen.add_argument('--punch',action='store_true',help='Opt in to authenticated peer rendezvous; desktop adapters only')
     serve=sub.add_parser('serve');serve.add_argument('--bind',type=address,required=True);serve.add_argument('--config',required=True);serve.add_argument('--mbps',type=int,choices=range(1,101),default=30);serve.add_argument('--lifetime',type=int,default=7200)
     client=sub.add_parser('adapter');client.add_argument('--bind',type=address,required=True);client.add_argument('--relay',type=address,required=True);client.add_argument('--config',required=True);client.add_argument('--target',type=address);client.add_argument('--lifetime',type=int,default=7200)
     args=parser.parse_args()
-    if args.mode=='generate':generate(args.directory);return
+    if args.mode=='generate':generate(args.directory,args.punch);return
     if not 10<=args.lifetime<=86400:parser.error('Lifetime must be 10–86400 seconds')
     if args.mode=='serve':server(args.bind,args.config,args.mbps,args.lifetime)
     else:adapter(args.bind,args.relay,args.config,args.target,args.lifetime)

@@ -421,7 +421,7 @@ def routed_session(args,mode):
     else:
         if args.relay_mode not in ('auto','relay-only') or args.control or not args.viewer_cert or not args.viewer_key:raise ValueError('Relay viewer requires view-only recovery and its own identity')
         target=None
-    with LocalAdapter(args.relay_server,args.relay_config,mode if mode=='host' else 'viewer',target) as adapter:
+    with LocalAdapter(args.relay_server,args.relay_config,mode if mode=='host' else 'viewer',target,enable_punch=mode=='host' or args.relay_mode=='auto') as adapter:
         print('Relay adapter ready (operator-configured)',file=sys.stderr,flush=True)
         if mode=='viewer':
             args.relay_local=adapter.local_address

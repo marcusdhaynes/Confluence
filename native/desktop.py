@@ -461,7 +461,7 @@ def main(pi=False):
     field(routing,3,'Viewer private relay configuration','viewer_relay_config',browse=True)
     field(routing,4,'Enable relay on host','host_relay_enabled',False,boolean=True)
     field(routing,5,'Viewer connection mode','relay_mode','direct',('direct','auto','relay-only'))
-    ttk.Label(routing,text='Auto prefers direct QUIC, then tries the configured relay if unavailable. Both routes use the same pinned host/viewer identities and pairing token. Relay fallback currently supports view-only recovery, not remote control.',wraplength=620).grid(row=6,column=0,columnspan=3,sticky='w',pady=8)
+    ttk.Label(routing,text='Auto prefers direct QUIC, then tries the configured adapter. Fresh relay.py generate --punch keys enable authenticated peer rendezvous before relaying media. Both routes use the same pinned host/viewer identities and pairing token. Relay fallback currently supports view-only recovery, not remote control.',wraplength=620).grid(row=6,column=0,columnspan=3,sticky='w',pady=8)
     diagnostics=panel('Diagnostics')
     log=tk.Text(diagnostics,height=16,bg='#101a26',fg='#c4e1ef',wrap='word',state='disabled');log.grid(row=0,column=0,columnspan=3,sticky='nsew')
     diagnostics.rowconfigure(0,weight=1)
