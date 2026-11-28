@@ -28,8 +28,8 @@ test('refresh before expiry and fail closed on failed refresh',async()=>{
 });
 test('invalid inputs and only intended rpc routes',async()=>{
  const a=new Account(mock([]).fetcher);
- await assert.rejects(a.register('x','bad'),/fingerprint/);
- await assert.rejects(a.revoke('bad'),/identifier/);
+ assert.throws(()=>a.register('x','bad'),/fingerprint/);
+ assert.throws(()=>a.revoke('bad'),/identifier/);
  await assert.rejects(a.rpc('unrelated'),/Unsupported/);
 });
 test('certificate hashed locally with bounded input',async()=>{
