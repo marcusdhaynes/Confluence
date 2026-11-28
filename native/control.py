@@ -42,7 +42,7 @@ class InputQueue:
     def get(self,timeout):
         return self.queue.get(timeout=timeout)
 
-def run_panel(native):
+def run_panel(native, recover=False):
     import tkinter as tk
     from viewer import stream, map_pointer
     root=tk.Tk();root.title('Confluence • Remote desktop');root.geometry('1000x650');root.minsize(980,620)
@@ -63,10 +63,14 @@ def run_panel(native):
     tk.Label(root,text='Click video to control • Focus loss releases input • Close to disconnect',bg='#182330',fg='white',pady=8).pack()
     latest=InputQueue();messages=queue.Queue();done=threading.Event()
     keys={};buttons=0;pointer=None;active=False;granted=False
+    manual_close=False; unsafe=False; displayed=False
+    playback_failed=threading.Event()
     def publish(critical=False):
+        nonlocal unsafe
         if not granted: return
         data=snapshot(keys.values() if active else (),buttons if active else 0,pointer if active else None)
         if not latest.put(data,critical):
+            unsafe=True
             status.set('Input backlog exceeded; disconnecting safely')
             done.set()
     def writer():
@@ -82,14 +86,14 @@ def run_panel(native):
             if line.startswith('INPUT '): messages.put(line)
     def playback():
         try: stream(native,publish_video,done)
-        except Exception as e: messages.put(str(e))
+        except Exception as e: playback_failed.set();messages.put(str(e))
         finally: done.set()
     def release(_=None):
         nonlocal buttons,pointer,active
         keys.clear();buttons=0;pointer=None;active=False;publish(critical=True)
     def focus(_=None):
         nonlocal active
-        active=True
+        if not recover: active=True
     def key(event,down):
         if not active or not granted or video_rect is None: return
         if down:
@@ -108,8 +112,14 @@ def run_panel(native):
             return
         pointer=point
     def click(event,down):
-        nonlocal buttons
-        if down: pad.focus_set();focus();move(event)
+        nonlocal buttons,active
+        if down:
+            if recover and not active:
+                if not granted or video_rect is None or map_pointer(event.x,event.y,video_rect) is None:return
+                pad.focus_set();active=True;move(event)
+                # First click arms input locally; it must not click the remote host.
+                return
+            pad.focus_set();focus();move(event)
         if not active or not granted or pointer is None: return
         bit={1:1,3:2,2:4}.get(event.num,0)
         buttons=(buttons|bit) if down else (buttons&~bit)
@@ -118,11 +128,11 @@ def run_panel(native):
         nonlocal buttons,pointer
         buttons=0;pointer=None;publish(critical=True)
     def tick():
-        nonlocal granted,video_rect,image
+        nonlocal granted,video_rect,image,displayed
         try:
             w,h,rgb=latest_video.get_nowait()
             image=tk.PhotoImage(data=f'P6\n{w} {h}\n255\n'.encode()+rgb,format='PPM')
-            pad.itemconfigure(image_id,image=image);pad.itemconfigure(placeholder,state='hidden')
+            pad.itemconfigure(image_id,image=image);pad.itemconfigure(placeholder,state='hidden');displayed=True
         except queue.Empty:pass
         if image is not None:
             w,h=image.width(),image.height()
@@ -142,7 +152,8 @@ def run_panel(native):
         pad.bind(f'<ButtonPress-{i}>',lambda e:click(e,True))
         pad.bind(f'<ButtonRelease-{i}>',lambda e:click(e,False))
     def close():
-        release();done.set();root.destroy()
+        nonlocal manual_close
+        manual_close=True;release();done.set();root.destroy()
     root.protocol('WM_DELETE_WINDOW',close)
     threads=[threading.Thread(target=fn,daemon=True) for fn in (writer,stderr,playback)]
     for t in threads:t.start()
@@ -150,7 +161,17 @@ def run_panel(native):
     try: root.mainloop()
     finally:
         done.set()
+        if native.poll() is None and recover and not manual_close and not unsafe:
+            try:native.wait(timeout=.5)
+            except Exception:pass
+        code=native.poll()
         if native.poll() is None:native.terminate()
         try:native.wait(timeout=3)
         except Exception:native.kill();native.wait()
+        for t in threads:t.join(timeout=1)
+    if recover:
+        if manual_close:return ('closed',displayed)
+        if unsafe or playback_failed.is_set():return ('failed',displayed)
+        if code==0:return ('closed',displayed)
+        return ('retry',displayed)
     return 0

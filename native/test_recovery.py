@@ -117,12 +117,13 @@ class RecoveryTests(unittest.TestCase):
                         for stream in (proc.stdin,proc.stdout,proc.stderr):
                             if stream:stream.close()
 
-    @unittest.skipUnless(NATIVE.exists(),'Native executable required')
-    def test_recovery_does_not_silently_enable_remote_control(self):
-        for role,flag in (('--host','--allow-input'),('--view','--control')):
-            r=subprocess.run([str(NATIVE),role,'--recover',flag],capture_output=True,timeout=5)
-            self.assertNotEqual(r.returncode,0)
-            self.assertIn(b'view-only',r.stderr)
+    @unittest.skipUnless(NATIVE.exists() and os.name!='nt','Non-Windows native executable required')
+    def test_recoverable_input_requires_supported_host(self):
+        r=subprocess.run([str(NATIVE),'--host','--recover','--allow-input',
+                          '--bind','127.0.0.1:0','--cert','unused','--key','unused'],
+                         capture_output=True,timeout=5)
+        self.assertNotEqual(r.returncode,0)
+        self.assertIn(b'only on Windows',r.stderr)
 
 
 if __name__=='__main__':unittest.main()

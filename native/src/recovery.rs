@@ -1,4 +1,4 @@
-//! Opt-in, view-only bounded recovery. Capture survives a network outage.
+//! Opt-in bounded recovery. Capture survives a network outage.
 use super::{authenticate_host,authenticate_viewer,feedback,load_certs,load_key,queue_before,AbortInput};
 use anyhow::{ensure,Context,Result};
 use bytes::Bytes;
@@ -66,7 +66,6 @@ async fn send_session(c:&Connection,rx:&mut watch::Receiver<Capture>,budget:Dura
     let sent=Arc::new(AtomicU64::new(0));
     let feedback=Arc::new(Mutex::new(feedback::Feedback::default()));
     let _task=AbortInput(tokio::spawn(feedback::receive(c.clone(),sent.clone(),feedback.clone())));
-    let _input=AbortInput(tokio::spawn(super::input::host(c.clone(),false)));
     let mut frame_id=1u64;
     let mut queued=0u64;let mut abandoned=0u64;let mut last=Instant::now();
     // Only send a newly captured frame after pairing, never replay a stale one.
@@ -102,7 +101,9 @@ async fn send_session(c:&Connection,rx:&mut watch::Receiver<Capture>,budget:Dura
     }
 }
 
-pub async fn host(bind:&str,cert:&str,key:&str,budget_ms:u64)->Result<()>{
+pub async fn host(bind:&str,cert:&str,key:&str,budget_ms:u64,allow_input:bool)->Result<()>{
+    ensure!(!allow_input||super::input::supported(),"recoverable remote input is supported only on Windows hosts");
+    if allow_input{eprintln!("WARNING: remote control authorized for authenticated reconnects until host stops");}
     let mut cfg=ServerConfig::with_single_cert(load_certs(cert)?,load_key(key)?)?;
     cfg.transport_config(transport());
     let endpoint=Endpoint::server(cfg,bind.parse::<SocketAddr>()?)?;
@@ -125,7 +126,13 @@ pub async fn host(bind:&str,cert:&str,key:&str,budget_ms:u64)->Result<()>{
         eprintln!("CONNECTED {}",c.remote_address());
         if paired{eprintln!("RECOVERY host resumed");}
         paired=true;
-        match send_session(&c,&mut rx,Duration::from_millis(budget_ms)).await?{
+        // Join the cancelled input task before accepting another connection.
+        // Dropping its Held state releases any keys/buttons from this session.
+        let input_task=tokio::spawn(super::input::host(c.clone(),allow_input));
+        let outcome=send_session(&c,&mut rx,Duration::from_millis(budget_ms)).await;
+        input_task.abort();
+        let _=input_task.await;
+        match outcome?{
             Outcome::End=>{c.close(0u32.into(),b"host stopped");endpoint.wait_idle().await;return Ok(());}
             Outcome::Disconnected=>{
                 c.close(0u32.into(),b"session ended");
@@ -145,7 +152,7 @@ async fn connect(endpoint:&Endpoint,address:SocketAddr,token:&[u8],deadline:Cloc
     }
 }
 
-pub async fn viewer(address:&str,cert:&str)->Result<()>{
+pub async fn viewer(address:&str,cert:&str,control:bool)->Result<()>{
     let mut roots=rustls::RootCertStore::empty();
     for c in load_certs(cert)?{roots.add(c)?;}
     let mut cfg=ClientConfig::with_root_certificates(Arc::new(roots))?;
@@ -155,12 +162,17 @@ pub async fn viewer(address:&str,cert:&str)->Result<()>{
     let addr:SocketAddr=address.parse()?;
     let token=std::env::var("CONFLUENCE_TOKEN").context("set CONFLUENCE_TOKEN")?;
     ensure!(token.len()==64&&token.bytes().all(|b|b.is_ascii_hexdigit()),"invalid token");
-    let mut c=connect(&endpoint,addr,token.as_bytes(),Clock::now()+Duration::from_secs(15)).await?;
+    let mut c=connect(&endpoint,addr,token.as_bytes(),Clock::now()+if control{HANDSHAKE}else{Duration::from_secs(15)}).await?;
     let mut output=tokio::io::stdout();
     let mut recovery_deadline:Option<Clock>=None;
     let mut delay=Duration::from_millis(250);
     loop{
         eprintln!("CONNECTED securely to {}",c.remote_address());
+        // Control mode is one native process per attempt: the UI supervisor
+        // creates a fresh input queue and decoder instead of replaying stdin.
+        let _input=if control{let conn=c.clone();Some(AbortInput(tokio::spawn(async move{
+            if let Err(e)=super::input::viewer(conn).await{eprintln!("INPUT DENIED: {e}");}
+        })))}else{None};
         let mut assembler=Assembler::new(250);
         let start=Instant::now();
         let mut last_feedback=Instant::now();
@@ -188,6 +200,7 @@ pub async fn viewer(address:&str,cert:&str)->Result<()>{
             }
         }
         c.close(0u32.into(),b"viewer stalled");
+        if control{eprintln!("RECOVERY control interrupted");anyhow::bail!("control session interrupted");}
         let deadline=*recovery_deadline.get_or_insert_with(||Clock::now()+GRACE);
         eprintln!("RECOVERY viewer retrying");
         loop{

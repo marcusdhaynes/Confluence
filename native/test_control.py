@@ -24,4 +24,15 @@ class InputTests(unittest.TestCase):
     def test_invalid(self):
         for args in [([0],0,None),([],1,None),([],0,(-1,0))]:
             with self.assertRaises(ValueError):snapshot(*args)
+    def test_reconnect_supervisor(self):
+        from media import recover_control
+        now=[0]
+        def clock():return now[0]
+        def sleep(n):now[0]+=n
+        replies=iter([('retry',True),('retry',False),('closed',True)])
+        self.assertEqual(recover_control(lambda:next(replies),clock,sleep),0)
+        self.assertEqual(now[0],.75)
+        self.assertEqual(recover_control(lambda:('failed',True),clock,sleep),1)
+        self.assertEqual(recover_control(lambda:('retry',False),clock,sleep),1)
+        self.assertLessEqual(now[0],30.75)
 if __name__=='__main__':unittest.main()

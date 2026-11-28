@@ -11,6 +11,7 @@ import sys
 import getpass
 import threading
 import queue
+import time
 from codec import MAX_FRAME, ENCODER_CHOICES, choose_encoder, encoder_command, h264_units, codec_format
 from pacing import FramePacer, parse_report
 from quality import Profile, QualityController, ladder
@@ -135,8 +136,6 @@ def serve(args):
         return encoder_command(capture_base, encoder, p.kbps)
     native_cmd = [args.native,'--host','--bind',args.bind,'--cert',args.cert,'--key',args.key,'--frame-budget-ms',str(args.frame_budget_ms)]
     if args.recover:
-        if args.allow_input:
-            raise ValueError('Recovery currently supports view-only sessions')
         native_cmd.append('--recover')
     if args.allow_input:
         if platform.system()!='Windows' or args.source!='screen' or not args.allow_screen_capture:
@@ -230,23 +229,47 @@ def serve(args):
 def view(args):
     if not args.native or not args.trust_cert or not args.address:
         raise ValueError('--view requires --native, --trust-cert and --address')
-    if not shutil.which('ffplay'):
+    if not args.control and not shutil.which('ffplay'):
         raise ValueError('ffplay is required for the live viewer')
     env = os.environ.copy()
     env['CONFLUENCE_TOKEN'] = args.token or env.get('CONFLUENCE_TOKEN') or getpass.getpass('Host pairing token: ')
     cmd=[args.native,'--view','--address',args.address,'--trust-cert',args.trust_cert]
     if args.recover:
-        if args.control:
-            raise ValueError('Recovery currently supports view-only sessions')
         cmd.append('--recover')
     if args.control:
         import tkinter
         from control import run_panel
-        native=subprocess.Popen(cmd+['--control'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env,bufsize=0)
-        try:return run_panel(native)
-        finally:stop(native)
+        def attempt():
+            native=subprocess.Popen(cmd+['--control'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env,bufsize=0)
+            try:return run_panel(native, recover=args.recover)
+            finally:
+                stop(native)
+                for pipe in (native.stdin,native.stdout,native.stderr):
+                    if pipe:pipe.close()
+        if args.recover:
+            return recover_control(attempt)
+        return attempt()
     native=subprocess.Popen(cmd,stdout=subprocess.PIPE,env=env,bufsize=0)
     return play_stream(native)
+
+def recover_control(attempt, clock=time.monotonic, sleep=time.sleep):
+    """Each attempt owns a new process, decoder, window and input queue."""
+    deadline = clock() + 30
+    delay = .25
+    while True:
+        result, displayed = attempt()
+        if result == 'closed':return 0
+        if result != 'retry':return 1
+        if displayed:
+            deadline = clock() + 30
+            delay = .25
+        remaining = deadline - clock()
+        if remaining <= 0:return 1
+        print('Control connection interrupted; retrying with input disarmed',file=sys.stderr,flush=True)
+        sleep(min(delay,remaining))
+        if clock() >= deadline:return 1
+        delay = min(2,delay*2)
+
 
 def play_stream(native):
     player = None
@@ -294,7 +317,7 @@ def main():
     parser.add_argument('--source', choices=['synthetic', 'screen'], default='synthetic')
     parser.add_argument('--allow-screen-capture', action='store_true')
     parser.add_argument('--allow-input', action='store_true', help='Explicitly allow the paired viewer to control this Windows screen host')
-    parser.add_argument('--recover', action='store_true', help='Opt-in view-only recovery with a 30-second reconnect window; enable on both endpoints')
+    parser.add_argument('--recover', action='store_true', help='Opt-in recovery with a 30-second reconnect window; enable on both endpoints')
     parser.add_argument('--control', action='store_true', help='Open a focused input panel; the host must authorize input')
     parser.add_argument('--device')
     parser.add_argument('--encoder', choices=ENCODER_CHOICES, default='auto', help='Live host codec; auto tests GPU encoders then falls back')
