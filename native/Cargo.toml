@@ -9,9 +9,8 @@ anyhow = "1"
 bytes = "1"
 quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
 rustls = { version = "0.23", default-features = false, features = ["std", "ring"] }
-rcgen = { version = "0.13", default-features = false, features = ["ring", "pem"] }
+rcgen = { version = "0.13", default-features = false, features = ["ring"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "io-util", "io-std"] }
-rustls-pemfile = "2"
 rand = "0.8"
 sha2 = "0.10"
 confluence-engine = { path = ".." }

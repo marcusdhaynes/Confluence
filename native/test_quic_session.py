@@ -26,8 +26,8 @@ class QuicSessionTests(unittest.TestCase):
             raise unittest.SkipTest('native executable not built')
     def test_authenticated_quic_video_frames_and_single_loss_recovery(self):
         with tempfile.TemporaryDirectory() as td:
-            cert=pathlib.Path(td)/'host-cert.pem'
-            key=pathlib.Path(td)/'host-key.pem'
+            cert=pathlib.Path(td)/'host-cert.der'
+            key=pathlib.Path(td)/'host-key.der'
             subprocess.run([str(self.native),'--generate-identity','--cert',str(cert),'--key',str(key)],check=True,capture_output=True,timeout=10)
             host=subprocess.Popen([str(self.native),'--host','--bind','127.0.0.1:0','--cert',str(cert),'--key',str(key),'--drop-first-shard'],stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,bufsize=0)
             viewer=None

@@ -9,7 +9,7 @@ use tokio::time::timeout;
 
 use rand::RngCore;
 use sha2::{Digest, Sha256};
-use std::{fs::{File, OpenOptions}, io::{BufReader, Write}};
+use std::{fs::{self, OpenOptions}, io::Write};
 use rustls::pki_types::PrivateKeyDer;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -22,21 +22,21 @@ fn write_new(path:&str,data:&[u8],secret:bool)->Result<()>{
 fn generate_identity(cert_path:&str,key_path:&str)->Result<()>{
  ensure!(cert_path!=key_path,"certificate and private key paths must differ");
  let generated=rcgen::generate_simple_self_signed(vec!["confluence-host".into()])?;
- let cert=generated.cert.pem();let key=generated.key_pair.serialize_pem();
- write_new(key_path,key.as_bytes(),true)?;write_new(cert_path,cert.as_bytes(),false)?;
+ let cert=generated.cert.der().as_ref().to_vec();let key=generated.key_pair.serialize_der();
+ write_new(key_path,&key,true)?;write_new(cert_path,&cert,false)?;
  let digest=Sha256::digest(generated.cert.der().as_ref());
  let fingerprint=digest.iter().map(|b|format!("{b:02X}")).collect::<Vec<_>>().join(":");
  println!("Identity created. SHA-256 certificate fingerprint: {fingerprint}");
  println!("Keep {key_path} private. Copy {cert_path} to the viewer through a trusted channel.");Ok(())
 }
 fn load_certs(path:&str)->Result<Vec<CertificateDer<'static>>>{
- let mut r=BufReader::new(File::open(path)?);
- let certs=rustls_pemfile::certs(&mut r).collect::<std::result::Result<Vec<_>,_>>()?;
- ensure!(!certs.is_empty(),"certificate file contains no PEM certificates");Ok(certs)
+ let bytes=fs::read(path).with_context(||format!("cannot read DER certificate {path}"))?;
+ ensure!(!bytes.is_empty(),"certificate file is empty");Ok(vec![CertificateDer::from(bytes)])
 }
 fn load_key(path:&str)->Result<PrivateKeyDer<'static>>{
- let mut r=BufReader::new(File::open(path)?);
- rustls_pemfile::private_key(&mut r)?.context("private key PEM not found")
+ let bytes=fs::read(path).context("cannot read DER private key")?;
+ ensure!(!bytes.is_empty(),"private key file is empty");
+ Ok(PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(bytes)))
 }
 fn constant_time_eq(a:&[u8],b:&[u8])->bool{
  if a.len()!=b.len(){return false;}a.iter().zip(b).fold(0u8,|d,(x,y)|d|(*x^*y))==0
