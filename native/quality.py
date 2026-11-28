@@ -39,7 +39,8 @@ class QualityController:
             return self.profiles[self.index]
 
     def observe(self, report):
-        queued, abandoned, _rtt, free = report
+        queued, abandoned, _rtt, free = report[:4]
+        receiver_gap = report[4] if len(report) == 5 else None
         with self.lock:
             q, a = self.previous
             self.previous = (queued, abandoned)
@@ -50,13 +51,13 @@ class QualityController:
             if not total:
                 return
             fraction = (abandoned - a) / total
-            if fraction >= .1 or free < 16 * 1024:
+            if fraction >= .1 or free < 16 * 1024 or (receiver_gap is not None and receiver_gap >= 10):
                 self.bad += 1
                 self.good = 0
                 if self.bad >= 2:
                     self.index = min(self.index + 1, len(self.profiles) - 1)
                     self.bad = 0
-            elif fraction == 0 and free >= 64 * 1024:
+            elif fraction == 0 and free >= 64 * 1024 and receiver_gap in (None, 0):
                 self.good += 1
                 self.bad = 0
                 if self.good >= 5:

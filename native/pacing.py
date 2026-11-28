@@ -7,12 +7,15 @@ import re
 import threading
 import time
 
-_REPORT = re.compile(r'^VIDEO queued=(\d+) abandoned=(\d+) rtt_ms=(\d+) free_queue_bytes=(\d+)$')
+_REPORT = re.compile(r'^VIDEO queued=(\d+) abandoned=(\d+) rtt_ms=(\d+) free_queue_bytes=(\d+)(?: receiver_gap_pct=(\d+))?$')
 
 
 def parse_report(line):
     match = _REPORT.fullmatch(line.strip())
-    return tuple(map(int, match.groups())) if match else None
+    if not match:
+        return None
+    values = tuple(int(x) for x in match.groups() if x is not None)
+    return values if len(values) == 4 or values[4] <= 100 else None
 
 
 class FramePacer:
@@ -30,7 +33,8 @@ class FramePacer:
 
     def observe(self, report):
         """Return changed target or None; called by the diagnostics reader."""
-        queued, abandoned, _rtt, free = report
+        queued, abandoned, _rtt, free = report[:4]
+        receiver_gap = report[4] if len(report) == 5 else None
         with self.lock:
             if not self.enabled:
                 return None
@@ -44,10 +48,10 @@ class FramePacer:
                 return None
             loss = (abandoned - old_a) / total
             old = self.target
-            if loss >= .10 or free < 16 * 1024:
+            if loss >= .10 or free < 16 * 1024 or (receiver_gap is not None and receiver_gap >= 10):
                 self.target = max(self.minimum, self.target * .75)
                 self.clean = 0
-            elif loss == 0 and free >= 64 * 1024:
+            elif loss == 0 and free >= 64 * 1024 and receiver_gap in (None, 0):
                 self.clean += 1
                 if self.clean >= 3:
                     self.target = min(self.maximum, self.target + max(1, self.maximum * .10))

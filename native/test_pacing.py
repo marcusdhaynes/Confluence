@@ -8,6 +8,17 @@ class PacingTests(unittest.TestCase):
         for line in ('PAIRING TOKEN private', 'VIDEO queued=-1 abandoned=0 rtt_ms=1 free_queue_bytes=0', 'VIDEO queued=1'):
             self.assertIsNone(parse_report(line))
 
+    def test_receiver_gap(self):
+        line = 'VIDEO queued=100 abandoned=0 rtt_ms=40 free_queue_bytes=100000 receiver_gap_pct=25'
+        report = parse_report(line)
+        self.assertEqual(report, (100, 0, 40, 100000, 25))
+        self.assertIsNone(parse_report(line.replace('25', '101')))
+        p = FramePacer(60)
+        self.assertEqual(p.observe(report), 45)
+        for i in range(1, 5):
+            self.assertIsNone(p.observe((100+i*10, 0, 40, 100000, 5)))
+        self.assertEqual(p.target, 45)
+
     def test_decrease_and_slow_recovery(self):
         p = FramePacer(60)
         self.assertEqual(p.observe((90, 10, 40, 100000)), 45)

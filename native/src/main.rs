@@ -1,5 +1,6 @@
 //! Native QUIC transport; remote input is explicitly opt-in.
 mod input;
+mod feedback;
 struct AbortInput(tokio::task::JoinHandle<()>);
 impl Drop for AbortInput {fn drop(&mut self){self.0.abort();}}
 use anyhow::{ensure, Context, Result};
@@ -93,6 +94,9 @@ async fn remote_host(bind:&str,cert_path:&str,key_path:&str,drop_first:bool,allo
  connection.max_datagram_size().context("QUIC datagrams unavailable")?;
  let mut input=tokio::io::stdin();let mut frame_id=1u64;
  let mut completed=0u64;let mut abandoned=0u64;let mut last_report=Instant::now();
+ let sent=Arc::new(std::sync::atomic::AtomicU64::new(0));
+ let feedback=Arc::new(std::sync::Mutex::new(feedback::Feedback::default()));
+ let _feedback_task=AbortInput(tokio::spawn(feedback::receive(connection.clone(),sent.clone(),feedback.clone())));
  loop{
   let mut prefix=[0u8;4];if input.read(&mut prefix[..1]).await?==0{break;}
   input.read_exact(&mut prefix[1..]).await?;
@@ -101,6 +105,7 @@ async fn remote_host(bind:&str,cert_path:&str,key_path:&str,drop_first:bool,allo
   let mut frame=vec![0u8;size];input.read_exact(&mut frame).await?;
   let deadline=TokioInstant::now()+Duration::from_millis(frame_budget_ms);
   let packets=fragment_resilient(frame_id,&frame).map_err(|e|anyhow::anyhow!("packetization: {e:?}"))?;
+  sent.store(frame_id,std::sync::atomic::Ordering::Relaxed);
   let mut all_queued=true;
   for packet in packets{
    if drop_first&&packet.index==0{continue;}
@@ -110,7 +115,9 @@ async fn remote_host(bind:&str,cert_path:&str,key_path:&str,drop_first:bool,allo
   }
   if all_queued{completed+=1;}else{abandoned+=1;}
   if last_report.elapsed()>=Duration::from_secs(2){
-   eprintln!("VIDEO queued={completed} abandoned={abandoned} rtt_ms={} free_queue_bytes={}",connection.rtt().as_millis(),connection.datagram_send_buffer_space());
+   let gap=feedback.lock().unwrap().fresh_gap(Instant::now());
+   let suffix=gap.map(|p|format!(" receiver_gap_pct={p}")).unwrap_or_default();
+   eprintln!("VIDEO queued={completed} abandoned={abandoned} rtt_ms={} free_queue_bytes={}{suffix}",connection.rtt().as_millis(),connection.datagram_send_buffer_space());
    last_report=Instant::now();
   }
   frame_id=frame_id.checked_add(1).context("frame sequence exhausted")?;
@@ -130,12 +137,16 @@ async fn remote_view(address:&str,cert_path:&str,control:bool)->Result<()>{
  eprintln!("CONNECTED securely to {}",connection.remote_address());
  let input_task=if control{let c=connection.clone();Some(tokio::spawn(async move{if let Err(e)=input::viewer(c).await{eprintln!("INPUT DENIED: {e}");}}))}else{None};
  let mut assembler=Assembler::new(250);let start=Instant::now();let mut output=tokio::io::stdout();
+ let mut report=feedback::Report::default();let mut last_feedback=Instant::now();
  loop{
   let datagram=match connection.read_datagram().await{Ok(d)=>d,Err(_)=>break};
   let packet=match Packet::decode(&datagram){Ok(p)=>p,Err(_)=>continue};
   let now=start.elapsed().as_millis().min(u64::MAX as u128) as u64;
+  let id=packet.frame;
   match assembler.push(packet,now){
-   Ok(Some(frame))=>{let size=u32::try_from(frame.len()).context("frame too large")?;output.write_all(&size.to_be_bytes()).await?;output.write_all(&frame).await?;output.flush().await?;}
+   Ok(Some(frame))=>{let size=u32::try_from(frame.len()).context("frame too large")?;output.write_all(&size.to_be_bytes()).await?;output.write_all(&frame).await?;output.flush().await?;report.complete(id);
+    if last_feedback.elapsed()>=Duration::from_secs(2){let _=connection.send_datagram(report.encode());last_feedback=Instant::now();}
+   }
    Ok(None)=>{},
    Err(confluence_engine::packet::PacketError::Expired)=>{},
    Err(error)=>eprintln!("Discarded malformed frame packet: {error:?}"),

@@ -31,6 +31,16 @@ class QualityTests(unittest.TestCase):
         c.observe((60, 10, 40, 100000))
         self.assertEqual(c.current(), profiles[0])
 
+    def test_receiver_gap_drives_quality_even_with_empty_send_queue(self):
+        profiles = ladder(640, 3000, 30)
+        c = QualityController(profiles)
+        c.observe((100, 0, 40, 100000, 20))
+        c.observe((200, 0, 40, 100000, 20))
+        self.assertEqual(c.current(), profiles[1])
+        for i in range(1, 8):
+            c.observe((200+i*10, 0, 40, 100000, 3))
+        self.assertEqual(c.current(), profiles[1])
+
     def test_idle_reset_and_floor(self):
         profiles = ladder(640, 3000, 30)
         c = QualityController(profiles)
