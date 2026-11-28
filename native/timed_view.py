@@ -32,7 +32,7 @@ class VideoDecoder:
             plane=rgb.planes[0];raw=bytes(plane);stride=plane.line_size
             yield pts,(w,h,b''.join(raw[y*stride:y*stride+w*3] for y in range(h)))
 
-def stream(native,publish,done,timeline,audio):
+def stream(native,publish,done,timeline,audio,max_size=(1920,1080)):
     incoming=Latest();eof=threading.Event();errors=[];decoder=None;fmt=None
     def receive():
         try:
@@ -50,7 +50,7 @@ def stream(native,publish,done,timeline,audio):
                 if eof.is_set():break
                 continue
             current=codec_format(frame)
-            if decoder is None:fmt=current;decoder=VideoDecoder(fmt)
+            if decoder is None:fmt=current;decoder=VideoDecoder(fmt,*max_size)
             if current!=fmt:raise ValueError('Codec changed during synchronized session')
             for item in decoder.decode(at,frame):publish(item)
         if errors:raise errors[0]

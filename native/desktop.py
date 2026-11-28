@@ -29,7 +29,8 @@ def media_command(args):
     return [*prefix,*args]
 BROWSER='https://marcusdhaynes.github.io/Confluence/'
 TOKEN=re.compile(r'^[0-9a-fA-F]{64}$')
-PROFILES={'Bad Internet':(320,20,750),'Balanced':(640,30,2500),'Gaming':(1280,60,6000),'High Quality':(1920,60,12000)}
+PROFILES={'Bad Internet':(320,20,750),'Balanced':(640,30,2500),'Gaming':(1280,60,6000),'High Quality':(1920,60,12000),'Pi Economy':(640,20,1200),'Pi Balanced':(1280,30,3500)}
+PI_LIMITS={'Pi Economy':'360p','Pi Balanced':'720p'}
 
 def existing(value,label):
     p=pathlib.Path(value).expanduser()
@@ -140,6 +141,9 @@ def build(o,mode,system=None,which=shutil.which):
             if vc==vk:raise ValueError('Viewer certificate and private key must differ.')
             cmd+=['--viewer-cert',vc,'--viewer-key',vk]
         if o.control:
+            if o.profile in PI_LIMITS:
+                if o.renderer=='legacy':raise ValueError('Pi decode limits require SDL display')
+                cmd+=['--decode-limit',PI_LIMITS[o.profile]]
             if o.renderer not in RENDERERS or o.hwdec not in HWDEC:raise ValueError('Invalid control renderer or decoder.')
             if o.renderer=='legacy' and o.fullscreen:raise ValueError('Fullscreen requires SDL control display.')
             cmd+=['--control','--renderer',o.renderer,'--hwdec',o.hwdec]
@@ -234,10 +238,10 @@ class Session:
         with self.lock:self.secret=None
         return code,self.forced
 
-def main():
+def main(pi=False):
     import tkinter as tk
     from tkinter import ttk,filedialog,messagebox
-    root=tk.Tk();root.title('Confluence | Desktop');root.geometry('900x760');root.minsize(780,620)
+    root=tk.Tk();root.title('Confluence | Raspberry Pi' if pi else 'Confluence | Desktop');root.geometry('900x760');root.minsize(780,620)
     root.configure(bg='#101a26')
     style=ttk.Style(root);style.theme_use('clam')
     style.configure('.',background='#182637',foreground='#e8f1f7',fieldbackground='#25384b',font=('Segoe UI',10))
@@ -270,7 +274,7 @@ def main():
     field(host,2,'Private key (never share)','h_key',browse=True)
     field(host,3,'Capture source','source','synthetic',('synthetic','screen'))
     field(host,4,'macOS screen index','screen_device')
-    field(host,5,'Streaming profile','h_profile','Balanced',tuple(PROFILES))
+    field(host,5,'Streaming profile','h_profile','Pi Balanced' if pi else 'Balanced',tuple(PROFILES))
     field(host,6,'Video encoder','encoder','auto',ENCODER_CHOICES)
     field(host,7,'Adaptive quality','adaptive',False,boolean=True)
     field(host,8,'Allow remote keyboard/mouse','h_control',False,boolean=True)
@@ -280,7 +284,7 @@ def main():
     field(join,0,'Host or local relay IPv4 address','v_address','127.0.0.1:45455')
     field(join,1,'Trusted public certificate','v_cert',browse=True)
     field(join,2,'Pairing token','token',secret=True)
-    field(join,3,'Streaming profile / expected FPS','v_profile','Balanced',tuple(PROFILES))
+    field(join,3,'Streaming profile / expected FPS','v_profile','Pi Balanced' if pi else 'Balanced',tuple(PROFILES))
     field(join,4,'Remote control','v_control',False,boolean=True)
     field(join,5,'Relative mouse / wheel','extended',False,boolean=True)
     field(join,6,'Controller slot','gamepad','Off',('Off','0','1','2','3'))
@@ -641,6 +645,12 @@ def entry():
         if not sys.platform.startswith('linux'):raise SystemExit('Handheld launcher requires Linux')
         from handheld import run
         run(DEFAULT_NATIVE,build,Options,Session,certificate)
+    elif sys.argv[1:]==['--pi']:
+        if not sys.platform.startswith('linux'):raise SystemExit('Raspberry Pi mode requires Linux')
+        main(pi=True)
+    elif sys.argv[1:]==['--pi-self-test']:
+        from pi_support import self_test
+        self_test()
     elif sys.argv[1:]==['--handheld-self-test']:
         from handheld import self_test
         self_test()

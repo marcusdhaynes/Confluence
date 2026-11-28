@@ -63,7 +63,7 @@ class TextureDisplay:
         if self.window:self.window.destroy();self.window=None
         self.pg.display.quit()
 
-def run(native,recover,extended,controller_index,accelerated=True,fullscreen=False,hwdec='auto-safe',audio_player=None,timeline=None,handheld=False):
+def run(native,recover,extended,controller_index,accelerated=True,fullscreen=False,hwdec='auto-safe',audio_player=None,timeline=None,handheld=False,max_size=(1920,1080)):
     # Startup failure is safe to fall back from: no stream or input consumed yet.
     try:display=TextureDisplay(accelerated,fullscreen)
     except Exception as e:raise DisplayUnavailable('SDL accelerated display unavailable') from e
@@ -125,8 +125,8 @@ def run(native,recover,extended,controller_index,accelerated=True,fullscreen=Fal
         try:
             if timeline:
                 from timed_view import stream as timed_stream
-                timed_stream(native,lambda item:timed_frames.push(*item),done,timeline,audio_player.push)
-            else:stream(native,frame,done,request=hwdec,max_width=1920,max_height=1080,on_backend=lambda mode:notice('decoder:'+mode),audio=audio_player.push if audio_player else None)
+                timed_stream(native,lambda item:timed_frames.push(*item),done,timeline,audio_player.push,max_size=max_size)
+            else:stream(native,frame,done,request=hwdec,max_width=max_size[0],max_height=max_size[1],on_backend=lambda mode:notice('decoder:'+mode),audio=audio_player.push if audio_player else None)
         except Exception:notice('decoder-failed')
         finally:done.set()
     threads=[threading.Thread(target=fn,daemon=True) for fn in (write,stderr,receive)]

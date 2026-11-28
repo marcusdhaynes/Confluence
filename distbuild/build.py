@@ -82,9 +82,13 @@ def main():
             run(iscc,'/DBundleDir='+str(bundle),'/DOutputDir='+str(OUT),
                 '/DOutputName='+base+'-setup',ROOT/'distbuild'/'windows.iss',timeout=300)
     elif system=='Linux':
-        shutil.copy2(ROOT/'distbuild'/'steam-deck-install.py',bundle/'steam-deck-install.py')
-        shutil.copy2(ROOT/'distbuild'/'STEAM-DECK.txt',bundle/'STEAM-DECK.txt')
-        run(bundle/'Confluence','--handheld-self-test',timeout=45,cwd=bundle)
+        if machine=='x64':
+            shutil.copy2(ROOT/'distbuild'/'steam-deck-install.py',bundle/'steam-deck-install.py')
+            shutil.copy2(ROOT/'distbuild'/'STEAM-DECK.txt',bundle/'STEAM-DECK.txt')
+            run(bundle/'Confluence','--handheld-self-test',timeout=45,cwd=bundle)
+        else:
+            shutil.copy2(ROOT/'distbuild'/'RASPBERRY-PI.txt',bundle/'RASPBERRY-PI.txt')
+            run(bundle/'Confluence','--pi-self-test',timeout=45,cwd=bundle)
         archive_tar(bundle,OUT/(base+'-portable.tar.gz'))
         if a.installer:
             stage=ROOT/'build'/'deb-root'

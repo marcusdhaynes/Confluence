@@ -279,6 +279,10 @@ def serve(args):
         if host.stderr: host.stderr.close()
 
 def view(args):
+    from pi_support import DECODE_LIMITS
+    decode_limit=getattr(args,'decode_limit','native')
+    if decode_limit not in DECODE_LIMITS:raise ValueError('Invalid decode limit')
+    if decode_limit!='native' and (not args.control or args.renderer=='legacy'):raise ValueError('Decode limits require SDL control viewer')
     if args.av_sync and (not args.control or args.renderer=='legacy' or not args.audio or not args.recover):raise ValueError('Timestamped A/V requires SDL control, audio and recovery')
     if args.av_sync:
         import av
@@ -329,9 +333,9 @@ def view(args):
                         timeline=Timeline();audio_player=TimedPlayback(audio_lib,args.audio_volume,timeline)
                     else:audio_player=Playback(audio_lib,args.audio_volume,gate_video=True)
                 if args.renderer!='legacy':
-                    try:return run_gpu(native,args.recover,args.extended_input or args.gamepad is not None,args.gamepad,accelerated=args.renderer!='software',fullscreen=args.fullscreen,hwdec='no' if args.renderer=='software' else args.hwdec,audio_player=audio_player,timeline=timeline,handheld=getattr(args,'handheld_controls',False))
+                    try:return run_gpu(native,args.recover,args.extended_input or args.gamepad is not None,args.gamepad,accelerated=args.renderer!='software',fullscreen=args.fullscreen,hwdec='no' if args.renderer=='software' else args.hwdec,audio_player=audio_player,timeline=timeline,handheld=getattr(args,'handheld_controls',False),max_size=DECODE_LIMITS[decode_limit])
                     except DisplayUnavailable:
-                        if args.av_sync or getattr(args,'handheld_controls',False) or (args.gamepad is not None and platform.system()=='Linux'):raise
+                        if args.av_sync or decode_limit!='native' or getattr(args,'handheld_controls',False) or (args.gamepad is not None and platform.system()=='Linux'):raise
                         print('SDL display unavailable; falling back to focused Tk control panel',file=sys.stderr,flush=True)
                 return run_panel(native, recover=args.recover, extended=args.extended_input or args.gamepad is not None, controller_index=args.gamepad,audio_player=audio_player)
             finally:
@@ -429,6 +433,8 @@ def main():
     from render import RENDERERS,HWDEC
     parser.add_argument('--renderer',choices=RENDERERS,default='auto',help='View-only output: mpv GPU, mpv software decoding, or legacy ffplay')
     parser.add_argument('--hwdec',choices=HWDEC,default='auto-safe',help='Requested hardware decoder; runtime probe and software fallback in SDL control mode')
+    from pi_support import DECODE_LIMITS
+    parser.add_argument('--decode-limit',choices=DECODE_LIMITS,default='native',help='Limit SDL control viewer decoded RGB dimensions; does not change the remote host encoder')
     parser.add_argument('--fullscreen',action='store_true',help='Start the view-only player fullscreen')
     parser.add_argument('--stop-file',help='Private launcher stop-request file; no remote control of this path')
     parser.add_argument('--probe', action='store_true')

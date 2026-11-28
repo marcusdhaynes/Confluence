@@ -19,10 +19,13 @@ SUPPORTED={'d3d11va','dxva2','cuda','qsv','vaapi','videotoolbox','vulkan'}
 MAX_START=3.0
 MAX_STALL=2.0
 
-def candidates(request,fmt,system=None):
+def candidates(request,fmt,system=None,machine=None):
     if fmt!='h264' or request=='no':return ('no',)
     if request in ('auto-safe','auto-copy'):
-        return (*BACKENDS.get(system or platform.system(),()),'no')
+        os_name=system or platform.system()
+        arch=(machine or platform.machine()).lower()
+        if os_name=='Linux' and arch in ('arm64','aarch64','armv7l'):return ('v4l2m2m','no')
+        return (*BACKENDS.get(os_name,()),'no')
     backend=ALIASES.get(request,request)
     if backend not in SUPPORTED:raise ValueError('Unsupported hardware decoder')
     return (backend,'no')
@@ -57,6 +60,7 @@ def probe(backend,fmt,frame,w,h):
             'vaapi':('format vaapi chosen',),
             'videotoolbox':('format videotoolbox_vld chosen','format videotoolbox chosen'),
             'vulkan':('format vulkan chosen',),
+            'v4l2m2m':('using device /dev/video','using device /dev/media'),
         }
         return len(decoded)==1 and any(s in log for s in evidence.get(backend,()))
     except (OSError,ValueError,EOFError,subprocess.SubprocessError):return False

@@ -1,0 +1,20 @@
+Confluence Raspberry Pi / Linux ARM64 preview
+Target: 64-bit Raspberry Pi OS Bookworm or later with a desktop session.
+Native ARM64 Linux package, not a Windows executable or emulated x86 binary.
+Extract the entire portable archive, then run ./Confluence --pi.
+Alternatively install the ARM64 Debian package using your normal package
+manager, then run confluence --pi. Requires trusted system FFmpeg, FFPlay,
+libopus and optionally mpv. No root is needed for the portable app.
+Pi Economy host profile: 640px / 20 FPS / 1200 kbps encoder target.
+Pi Balanced host profile: 1280px / 30 FPS / 3500 kbps encoder target.
+Set the remote host's matching profile independently; a viewer selection
+cannot reduce the host encoder bitrate. The SDL control-viewer caps decoded
+RGB output at 640x360 or 1280x720; the view-only mpv path uses its own decoder.
+Auto-safe SDL decoding on Linux ARM probes h264_v4l2m2m with actual stream
+bytes and V4L2 device evidence, otherwise uses software H.264. Requires
+compatible FFmpeg and kernel codec driver; never changes device permissions.
+Timestamped SDL mode uses CPU PyAV decoding with the same output cap.
+Physical Pi 4/5 decoder, compositor, audio, power and latency tests pending.
+Linux screen hosting needs supported X11 capture; Wayland hosting is not
+implemented. Remote input hosting requires the explicitly authorized Windows
+host. ARM64 package gate runs on generic ARM64 Linux, not Raspberry Pi.
