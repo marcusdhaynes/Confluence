@@ -44,3 +44,34 @@ test('sign-out during sign-in does not restore session',async()=>{
  const signing=a.signIn('x','y');a.clear();
  resolve({ok:true,json:async()=>token});await assert.rejects(signing,/cancelled/);assert.equal(a.signedIn,false);
 });
+
+test('default fetch preserves the browser Window receiver for signup, signin and RPC',async()=>{
+ const original=globalThis.fetch;
+ const calls=[];
+ try{
+  globalThis.fetch=async function(url,opts){
+   if(this!==globalThis)throw new TypeError("Failed to execute 'fetch' on 'Window': Illegal invocation");
+   calls.push(url);
+   return {ok:true,status:200,json:async()=>url.includes('/rest/v1/')?[]:token};
+  };
+  const a=new Account();
+  assert.equal(await a.signUp('a@example.invalid','safe-test-password'),true);
+  await a.signIn('a@example.invalid','safe-test-password');
+  await a.list();
+  await a.signOut();
+  assert.equal(calls.length,4);
+  assert.match(calls[0],/\/auth\/v1\/signup$/);
+  assert.match(calls[1],/grant_type=password/);
+  assert.match(calls[2],/confluence_list_devices$/);
+  assert.equal(a.signedIn,false);
+ }finally{globalThis.fetch=original;}
+});
+test('signup without an immediate session asks for confirmation',async()=>{
+ const a=new Account(mock([{id:'test-user'}]).fetcher);
+ assert.equal(await a.signUp('a@example.invalid','safe-test-password'),false);
+ assert.equal(a.signedIn,false);
+});
+test('auth errors are actionable without exposing server details',async()=>{
+ const a=new Account(mock([{ok:false,status:400,data:{error_code:'email_not_confirmed'}}]).fetcher);
+ await assert.rejects(a.signIn('a@example.invalid','test'),/Confirm your email/);
+});

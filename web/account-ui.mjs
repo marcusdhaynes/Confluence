@@ -34,8 +34,8 @@ async function refresh(){
   }
   if(!rows.length){const item=document.createElement('li');item.textContent='No registered devices.';list.append(item);}
 }
-$('accountLogin').onclick=()=>run(async()=>{const password=$('accountPassword').value;$('accountPassword').value='';await account.signIn($('accountEmail').value.trim(),password);await refresh();message('Signed in.');});
-$('accountSignup').onclick=()=>run(async()=>{const password=$('accountPassword').value;$('accountPassword').value='';const signed=await account.signUp($('accountEmail').value.trim(),password);if(signed){await refresh();message('Signed in.');}else message('Check your email for confirmation, then return here to sign in.');});
+$('accountLogin').onclick=()=>run(async()=>{const password=$('accountPassword').value;await account.signIn($('accountEmail').value.trim(),password);$('accountPassword').value='';await refresh();message('Signed in.');});
+$('accountSignup').onclick=()=>run(async()=>{const password=$('accountPassword').value;const signed=await account.signUp($('accountEmail').value.trim(),password);$('accountPassword').value='';if(signed){await refresh();message('Signed in.');}else message('Check your email for confirmation, then return here to sign in.');});
 $('accountLogout').onclick=()=>run(async()=>{window.dispatchEvent(new Event('confluence-account-signout'));try{await account.signOut();message('Signed out.');}finally{$('deviceList').replaceChildren();$('accountPassword').value='';$('deviceFingerprint').value='';$('deviceName').value='';$('deviceCert').value='';}});
 $('deviceAdd').onclick=()=>run(async()=>{await account.register($('deviceName').value,$('deviceFingerprint').value);$('deviceFingerprint').value='';$('deviceName').value='';$('deviceCert').value='';await refresh();message('Device registered. Private-key verification is not enabled yet.');});
 $('deviceRefresh').onclick=()=>run(async()=>{await refresh();message('Device list updated.');});

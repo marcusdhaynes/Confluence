@@ -4,7 +4,7 @@ export const PUBLIC_KEY="sb_publishable_BlALANbrrBPf_0IHiuL7HQ_55P6XiTS";
 const RPC=new Set(['confluence_profile','confluence_save_profile','confluence_find_contact','confluence_contacts','confluence_request_contact','confluence_accept_contact','confluence_remove_contact','confluence_save_permissions','confluence_friend_invite_create','confluence_friend_invite_list','confluence_friend_invite_read','confluence_friend_invite_answer','confluence_friend_invite_cancel','confluence_list_devices','confluence_register_device','confluence_revoke_device','confluence_create_invite','confluence_list_invites','confluence_read_invite','confluence_answer_invite','confluence_cancel_invite']);
 export class Account {
   #token=null; #refresh=null; #expires=0; #generation=0; #refreshing=null;
-  constructor(fetcher=globalThis.fetch,clock=Date.now){this.fetcher=fetcher;this.clock=clock;}
+  constructor(fetcher=(...args)=>globalThis.fetch(...args),clock=Date.now){this.fetcher=fetcher;this.clock=clock;}
   get signedIn(){return !!this.#token;}
   async request(path,body,token=null){
     const headers={apikey:PUBLIC_KEY,'Content-Type':'application/json'};
@@ -12,7 +12,11 @@ export class Account {
     const response=await this.fetcher(PROJECT+path,{method:'POST',headers,body:JSON.stringify(body),cache:'no-store',redirect:'error',credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(15000)});
     let data=null;
     try{data=await response.json();}catch{}
-    if(!response.ok)throw Error(response.status===401?'Sign in again.':response.status===409?'Device already registered.':response.status===429?'Too many requests. Try again later.':'Account request failed ('+response.status+').');
+    if(!response.ok){
+      const messages={invalid_credentials:'Incorrect email or password.',email_not_confirmed:'Confirm your email before signing in.',weak_password:'Choose a stronger password.',user_already_exists:'Account already exists. Try signing in.',email_exists:'Account already exists. Try signing in.',signup_disabled:'Account creation is currently disabled.',email_address_invalid:'Enter a valid email address.',over_email_send_rate_limit:'Too many confirmation emails. Try again later.'};
+      const code=data?.error_code??data?.code;
+      throw Error(Object.hasOwn(messages,code)?messages[code]:response.status===401?'Sign in again.':response.status===409?'This record already exists.':response.status===429?'Too many requests. Try again later.':'Account request failed ('+response.status+').');
+    }
     return data;
   }
   #set(data){
