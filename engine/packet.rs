@@ -1,7 +1,7 @@
 //! Bounded, versioned frame datagrams with single-erasure XOR parity.
 //! The caller must deliver authenticated packets and expire incomplete frames.
 pub const SHARD: usize = 1000;
-pub const MAX_SHARDS: usize = 256;
+pub const MAX_SHARDS: usize = 2048;
 pub const MAX_FRAME: usize = SHARD * MAX_SHARDS;
 pub const HEADER: usize = 19;
 const MAGIC: &[u8; 3] = b"CF1";
@@ -101,5 +101,12 @@ mod tests{
     #[test] fn stale_and_expired(){let mut a=Assembler::new(20);let p=fragment(1,&data(),false).unwrap();a.push(p[0].clone(),0).unwrap();assert_eq!(a.push(p[1].clone(),20),Err(PacketError::Expired));}
     #[test] fn new_frame_supersedes(){let mut a=Assembler::new(50);let p=fragment(1,&data(),false).unwrap();a.push(p[0].clone(),0).unwrap();let next=fragment(2,b"next",false).unwrap();assert_eq!(a.push(next[0].clone(),1),Ok(Some(b"next".to_vec())));assert_eq!(a.push(p[1].clone(),2),Err(PacketError::Expired));}
     #[test] fn malformed(){assert!(Packet::decode(b"bad").is_err());assert!(fragment(1,&[],true).is_err());assert!(fragment(1,&vec![0;MAX_FRAME+1],false).is_err());let mut w=fragment(1,b"data",false).unwrap()[0].encode().unwrap();w[17]=255;assert!(Packet::decode(&w).is_err());}
+    #[test] fn large_frame_survives_single_erasure(){
+        let d:Vec<u8>=(0..(SHARD*1500+321)).map(|i|(i%239) as u8).collect();
+        let packets=fragment(77,&d,true).unwrap();
+        let mut a=Assembler::new(5000);let mut result=None;
+        for (i,p) in packets.into_iter().enumerate(){if i!=500{if let Some(v)=a.push(p,1).unwrap(){result=Some(v);}}}
+        assert_eq!(result,Some(d));
+    }
     #[test] fn conflicting_duplicate(){let mut a=Assembler::new(50);let p=fragment(1,&data(),false).unwrap();a.push(p[0].clone(),0).unwrap();let mut q=p[0].clone();q.payload[0]^=1;assert_eq!(a.push(q,1),Err(PacketError::Conflict));}
 }

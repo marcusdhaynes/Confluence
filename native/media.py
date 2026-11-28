@@ -10,7 +10,7 @@ import subprocess
 import sys
 import time
 
-MAX_FRAME = 256_000
+MAX_FRAME = 2_048_000
 ENCODERS = ('h264_nvenc', 'hevc_nvenc', 'av1_nvenc', 'h264_amf', 'hevc_amf', 'av1_amf', 'h264_qsv', 'hevc_qsv', 'av1_qsv', 'h264_videotoolbox', 'hevc_videotoolbox')
 
 def capture_args(source, fps, width, display=None, device=None, system=None):
@@ -148,9 +148,9 @@ def main():
     parser.add_argument('--view', action='store_true', help='View a direct encrypted QUIC stream')
     parser.add_argument('--bind', help='Host UDP bind address, e.g. 0.0.0.0:45455')
     parser.add_argument('--address', help='Host IP:port for viewer')
-    parser.add_argument('--cert', help='Host certificate PEM')
-    parser.add_argument('--key', help='Host private key PEM')
-    parser.add_argument('--trust-cert', help='Trusted host certificate PEM on viewer')
+    parser.add_argument('--cert', help='Host certificate DER')
+    parser.add_argument('--key', help='Host private key DER')
+    parser.add_argument('--trust-cert', help='Trusted host certificate DER on viewer')
     parser.add_argument('--token', help='Host pairing token; keep it private')
     parser.add_argument('--source', choices=['synthetic', 'screen'], default='synthetic')
     parser.add_argument('--allow-screen-capture', action='store_true')
