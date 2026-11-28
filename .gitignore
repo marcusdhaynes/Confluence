@@ -1,4 +1,5 @@
 /target/
+/native/target/
 node_modules/
 .DS_Store
 .env

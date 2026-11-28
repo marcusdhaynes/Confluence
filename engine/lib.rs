@@ -38,3 +38,6 @@ mod tests {
  #[test] fn unknown_bandwidth_does_not_upshift(){let mut c=Controller::new(6);for _ in 0..40 {c.update(Sample{available_kbps:None,loss_percent:0.0,jitter_ms:1.0,rtt_ms:20.0});}assert_eq!(c.profile().kbps,5000);}
  #[test] fn invalid_sample_does_not_change_level(){let mut c=Controller::new(6);assert_eq!(c.update(sample(0,f32::NAN)).kbps,5000);}
 }
+
+
+pub mod packet;
