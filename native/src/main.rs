@@ -3,6 +3,7 @@ mod input;
 mod feedback;
 mod recovery;
 mod gamepad;
+mod audio;
 struct AbortInput(tokio::task::JoinHandle<()>);
 impl Drop for AbortInput {fn drop(&mut self){self.0.abort();}}
 use anyhow::{ensure, Context, Result};
@@ -246,12 +247,14 @@ async fn main()->Result<()>{
   Some(p)
  }else{None};
  let controller=args.iter().any(|x|x=="--gamepad");
+ let audio_enabled=args.iter().any(|x|x=="--audio");
+ ensure!(!audio_enabled||args.iter().any(|x|x=="--recover")&&!args.iter().any(|x|matches!(x.as_str(),"--control"|"--allow-input")),"audio currently requires view-only --recover");
  ensure!(!controller||args.iter().any(|x|x=="--view")&&args.iter().any(|x|x=="--control"),"--gamepad requires --view --control");
  if args.iter().any(|x|x=="--generate-identity"){return generate_identity(&flag_value(&args,"--cert")?,&flag_value(&args,"--key")?);}
  if args.iter().any(|x|x=="--recover"){
   ensure!(!args.iter().any(|x|matches!(x.as_str(),"--drop-first-shard"|"--drop-burst")),"recovery does not support diagnostic shard dropping");
-  if args.iter().any(|x|x=="--host"){return recovery::host(&flag_value(&args,"--bind")?,&flag_value(&args,"--cert")?,&flag_value(&args,"--key")?,optional_budget(&args)?,args.iter().any(|x|x=="--allow-input"),gamepad_path).await;}
-  if args.iter().any(|x|x=="--view"){return recovery::viewer(&flag_value(&args,"--address")?,&flag_value(&args,"--trust-cert")?,args.iter().any(|x|x=="--control"),args.iter().any(|x|x=="--extended-input"),controller).await;}
+  if args.iter().any(|x|x=="--host"){return recovery::host(&flag_value(&args,"--bind")?,&flag_value(&args,"--cert")?,&flag_value(&args,"--key")?,optional_budget(&args)?,args.iter().any(|x|x=="--allow-input"),gamepad_path,audio_enabled).await;}
+  if args.iter().any(|x|x=="--view"){return recovery::viewer(&flag_value(&args,"--address")?,&flag_value(&args,"--trust-cert")?,args.iter().any(|x|x=="--control"),args.iter().any(|x|x=="--extended-input"),controller,audio_enabled).await;}
   anyhow::bail!("--recover requires --host or --view");
  }
  if args.iter().any(|x|x=="--host"){return remote_host(&flag_value(&args,"--bind")?,&flag_value(&args,"--cert")?,&flag_value(&args,"--key")?,args.iter().any(|x|x=="--drop-first-shard"),args.iter().any(|x|x=="--allow-input"),args.iter().any(|x|x=="--drop-burst"),optional_budget(&args)?,gamepad_path).await;}

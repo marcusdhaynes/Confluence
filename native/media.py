@@ -137,6 +137,13 @@ def serve(args):
     native_cmd = [args.native,'--host','--bind',args.bind,'--cert',args.cert,'--key',args.key,'--frame-budget-ms',str(args.frame_budget_ms)]
     if args.recover:
         native_cmd.append('--recover')
+    if args.audio:
+        if not args.recover or args.allow_input or not args.allow_audio_capture:
+            raise ValueError('Audio requires view-only --recover and explicit --allow-audio-capture')
+        from audio import load_opus,audio_command
+        audio_lib=load_opus(args.opus_library)
+        audio_cmd=audio_command(args.audio_source,args.audio_device)
+        native_cmd.append('--audio')
     if args.allow_input:
         if platform.system()!='Windows' or args.source!='screen' or not args.allow_screen_capture:
             raise ValueError('Remote input requires a Windows screen host and explicit capture consent')
@@ -162,6 +169,11 @@ def serve(args):
     diagnostics.start()
     capture = None
     worker = None
+    audio_capture=None
+    write_lock=threading.Lock()
+    def send_audio(body):
+        with write_lock:
+            host.stdin.write(struct.pack('>I',0x80000000|len(body))+body);host.stdin.flush()
     def start_capture(p):
         process = subprocess.Popen(command_for(p), stdout=subprocess.PIPE, bufsize=0)
         pending = queue.Queue(maxsize=1)
@@ -194,7 +206,11 @@ def serve(args):
         process.stdout.close()
     try:
         capture, worker, latest, finished, failure = start_capture(profile)
+        if args.audio:
+            from audio import Capture
+            audio_capture=Capture(audio_lib,audio_cmd,args.audio_bitrate*1000,send_audio)
         while host.poll() is None:
+            if audio_capture is not None and audio_capture.error:raise audio_capture.error
             desired = quality.current() if quality is not None else profile
             if desired != profile:
                 # Preserve the authenticated QUIC connection and control stream.
@@ -211,9 +227,10 @@ def serve(args):
                 if finished.is_set(): break
                 continue
             if pacer.admit():
-                write_frame(host.stdin, frame)
+                with write_lock:write_frame(host.stdin, frame)
         if failure:
             raise failure[0]
+        if audio_capture is not None:audio_capture.close();audio_capture=None
         if host.poll() is None:
             host.stdin.close()
             return host.wait(timeout=10)
@@ -223,6 +240,7 @@ def serve(args):
     finally:
         if capture is not None: stop(capture)
         if host.poll() is None: stop(host)
+        if audio_capture is not None:audio_capture.close()
         if host.stdin and not host.stdin.closed: host.stdin.close()
         if worker is not None: worker.join(timeout=2)
         if capture is not None and worker is not None and not worker.is_alive(): capture.stdout.close()
@@ -239,6 +257,11 @@ def view(args):
     cmd=[args.native,'--view','--address',args.address,'--trust-cert',args.trust_cert]
     if args.recover:
         cmd.append('--recover')
+    if args.audio:
+        if not args.recover or args.control:raise ValueError('Audio currently requires view-only --recover')
+        from audio import load_opus
+        audio_lib=load_opus(args.opus_library)
+        cmd.append('--audio')
     if args.gamepad is not None and (not args.control or platform.system()!='Windows'):
         raise ValueError('--gamepad requires a Windows viewer with --control')
     if args.extended_input and not args.control:
@@ -257,7 +280,7 @@ def view(args):
             return recover_control(attempt)
         return attempt()
     native=subprocess.Popen(cmd,stdout=subprocess.PIPE,env=env,bufsize=0)
-    return play_stream(native)
+    return play_stream(native, audio_lib if args.audio else None, args.audio_volume)
 
 def recover_control(attempt, clock=time.monotonic, sleep=time.sleep):
     """Each attempt owns a new process, decoder, window and input queue."""
@@ -278,14 +301,23 @@ def recover_control(attempt, clock=time.monotonic, sleep=time.sleep):
         delay = min(2,delay*2)
 
 
-def play_stream(native):
+def play_stream(native, audio_lib=None, volume=100):
     player = None
+    audio_player=None
     fmt = None
     try:
         while True:
             first = native.stdout.read(1)
             if not first: break
             size, = struct.unpack('>I', first + read_exact(native.stdout, 3))
+            if size & 0x80000000:
+                size &= 0x7fffffff
+                if audio_lib is None or not 8<size<=1000:raise ValueError('Invalid native audio size')
+                if audio_player is None:
+                    from audio import Playback
+                    audio_player=Playback(audio_lib,volume)
+                if audio_player.error:raise audio_player.error
+                audio_player.push(read_exact(native.stdout,size));continue
             if not 0 < size <= MAX_FRAME: raise ValueError('Invalid native frame size')
             frame = read_exact(native.stdout, size)
             current = codec_format(frame)
@@ -304,6 +336,7 @@ def play_stream(native):
         return 0 if player is not None and player.poll() == 0 else 1
     finally:
         stop(native)
+        if audio_player is not None:audio_player.close()
         if player is not None:
             if player.stdin and not player.stdin.closed:
                 try: player.stdin.close()
@@ -325,6 +358,13 @@ def main():
     parser.add_argument('--allow-screen-capture', action='store_true')
     parser.add_argument('--allow-input', action='store_true', help='Explicitly allow the paired viewer to control this Windows screen host')
     parser.add_argument('--recover', action='store_true', help='Opt-in recovery with a 30-second reconnect window; enable on both endpoints')
+    parser.add_argument('--audio', action='store_true', help='Opt-in Opus audio on view-only recoverable sessions')
+    parser.add_argument('--allow-audio-capture', action='store_true')
+    parser.add_argument('--audio-source', choices=['synthetic','system'], default='synthetic')
+    parser.add_argument('--audio-device', help='Explicit system monitor/loopback capture device')
+    parser.add_argument('--opus-library', help='Absolute trusted local libopus path')
+    parser.add_argument('--audio-bitrate', type=int, choices=range(24,129), default=64)
+    parser.add_argument('--audio-volume', type=int, choices=range(101), default=100)
     parser.add_argument('--gamepad-dll', help='Trusted local virtual Xbox controller client DLL; requires host input consent')
     parser.add_argument('--gamepad', type=int, choices=range(4), help='Experimental Windows XInput controller slot (0–3)')
     parser.add_argument('--extended-input', action='store_true', help='Negotiate relative mouse and wheel input on an updated host')

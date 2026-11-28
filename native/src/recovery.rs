@@ -1,4 +1,5 @@
 //! Opt-in bounded recovery. Capture survives a network outage.
+use crate::audio;
 use super::{authenticate_host,authenticate_viewer,feedback,load_certs,load_key,queue_before,AbortInput};
 use anyhow::{ensure,Context,Result};
 use bytes::Bytes;
@@ -22,28 +23,34 @@ fn transport()->Arc<TransportConfig>{
 
 #[derive(Clone)]
 enum Capture{Waiting,Frame(Bytes),End,Error(String)}
-fn capture_pipe()->watch::Receiver<Capture>{
+fn capture_pipe(audio_enabled:bool)->(watch::Receiver<Capture>,watch::Receiver<Option<Bytes>>){
     let (tx,rx)=watch::channel(Capture::Waiting);
+    let (audio_tx,audio_rx)=watch::channel(None);
     std::thread::spawn(move||{
         let mut input=std::io::stdin().lock();
         loop{
-            let next=(||->Result<Option<Bytes>>{
+            let next=(||->Result<Option<(bool,Bytes)>>{
                 let mut header=[0u8;4];
                 if input.read(&mut header[..1])?==0{return Ok(None);}
                 input.read_exact(&mut header[1..])?;
-                let size=u32::from_be_bytes(header) as usize;
-                ensure!(size>0&&size<=MAX_FRAME,"invalid capture frame size");
+                let word=u32::from_be_bytes(header);
+                let is_audio=word&audio::FLAG!=0;
+                let size=(word&!audio::FLAG) as usize;
+                ensure!(size>0&&size<=if is_audio{audio::MAX_BODY}else{MAX_FRAME},"invalid capture frame size");
+                ensure!(!is_audio||audio_enabled,"audio not authorized");
                 let mut frame=vec![0;size];input.read_exact(&mut frame)?;
-                Ok(Some(Bytes::from(frame)))
+                if is_audio{ensure!(audio::valid(&frame),"invalid audio packet");}
+                Ok(Some((is_audio,Bytes::from(frame))))
             })();
             match next{
-                Ok(Some(frame))=>{if tx.send(Capture::Frame(frame)).is_err(){return;}},
+                Ok(Some((false,frame)))=>{if tx.send(Capture::Frame(frame)).is_err(){return;}},
+                Ok(Some((true,frame)))=>{if audio_tx.send(Some(frame)).is_err(){return;}},
                 Ok(None)=>{let _=tx.send(Capture::End);return;},
                 Err(e)=>{let _=tx.send(Capture::Error(e.to_string()));return;},
             }
         }
     });
-    rx
+    (rx,audio_rx)
 }
 async fn capture_ended(rx:&mut watch::Receiver<Capture>)->Result<()>{
     let state=rx.wait_for(|s|matches!(s,Capture::End|Capture::Error(_))).await?;
@@ -101,7 +108,7 @@ async fn send_session(c:&Connection,rx:&mut watch::Receiver<Capture>,budget:Dura
     }
 }
 
-pub async fn host(bind:&str,cert:&str,key:&str,budget_ms:u64,allow_input:bool,gamepad_path:Option<String>)->Result<()>{
+pub async fn host(bind:&str,cert:&str,key:&str,budget_ms:u64,allow_input:bool,gamepad_path:Option<String>,audio_enabled:bool)->Result<()>{
     ensure!(!allow_input||super::input::supported(),"recoverable remote input is supported only on Windows hosts");
     if allow_input{eprintln!("WARNING: remote control authorized for authenticated reconnects until host stops");}
     let mut cfg=ServerConfig::with_single_cert(load_certs(cert)?,load_key(key)?)?;
@@ -111,7 +118,7 @@ pub async fn host(bind:&str,cert:&str,key:&str,budget_ms:u64,allow_input:bool,ga
     let token=secret.iter().map(|b|format!("{b:02x}")).collect::<String>();
     eprintln!("LISTENING {}",endpoint.local_addr()?);
     eprintln!("CERTIFICATE {cert}");eprintln!("PAIRING TOKEN {token}");
-    let mut rx=capture_pipe();
+    let (mut rx,audio_rx)=capture_pipe(audio_enabled);
     let mut end_rx=rx.clone();
     let mut deadline=Clock::now()+Duration::from_secs(60);
     let mut paired=false;
@@ -129,7 +136,22 @@ pub async fn host(bind:&str,cert:&str,key:&str,budget_ms:u64,allow_input:bool,ga
         // Join the cancelled input task before accepting another connection.
         // Dropping its Held state releases any keys/buttons from this session.
         let input_task=tokio::spawn(super::input::host(c.clone(),allow_input,gamepad_path.clone()));
+        let audio_task=if audio_enabled{
+            let conn=c.clone();let mut a=audio_rx.clone();
+            Some(tokio::spawn(async move{
+                a.borrow_and_update(); // never replay a packet from before pairing
+                while a.changed().await.is_ok(){
+                    let body=a.borrow_and_update().clone();
+                    if let Some(body)=body{
+                        if let Ok(wire)=audio::encode(&body){
+                            if queue_before(&conn,wire,Clock::now()+Duration::from_millis(10)).await.is_err(){break;}
+                        }
+                    }
+                }
+            }))
+        }else{None};
         let outcome=send_session(&c,&mut rx,Duration::from_millis(budget_ms)).await;
+        if let Some(t)=audio_task{t.abort();let _=t.await;}
         input_task.abort();
         let _=input_task.await;
         match outcome?{
@@ -152,7 +174,7 @@ async fn connect(endpoint:&Endpoint,address:SocketAddr,token:&[u8],deadline:Cloc
     }
 }
 
-pub async fn viewer(address:&str,cert:&str,control:bool,extended:bool,controller:bool)->Result<()>{
+pub async fn viewer(address:&str,cert:&str,control:bool,extended:bool,controller:bool,audio_enabled:bool)->Result<()>{
     let mut roots=rustls::RootCertStore::empty();
     for c in load_certs(cert)?{roots.add(c)?;}
     let mut cfg=ClientConfig::with_root_certificates(Arc::new(roots))?;
@@ -185,6 +207,13 @@ pub async fn viewer(address:&str,cert:&str,control:bool,extended:bool,controller
                 Ok(Err(ConnectionError::ApplicationClosed(close))) if close.reason.as_ref()==b"host stopped"=>return Ok(()),
                 _=>break
             };
+            if let Some(body)=audio::decode(&datagram){
+                if audio_enabled{
+                    output.write_all(&(audio::FLAG|body.len() as u32).to_be_bytes()).await?;
+                    output.write_all(body).await?;output.flush().await?;
+                }
+                continue;
+            }
             let Ok(packet)=Packet::decode(&datagram)else{continue};
             let id=packet.frame;
             if let Ok(Some(frame))=assembler.push(packet,start.elapsed().as_millis() as u64){
