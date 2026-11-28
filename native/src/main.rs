@@ -1,4 +1,5 @@
-//! Real QUIC loopback diagnostic. No capture, remote input or public listener.
+//! Native QUIC transport; remote input is explicitly opt-in.
+mod input;
 use anyhow::{ensure, Context, Result};
 use bytes::Bytes;
 use confluence_engine::packet::{fragment, Assembler, Packet};
@@ -57,7 +58,8 @@ async fn authenticate_viewer(c:&quinn::Connection,token:&[u8])->Result<()>{
  let response=timeout(Duration::from_secs(10),recv.read_to_end(32)).await.context("host authentication timed out")??;
  ensure!(response==b"OK/1","host rejected pairing token");Ok(())
 }
-async fn remote_host(bind:&str,cert_path:&str,key_path:&str,drop_first:bool)->Result<()>{
+async fn remote_host(bind:&str,cert_path:&str,key_path:&str,drop_first:bool,allow_input:bool)->Result<()>{
+ ensure!(!allow_input||input::supported(),"remote input is currently supported only on Windows hosts");
  let certs=load_certs(cert_path)?;let key=load_key(key_path)?;
  let config=ServerConfig::with_single_cert(certs,key)?;
  let address:SocketAddr=bind.parse().context("invalid --bind address")?;
@@ -69,6 +71,7 @@ async fn remote_host(bind:&str,cert_path:&str,key_path:&str,drop_first:bool)->Re
  let connection=timeout(Duration::from_secs(60),incoming).await.context("connection timed out")??;
  if let Err(error)=authenticate_host(&connection,token_hex.as_bytes()).await{connection.close(1u32.into(),b"pairing rejected");return Err(error);}
  eprintln!("CONNECTED {}",connection.remote_address());
+ let input_task=tokio::spawn(input::host(connection.clone(),allow_input));
  let max=connection.max_datagram_size().context("QUIC datagrams unavailable")?;
  let mut input=tokio::io::stdin();let mut frame_id=1u64;
  loop{
@@ -86,9 +89,9 @@ async fn remote_host(bind:&str,cert_path:&str,key_path:&str,drop_first:bool)->Re
   }
   frame_id=frame_id.checked_add(1).context("frame sequence exhausted")?;
  }
- connection.close(0u32.into(),b"host stopped");endpoint.wait_idle().await;Ok(())
+ connection.close(0u32.into(),b"host stopped");input_task.abort();let _=input_task.await;endpoint.wait_idle().await;Ok(())
 }
-async fn remote_view(address:&str,cert_path:&str)->Result<()>{
+async fn remote_view(address:&str,cert_path:&str,control:bool)->Result<()>{
  let certs=load_certs(cert_path)?;let mut roots=rustls::RootCertStore::empty();
  for cert in certs{roots.add(cert)?;}
  let config=ClientConfig::with_root_certificates(Arc::new(roots))?;
@@ -99,6 +102,7 @@ async fn remote_view(address:&str,cert_path:&str)->Result<()>{
  let token=std::env::var("CONFLUENCE_TOKEN").context("set CONFLUENCE_TOKEN to the host pairing token")?;
  authenticate_viewer(&connection,token.as_bytes()).await?;
  eprintln!("CONNECTED securely to {}",connection.remote_address());
+ let input_task=if control{let c=connection.clone();Some(tokio::spawn(async move{if let Err(e)=input::viewer(c).await{eprintln!("INPUT DENIED: {e}");}}))}else{None};
  let mut assembler=Assembler::new(250);let start=Instant::now();let mut output=tokio::io::stdout();
  loop{
   let datagram=match connection.read_datagram().await{Ok(d)=>d,Err(_)=>break};
@@ -111,7 +115,7 @@ async fn remote_view(address:&str,cert_path:&str)->Result<()>{
    Err(error)=>eprintln!("Discarded malformed frame packet: {error:?}"),
   }
  }
- connection.close(0u32.into(),b"viewer stopped");endpoint.wait_idle().await;Ok(())
+ connection.close(0u32.into(),b"viewer stopped");if let Some(t)=input_task{t.abort();let _=t.await;}endpoint.wait_idle().await;Ok(())
 }
 fn flag_value(args:&[String],name:&str)->Result<String>{
  let i=args.iter().position(|x|x==name).with_context(||format!("missing {name}"))?;
@@ -191,8 +195,8 @@ async fn probe()->Result<()>{
 async fn main()->Result<()>{
  let args=std::env::args().skip(1).collect::<Vec<_>>();
  if args.iter().any(|x|x=="--generate-identity"){return generate_identity(&flag_value(&args,"--cert")?,&flag_value(&args,"--key")?);}
- if args.iter().any(|x|x=="--host"){return remote_host(&flag_value(&args,"--bind")?,&flag_value(&args,"--cert")?,&flag_value(&args,"--key")?,args.iter().any(|x|x=="--drop-first-shard")).await;}
- if args.iter().any(|x|x=="--view"){return remote_view(&flag_value(&args,"--address")?,&flag_value(&args,"--trust-cert")?).await;}
+ if args.iter().any(|x|x=="--host"){return remote_host(&flag_value(&args,"--bind")?,&flag_value(&args,"--cert")?,&flag_value(&args,"--key")?,args.iter().any(|x|x=="--drop-first-shard"),args.iter().any(|x|x=="--allow-input")).await;}
+ if args.iter().any(|x|x=="--view"){return remote_view(&flag_value(&args,"--address")?,&flag_value(&args,"--trust-cert")?,args.iter().any(|x|x=="--control")).await;}
  if args.iter().any(|x|x=="--media"){return media_session().await;}
  timeout(Duration::from_secs(15),probe()).await.context("diagnostic timed out")??;Ok(())
 }

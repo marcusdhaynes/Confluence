@@ -124,6 +124,11 @@ def serve(args):
     print(f'Encoder selected: {encoder}', file=sys.stderr, flush=True)
     cmd = encoder_command(base, encoder, args.bitrate)
     native_cmd = [args.native,'--host','--bind',args.bind,'--cert',args.cert,'--key',args.key]
+    if args.allow_input:
+        if platform.system()!='Windows' or args.source!='screen' or not args.allow_screen_capture:
+            raise ValueError('Remote input requires a Windows screen host and explicit capture consent')
+        print('WARNING: the paired viewer may control your desktop. Stop the host to revoke.',file=sys.stderr,flush=True)
+        native_cmd.append('--allow-input')
     host = subprocess.Popen(native_cmd, stdin=subprocess.PIPE)
     capture = None
     worker = None
@@ -179,8 +184,17 @@ def view(args):
         raise ValueError('ffplay is required for the live viewer')
     env = os.environ.copy()
     env['CONFLUENCE_TOKEN'] = args.token or env.get('CONFLUENCE_TOKEN') or getpass.getpass('Host pairing token: ')
-    native = subprocess.Popen([args.native,'--view','--address',args.address,'--trust-cert',args.trust_cert],
-                              stdout=subprocess.PIPE, env=env, bufsize=0)
+    cmd=[args.native,'--view','--address',args.address,'--trust-cert',args.trust_cert]
+    if args.control:
+        import tkinter
+        from control import run_panel
+        native=subprocess.Popen(cmd+['--control'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env,bufsize=0)
+        try:return run_panel(native,play_stream)
+        finally:stop(native)
+    native=subprocess.Popen(cmd,stdout=subprocess.PIPE,env=env,bufsize=0)
+    return play_stream(native)
+
+def play_stream(native):
     player = None
     fmt = None
     try:
@@ -225,6 +239,8 @@ def main():
     parser.add_argument('--token', help='Host pairing token; keep it private')
     parser.add_argument('--source', choices=['synthetic', 'screen'], default='synthetic')
     parser.add_argument('--allow-screen-capture', action='store_true')
+    parser.add_argument('--allow-input', action='store_true', help='Explicitly allow the paired viewer to control this Windows screen host')
+    parser.add_argument('--control', action='store_true', help='Open a focused input panel; the host must authorize input')
     parser.add_argument('--device')
     parser.add_argument('--encoder', choices=ENCODER_CHOICES, default='auto', help='Live host codec; auto tests GPU encoders then falls back')
     parser.add_argument('--bitrate', type=int, default=3000, help='H.264 bitrate target in kbps')
