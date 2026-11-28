@@ -306,8 +306,10 @@ def view(args):
         from audio import load_opus
         audio_lib=load_opus(args.opus_library)
         cmd.append('--audio')
-    if args.gamepad is not None and (not args.control or platform.system()!='Windows'):
-        raise ValueError('--gamepad requires a Windows viewer with --control')
+    if args.gamepad is not None and (not args.control or platform.system() not in ('Windows','Linux')):
+        raise ValueError('--gamepad requires Windows/Linux viewer with --control')
+    if args.gamepad is not None and platform.system()=='Linux' and args.renderer=='legacy':raise ValueError('Linux gamepad requires SDL renderer')
+    if args.handheld_controls and (platform.system()!='Linux' or args.gamepad is None or not args.control or args.renderer=='legacy'):raise ValueError('Handheld controls require Linux SDL gamepad mode')
     if args.extended_input and not args.control:
         raise ValueError('--extended-input requires --control')
     if args.control:
@@ -327,9 +329,9 @@ def view(args):
                         timeline=Timeline();audio_player=TimedPlayback(audio_lib,args.audio_volume,timeline)
                     else:audio_player=Playback(audio_lib,args.audio_volume,gate_video=True)
                 if args.renderer!='legacy':
-                    try:return run_gpu(native,args.recover,args.extended_input or args.gamepad is not None,args.gamepad,accelerated=args.renderer!='software',fullscreen=args.fullscreen,hwdec='no' if args.renderer=='software' else args.hwdec,audio_player=audio_player,timeline=timeline)
+                    try:return run_gpu(native,args.recover,args.extended_input or args.gamepad is not None,args.gamepad,accelerated=args.renderer!='software',fullscreen=args.fullscreen,hwdec='no' if args.renderer=='software' else args.hwdec,audio_player=audio_player,timeline=timeline,handheld=args.handheld_controls)
                     except DisplayUnavailable:
-                        if args.av_sync:raise
+                        if args.av_sync or args.handheld_controls or (args.gamepad is not None and platform.system()=='Linux'):raise
                         print('SDL display unavailable; falling back to focused Tk control panel',file=sys.stderr,flush=True)
                 return run_panel(native, recover=args.recover, extended=args.extended_input or args.gamepad is not None, controller_index=args.gamepad,audio_player=audio_player)
             finally:
@@ -457,7 +459,8 @@ def main():
     parser.add_argument('--audio-bitrate', type=int, choices=range(24,129), default=64)
     parser.add_argument('--audio-volume', type=int, choices=range(101), default=100)
     parser.add_argument('--gamepad-dll', help='Trusted local virtual Xbox controller client DLL; requires host input consent')
-    parser.add_argument('--gamepad', type=int, choices=range(4), help='Experimental Windows XInput controller slot (0–3)')
+    parser.add_argument('--gamepad', type=int, choices=range(4), help='Controller slot (0–3): Windows XInput or Linux SDL')
+    parser.add_argument('--handheld-controls',action='store_true',help='Linux SDL: reserve Back to arm/release, Start+Back to disconnect')
     parser.add_argument('--extended-input', action='store_true', help='Negotiate relative mouse and wheel input on an updated host')
     parser.add_argument('--control', action='store_true', help='Open a focused input panel; the host must authorize input')
     parser.add_argument('--device')

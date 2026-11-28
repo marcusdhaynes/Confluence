@@ -146,7 +146,8 @@ def build(o,mode,system=None,which=shutil.which):
             if o.fullscreen:cmd+=['--fullscreen']
             if o.extended:cmd+=['--extended-input']
             if o.gamepad!='Off':
-                if system!='Windows' or o.gamepad not in ('0','1','2','3'):raise ValueError('Controller requires Windows and slot 0–3.')
+                if system not in ('Windows','Linux') or o.gamepad not in ('0','1','2','3'):raise ValueError('Controller requires Windows/Linux and slot 0–3.')
+                if system=='Linux' and o.renderer=='legacy':raise ValueError('Linux controllers require SDL display.')
                 cmd+=['--gamepad',o.gamepad]
         else:
             if o.gamepad!='Off' or o.extended:raise ValueError('Controller and relative mouse require control mode.')
@@ -636,6 +637,13 @@ def entry():
             ctypes.windll.kernel32.SetDllDirectoryW(None)
     if len(sys.argv)>1 and sys.argv[1]=='--media-worker':
         sys.argv.pop(1);media.main()
+    elif sys.argv[1:]==['--handheld']:
+        if not sys.platform.startswith('linux'):raise SystemExit('Handheld launcher requires Linux')
+        from handheld import run
+        run(DEFAULT_NATIVE,build,Options,Session,certificate)
+    elif sys.argv[1:]==['--handheld-self-test']:
+        from handheld import self_test
+        self_test()
     elif sys.argv[1:]==['--self-test']:package_self_test()
     elif sys.argv[1:]==['--version']:print('Confluence 0.1.0-alpha')
     elif len(sys.argv)>1:raise SystemExit('Unsupported launcher argument')

@@ -1,0 +1,22 @@
+Confluence Handheld preview (SteamOS/Linux x86-64)
+Extract the complete portable folder to your home directory. Do not run only
+the executable without its bundled files. FFmpeg, FFplay, libopus and mpv
+are external runtime prerequisites; install through an appropriate trusted
+SteamOS-compatible method. Do not disable SteamOS read-only protection just
+to install this preview.
+
+Desktop Mode: python3 steam-deck-install.py --bundle /path/to/Confluence
+Add Confluence Handheld as a Non-Steam Game in Steam; alternatively browse
+to the Confluence executable and set launch options to --handheld.
+Use a standard Steam Input gamepad layout. Launch in Gaming Mode.
+D-pad / A / B navigate; Steam+X opens keyboard for endpoint, local DER paths
+and token. Independently check host SHA-256 and select Connect again.
+Select View only or explicitly request keyboard/mouse/controller. Controller
+requires the approved Windows host with a compatible virtual Xbox driver.
+During controller streaming: Back (View) arms/releases remote controller;
+hold Start then press Back to disconnect. Back is reserved locally.
+F12 disconnects in handheld control mode. Esc releases remote input.
+Steam overlay can also stop the non-Steam game.
+No physical Steam Deck, Gamescope, GPU, suspend/resume or driver validation
+yet. Linux SDL dummy display, controller initialization and frozen package
+tests are automated. No public Steam release or verified Steam Deck badge.

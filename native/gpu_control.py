@@ -63,7 +63,7 @@ class TextureDisplay:
         if self.window:self.window.destroy();self.window=None
         self.pg.display.quit()
 
-def run(native,recover,extended,controller_index,accelerated=True,fullscreen=False,hwdec='auto-safe',audio_player=None,timeline=None):
+def run(native,recover,extended,controller_index,accelerated=True,fullscreen=False,hwdec='auto-safe',audio_player=None,timeline=None,handheld=False):
     # Startup failure is safe to fall back from: no stream or input consumed yet.
     try:display=TextureDisplay(accelerated,fullscreen)
     except Exception as e:raise DisplayUnavailable('SDL accelerated display unavailable') from e
@@ -75,10 +75,12 @@ def run(native,recover,extended,controller_index,accelerated=True,fullscreen=Fal
     keys={};buttons=0;pointer=None;rect=None
     granted=False;armed=False;relative=False;manual=False;unsafe=False;failed=False;displayed=False
     dx=dy=0;last_frame=0.;last_heartbeat=0.;last_pad=0.;pad_reader=pad_gate=None
+    pad_generation=-1;back_down=False;back_ready=False
     try:
         if controller_index is not None:
-            from gamepad import XInput,FocusGate
-            pad_reader=XInput(controller_index);pad_gate=FocusGate()
+            from gamepad import XInput,SDLController,FocusGate
+            import platform
+            pad_reader=SDLController(controller_index,local_back=handheld) if platform.system()=='Linux' else XInput(controller_index);pad_gate=FocusGate()
     except Exception:
         display.close();raise
     def notice(value):
@@ -94,7 +96,8 @@ def run(native,recover,extended,controller_index,accelerated=True,fullscreen=Fal
             queue_input(impulse(keys.values(),buttons,(dx,dy)),critical or bool(dx or dy));dx=dy=0
         else:queue_input(snapshot(keys.values() if armed else (),buttons if armed else 0,pointer if armed else None),critical)
     def release():
-        nonlocal armed,relative,buttons,pointer,dx,dy
+        nonlocal armed,relative,buttons,pointer,dx,dy,back_ready
+        back_ready=False
         armed=False;relative=False;keys.clear();buttons=0;pointer=None;dx=dy=0
         pg.event.set_grab(False);pg.mouse.set_visible(True)
         publish(True)
@@ -158,6 +161,9 @@ def run(native,recover,extended,controller_index,accelerated=True,fullscreen=Fal
                     release();continue
                 if kind in (pg.WINDOWRESIZED,pg.WINDOWSIZECHANGED):
                     release();rect=display.redraw();continue
+                if handheld and kind in (pg.KEYDOWN,pg.KEYUP) and event.key==pg.K_F12:
+                    if kind==pg.KEYDOWN:manual=True;done.set();break
+                    continue
                 if kind==pg.KEYUP and event.key in (pg.K_F9,pg.K_F10,pg.K_F11):continue
                 if kind in (pg.KEYDOWN,pg.KEYUP) and event.key==pg.K_ESCAPE:
                     if kind==pg.KEYDOWN:release()
@@ -204,9 +210,28 @@ def run(native,recover,extended,controller_index,accelerated=True,fullscreen=Fal
             if now-last_heartbeat>=.033:
                 if granted and not pg.key.get_focused() and armed:release()
                 publish();last_heartbeat=now
-            if pad_gate and granted and now-last_pad>=.033:
-                report=pad_gate.sample(pad_reader.poll() if armed and pad_gate.armed and pg.key.get_focused() else None)
-                queue_input(report.encode(),True);last_pad=now
+            if pad_gate and now-last_pad>=.033:
+                focused=bool(pg.key.get_focused())
+                raw=pad_reader.poll() if focused else None
+                generation=getattr(pad_reader,'generation',0)
+                if generation!=pad_generation or raw is None:
+                    if pad_gate.armed or armed and handheld:release()
+                    pad_generation=generation;back_ready=False;back_down=False
+                if handheld and raw is not None and focused:
+                    back=pad_reader.buttons.get('BACK',False)
+                    if not back:back_ready=True
+                    if back and not back_down and back_ready:
+                        back_ready=False
+                        if pad_reader.buttons.get('START',False):
+                            manual=True;done.set();break
+                        if pad_gate.armed:release()
+                        elif granted and displayed and now-last_frame<=1:
+                            release();armed=True;pad_gate.arm()
+                    back_down=back
+                if granted:
+                    report=pad_gate.sample(raw if armed and pad_gate.armed and focused and now-last_frame<=1 else None)
+                    queue_input(report.encode(),True)
+                last_pad=now
             time.sleep(.004)
     except Exception:
         failed=True
@@ -220,6 +245,7 @@ def run(native,recover,extended,controller_index,accelerated=True,fullscreen=Fal
         try:native.wait(timeout=3)
         except Exception:native.kill();native.wait()
         for t in threads:t.join(timeout=1)
+        if pad_reader is not None and hasattr(pad_reader,'close'):pad_reader.close()
         display.close()
     if manual:return ('closed',displayed) if recover else 0
     if unsafe or failed:return ('failed',displayed) if recover else 1

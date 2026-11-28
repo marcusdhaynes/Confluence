@@ -85,3 +85,55 @@ class FocusGate:
             if neutralized(report):self.ready=True
             return Report()
         return report
+
+
+# SDL's standard mapping is used rather than raw Linux device indices/evdev.
+# No background event permission or direct device access is requested.
+def sdl_report(buttons,axes,local_back=False):
+    mapping={'DPAD_UP':1,'DPAD_DOWN':2,'DPAD_LEFT':4,'DPAD_RIGHT':8,'START':16,
+             'BACK':32,'LEFTSTICK':64,'RIGHTSTICK':128,'LEFTSHOULDER':256,
+             'RIGHTSHOULDER':512,'A':4096,'B':8192,'X':16384,'Y':32768}
+    mask=sum(bit for name,bit in mapping.items() if buttons.get(name) and not (local_back and name=='BACK'))
+    def stick(name,invert=False):
+        x=max(-32768,min(32767,int(axes.get(name,0))))
+        if invert:x=max(-32768,min(32767,-x))
+        return 0 if abs(x)<5898 else x
+    def trigger(name):
+        x=max(0,min(32768,int(axes.get(name,0))))
+        return 0 if x<3932 else round(x*255/32768)
+    return Report(mask,trigger('TRIGGERLEFT'),trigger('TRIGGERRIGHT'),
+                  stick('LEFTX'),stick('LEFTY',True),stick('RIGHTX'),stick('RIGHTY',True))
+
+class SDLController:
+    BUTTONS=('DPAD_UP','DPAD_DOWN','DPAD_LEFT','DPAD_RIGHT','START','BACK','LEFTSTICK',
+             'RIGHTSTICK','LEFTSHOULDER','RIGHTSHOULDER','A','B','X','Y')
+    AXES=('LEFTX','LEFTY','RIGHTX','RIGHTY','TRIGGERLEFT','TRIGGERRIGHT')
+    def __init__(self,index=0,local_back=False):
+        if index not in range(4):raise ValueError('Controller slot must be 0–3')
+        import pygame as pg
+        from pygame._sdl2 import controller
+        controller.init()
+        self.pg=pg;self.api=controller;self.index=index;self.local_back=local_back
+        self.device=None;self.generation=0;self.last_open=0.;self.buttons={}
+    def poll(self):
+        import time
+        try:
+            if self.device is not None and not self.device.attached():self.close()
+            if self.device is None:
+                now=time.monotonic()
+                if now-self.last_open<.5:return None
+                self.last_open=now
+                slots=[i for i in range(self.api.get_count()) if self.api.is_controller(i)]
+                if self.index>=len(slots):return None
+                self.device=self.api.Controller(slots[self.index]);self.generation+=1
+            self.buttons={b:bool(self.device.get_button(getattr(self.pg,'CONTROLLER_BUTTON_'+b))) for b in self.BUTTONS}
+            axes={a:self.device.get_axis(getattr(self.pg,'CONTROLLER_AXIS_'+a)) for a in self.AXES}
+            return sdl_report(self.buttons,axes,self.local_back)
+        except Exception:
+            self.close();return None
+    def close(self):
+        if self.device is not None:
+            try:self.device.quit()
+            except Exception:pass
+            self.device=None;self.generation+=1
+        self.buttons={}
