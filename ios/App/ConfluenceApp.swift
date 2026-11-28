@@ -153,7 +153,7 @@ enum Native {
         do { identity = mutual ? try DeviceIdentity.load() : (Data(),Data()) }
         catch { status="Device identity unavailable";return }
         let s=Session(control:control);session=s;connected=true;frame=nil;controlGranted=false;armed=false
-        s.publish={ [weak self,weak s] frame in guard let self,let s,self.session===s,!s.isStopped() else { return }; self.frame=frame;if frame.image != nil{s.input.presented()} }
+        s.publish={ [weak self,weak s] frame in guard let self,let s,self.session===s,!s.isStopped() else { return }; self.frame=frame;self.armed=s.input.isArmed;if frame.image != nil{s.input.presented()} }
         s.report={ [weak self,weak s] message in guard let self,let s,self.session===s else { return };self.status=message;if message=="Reconnecting" { self.frame=nil;self.armed=false;self.controlGranted=false } }
         s.onControl={ [weak self,weak s] granted in guard let self,let s,self.session===s else{return};self.controlGranted=granted;self.armed=false }
         DispatchQueue.global(qos:.userInitiated).async { [weak self] in
@@ -164,7 +164,7 @@ enum Native {
     }
     func stop() { session?.stop();frame=nil;armed=false;if connected {status="Disconnecting…"} }
     func presented(){session?.input.presented()}
-    func arm(){if armed{release()}else{armed=session?.input.arm() ?? false}}
+    func arm(){if session?.input.isArmed == true{release()}else{armed=session?.input.arm() ?? false}}
     func release(){session?.input.release();armed=false}
     func move(_ point:CGPoint,view:CGSize){guard armed,let frame else{return};session?.input.move(TouchState.map(point,view:view,video:frame.size))}
     func up(){session?.input.up()}

@@ -25,7 +25,7 @@ enum AVC {
     static func sample(_ data:Data)->(CMSampleBuffer,CGSize)? {
         guard data.count<=2048000 else{return nil}
         let nals=units(data)
-        guard nals.first?.first.map({$0&31})==9,
+        guard ((nals.first?.first ?? 0)&31)==9,
               let sps=nals.first(where:{($0.first ?? 0)&31==7}),
               let pps=nals.first(where:{($0.first ?? 0)&31==8}),
               sps.count<=4096,pps.count<=4096,
@@ -33,7 +33,7 @@ enum AVC {
               !nals.contains(where:{(1...4).contains(($0.first ?? 0)&31)}) else{return nil}
         var description:CMFormatDescription?
         let status=sps.withUnsafeBytes { a in pps.withUnsafeBytes { b in
-            let pointers=[a.bindMemory(to:UInt8.self).baseAddress!,b.bindMemory(to:UInt8.self).baseAddress!]
+            let pointers:[UnsafePointer<UInt8>]=[a.bindMemory(to:UInt8.self).baseAddress!,b.bindMemory(to:UInt8.self).baseAddress!]
             let sizes=[sps.count,pps.count]
             return pointers.withUnsafeBufferPointer { p in sizes.withUnsafeBufferPointer { s in
                 CMVideoFormatDescriptionCreateFromH264ParameterSets(allocator:kCFAllocatorDefault,parameterSetCount:2,parameterSetPointers:p.baseAddress!,parameterSetSizes:s.baseAddress!,nalUnitHeaderLength:4,formatDescriptionOut:&description)

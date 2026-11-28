@@ -6,6 +6,7 @@ final class TouchState {
     private var point:(UInt16,UInt16)?
     private var critical=[[UInt8]]()
     private var freshAt:TimeInterval=0,lastSent:TimeInterval=0
+    var isArmed:Bool{lock.lock();defer{lock.unlock()};return armed}
     var failed:Bool{lock.lock();defer{lock.unlock()};return unsafe}
     func grant(_ value:Bool){lock.lock();defer{lock.unlock()};granted=value;armed=false;down=false;point=nil;critical.removeAll();freshAt=0}
     func presented(){lock.lock();freshAt=ProcessInfo.processInfo.systemUptime;lock.unlock()}
