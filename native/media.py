@@ -269,8 +269,6 @@ def view(args):
         from render import choose
         renderer=choose(args.renderer)
         if args.audio and not shutil.which('ffplay'):raise ValueError('ffplay is required for audio output')
-    elif args.hwdec!='auto-safe':
-        raise ValueError('Control viewer currently CPU-decodes video; hardware decoder options require view-only mode')
     elif args.renderer=='legacy' and args.fullscreen:
         raise ValueError('Fullscreen requires SDL control display')
     env = os.environ.copy()
@@ -301,7 +299,7 @@ def view(args):
             watch_view_stop(args,native)
             try:
                 if args.renderer!='legacy':
-                    try:return run_gpu(native,args.recover,args.extended_input or args.gamepad is not None,args.gamepad,accelerated=args.renderer!='software',fullscreen=args.fullscreen)
+                    try:return run_gpu(native,args.recover,args.extended_input or args.gamepad is not None,args.gamepad,accelerated=args.renderer!='software',fullscreen=args.fullscreen,hwdec='no' if args.renderer=='software' else args.hwdec)
                     except DisplayUnavailable:
                         print('SDL display unavailable; falling back to focused Tk control panel',file=sys.stderr,flush=True)
                 return run_panel(native, recover=args.recover, extended=args.extended_input or args.gamepad is not None, controller_index=args.gamepad)
@@ -398,7 +396,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     from render import RENDERERS,HWDEC
     parser.add_argument('--renderer',choices=RENDERERS,default='auto',help='View-only output: mpv GPU, mpv software decoding, or legacy ffplay')
-    parser.add_argument('--hwdec',choices=HWDEC,default='auto-safe',help='Requested mpv hardware decoder; software fallback enabled')
+    parser.add_argument('--hwdec',choices=HWDEC,default='auto-safe',help='Requested hardware decoder; runtime probe and software fallback in SDL control mode')
     parser.add_argument('--fullscreen',action='store_true',help='Start the view-only player fullscreen')
     parser.add_argument('--stop-file',help='Private launcher stop-request file; no remote control of this path')
     parser.add_argument('--probe', action='store_true')

@@ -28,10 +28,13 @@ def ppm_frames(stream,max_width=MAX_WIDTH,max_height=MAX_HEIGHT):
         if stream.readline(16)!=b'255\n': raise ValueError('Unsupported PPM format')
         yield w,h,read_exact(stream,w*h*3)
 
-def decode_command(fmt,max_width=MAX_WIDTH,max_height=MAX_HEIGHT):
+def decode_command(fmt,max_width=MAX_WIDTH,max_height=MAX_HEIGHT,backend='no',verbose=False):
     if fmt not in ('h264','mjpeg'): raise ValueError('Unsupported video format')
-    return ['ffmpeg','-nostdin','-hide_banner','-loglevel','error','-threads','1',
-            '-flags','low_delay','-probesize','32','-analyzeduration','0','-f',fmt,'-i','pipe:0',
+    if backend not in ('no','d3d11va','dxva2','cuda','qsv','vaapi','videotoolbox','vulkan'):raise ValueError('Unsupported decoder backend')
+    if not 1<=max_width<=1920 or not 1<=max_height<=1080:raise ValueError('Invalid decoder dimensions')
+    hardware=[] if backend=='no' else ['-hwaccel',backend]
+    return ['ffmpeg','-nostdin','-hide_banner','-loglevel','verbose' if verbose else 'error','-threads','1',
+            '-flags','low_delay','-probesize','32','-analyzeduration','0',*hardware,'-f',fmt,'-i','pipe:0',
             '-an','-vf',f'scale={max_width}:{max_height}:force_original_aspect_ratio=decrease',
             '-c:v','ppm','-threads','1','-flush_packets','1','-f','image2pipe','pipe:1']
 

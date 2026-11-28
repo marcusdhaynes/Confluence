@@ -29,3 +29,5 @@ Native same-account LAN/private VPN invitations now integrate temporary endpoint
 Integrated operator-configured relay adapters, direct-first automatic fallback and alternate-route recovery for mutually authenticated native view-only sessions are implemented; automated tests pending. Managed relay allocation, public Internet security review, NAT traversal, TCP fallback and remote-control relay support remain outstanding.
 
 Integrated SDL accelerated control viewer with CPU-decoded bounded 1080p RGB texture presentation, explicit focused input, relative mouse, controller arming and software/Tk fallback implemented. Physical GPU/input testing and hardware decoding/zero-copy remain pending.
+
+Control viewer now has bounded latest-only decode queues, runtime H.264 hardware decoder probing and CPU failover; GPU surface presentation remains copy-back RGB rather than zero-copy. CI and physical hardware verification pending.

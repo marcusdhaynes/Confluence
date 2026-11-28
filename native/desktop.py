@@ -135,8 +135,9 @@ def build(o,mode,system=None,which=shutil.which):
             if vc==vk:raise ValueError('Viewer certificate and private key must differ.')
             cmd+=['--viewer-cert',vc,'--viewer-key',vk]
         if o.control:
-            if o.renderer not in RENDERERS or o.hwdec!='auto-safe':raise ValueError('Control display supports CPU decoding with GPU/software presentation.')
-            cmd+=['--control','--renderer',o.renderer]
+            if o.renderer not in RENDERERS or o.hwdec not in HWDEC:raise ValueError('Invalid control renderer or decoder.')
+            if o.renderer=='legacy' and o.fullscreen:raise ValueError('Fullscreen requires SDL control display.')
+            cmd+=['--control','--renderer',o.renderer,'--hwdec',o.hwdec]
             if o.fullscreen:cmd+=['--fullscreen']
             if o.extended:cmd+=['--extended-input']
             if o.gamepad!='Off':
@@ -278,8 +279,8 @@ def main():
     field(join,5,'Relative mouse / wheel','extended',False,boolean=True)
     field(join,6,'Controller slot','gamepad','Off',('Off','0','1','2','3'))
     field(join,7,'Recovery','v_recover',True,boolean=True)
-    field(join,8,'Video renderer (view only)','renderer','auto',RENDERERS)
-    field(join,9,'Hardware decoder (view only)','hwdec','auto-safe',HWDEC)
+    field(join,8,'Video renderer','renderer','auto',RENDERERS)
+    field(join,9,'Hardware decoder','hwdec','auto-safe',HWDEC)
     field(join,10,'Fullscreen','fullscreen',False,boolean=True)
     settings=panel('Settings')
     field(settings,0,'Native executable','native',str(default),browse=True)

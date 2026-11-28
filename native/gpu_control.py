@@ -8,7 +8,8 @@ import queue
 import threading
 import time
 from control import InputQueue,snapshot,impulse,key_code
-from viewer import stream,map_pointer
+from viewer import map_pointer
+from decode_pipeline import stream
 
 class DisplayUnavailable(RuntimeError):pass
 
@@ -62,7 +63,7 @@ class TextureDisplay:
         if self.window:self.window.destroy();self.window=None
         self.pg.display.quit()
 
-def run(native,recover,extended,controller_index,accelerated=True,fullscreen=False):
+def run(native,recover,extended,controller_index,accelerated=True,fullscreen=False,hwdec='auto-safe'):
     # Startup failure is safe to fall back from: no stream or input consumed yet.
     try:display=TextureDisplay(accelerated,fullscreen)
     except Exception as e:raise DisplayUnavailable('SDL accelerated display unavailable') from e
@@ -115,7 +116,7 @@ def run(native,recover,extended,controller_index,accelerated=True,fullscreen=Fal
                 try:latest.get_nowait()
                 except queue.Empty:pass
                 latest.put_nowait(data)
-        try:stream(native,frame,done,max_width=1920,max_height=1080)
+        try:stream(native,frame,done,request=hwdec,max_width=1920,max_height=1080,on_backend=lambda mode:notice('decoder:'+mode))
         except Exception:notice('decoder-failed')
         finally:done.set()
     threads=[threading.Thread(target=fn,daemon=True) for fn in (write,stderr,receive)]
@@ -129,6 +130,8 @@ def run(native,recover,extended,controller_index,accelerated=True,fullscreen=Fal
                 except queue.Empty:break
                 if event=='INPUT GRANTED':granted=True;display.window.title=title+' | Click video to arm; F9 mouse; F10 controller; Esc release'
                 elif event.startswith('INPUT DENIED'):release();granted=False;display.window.title=title+' | View only'
+                elif event.startswith('decoder:'):
+                    release();display.window.title=title+' | Decode: '+event.split(':',1)[1]+' | Click video to arm'
                 elif event in ('writer-failed','decoder-failed'):failed=True;done.set()
             if done.is_set():break
             try:frame=latest.get_nowait()
@@ -144,6 +147,7 @@ def run(native,recover,extended,controller_index,accelerated=True,fullscreen=Fal
                     release();continue
                 if kind in (pg.WINDOWRESIZED,pg.WINDOWSIZECHANGED):
                     release();rect=display.redraw();continue
+                if kind==pg.KEYUP and event.key in (pg.K_F9,pg.K_F10,pg.K_F11):continue
                 if kind in (pg.KEYDOWN,pg.KEYUP) and event.key==pg.K_ESCAPE:
                     if kind==pg.KEYDOWN:release()
                     continue
