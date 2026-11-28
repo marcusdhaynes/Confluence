@@ -266,6 +266,51 @@ def main():
     ttk.Label(settings,text='Account and device registry open in the browser; native account signaling is not integrated.').grid(row=7,column=0,columnspan=3,sticky='w',pady=8)
     ttk.Button(settings,text='Open Account and Browser Client',command=lambda:webbrowser.open(BROWSER)).grid(row=8,column=0,columnspan=3,sticky='w')
     ttk.Label(settings,text='Self-hosted relay: run relay.py adapters separately, then connect using the local viewer address.').grid(row=9,column=0,columnspan=3,sticky='w',pady=8)
+    updates=panel('Updates')
+    update_status=tk.StringVar(value='Unsigned preview updates require explicit approval.')
+    update_events=queue.Queue();update_busy=False;candidate=None;staged=None;last_check=0
+    ttk.Label(updates,textvariable=update_status,wraplength=620).grid(row=0,column=0,columnspan=3,sticky='w',pady=8)
+    field(updates,1,'Check hourly while open','auto_update_check',False,boolean=True)
+    ttk.Label(updates,text='Downloads are verified against GitHub SHA-256 checksums. They are not publisher-signed. The previous application is retained. Updates never run during a session.',wraplength=620).grid(row=2,column=0,columnspan=3,sticky='w',pady=8)
+    def update_work(kind,fn):
+        nonlocal update_busy
+        if update_busy or session.active() or identity_busy:return
+        update_busy=True;update_status.set('Checking…' if kind=='check' else 'Downloading and testing preview…')
+        def worker():
+            try:update_events.put((kind,fn(),None))
+            except Exception as e:update_events.put((kind,None,str(e)))
+        threading.Thread(target=worker,daemon=True).start()
+    def check_updates():
+        nonlocal last_check
+        if not FROZEN:return
+        last_check=time.monotonic()
+        from update import check
+        update_work('check',lambda:check(APP_DIR))
+    def install_update():
+        if not candidate or not FROZEN or session.active() or update_busy:return
+        if not messagebox.askyesno('Unsigned preview','Download and execute the self-test of '+candidate['tag']+'? GitHub checksums verify integrity, not publisher identity. Continue only if you trust this repository.',parent=root):return
+        folder=filedialog.askdirectory(parent=root,title='Choose a folder for the new separate preview')
+        if not folder:return
+        from update import stage_release
+        release=dict(candidate)
+        update_work('stage',lambda:stage_release(release,folder,sys.executable))
+    def launch_build(path):
+        if session.active() or update_busy or identity_busy or not path:return
+        if not messagebox.askyesno('Switch preview','Launch this application?\n'+str(path)+'\nThe current version remains installed.',parent=root):return
+        try:subprocess.Popen([str(path)],cwd=path.parent);root.destroy()
+        except OSError as e:messagebox.showerror('Launch failed',str(e),parent=root)
+    def rollback():
+        from update import previous_build
+        try:
+            path=previous_build(APP_DIR)
+            if path:launch_build(path)
+            else:messagebox.showinfo('Rollback','No previous build link. You can reopen the previous application manually.',parent=root)
+        except Exception as e:messagebox.showerror('Rollback',str(e),parent=root)
+    check_button=ttk.Button(updates,text='Check for Preview Updates',command=check_updates);check_button.grid(row=3,column=0,sticky='w',pady=4)
+    install_button=ttk.Button(updates,text='Download and Stage',command=install_update);install_button.grid(row=3,column=1,sticky='w',pady=4)
+    launch_button=ttk.Button(updates,text='Launch Staged Preview',command=lambda:launch_build(staged));launch_button.grid(row=4,column=0,sticky='w',pady=4)
+    rollback_button=ttk.Button(updates,text='Open Previous Version',command=rollback);rollback_button.grid(row=4,column=1,sticky='w',pady=4)
+    ttk.Button(updates,text='Release Downloads',command=lambda:webbrowser.open('https://github.com/marcusdhaynes/Confluence/releases')).grid(row=5,column=0,sticky='w',pady=4)
     diagnostics=panel('Diagnostics')
     log=tk.Text(diagnostics,height=16,bg='#101a26',fg='#c4e1ef',wrap='word',state='disabled');log.grid(row=0,column=0,columnspan=3,sticky='nsew')
     diagnostics.rowconfigure(0,weight=1)
@@ -317,11 +362,19 @@ def main():
     token_button=ttk.Button(footer,text='Copy Host Token',command=copy_token);token_button.pack(side='right',padx=5)
     def close():
         nonlocal closing
+        if update_busy:messagebox.showinfo('Preview update','Finish the update operation before closing.',parent=root);return
         if identity_busy:messagebox.showinfo('Identity creation','Finish identity generation before closing.',parent=root);return
         closing=True;session.request_stop()
         if not session.active():root.destroy()
     def tick():
-        nonlocal identity_busy
+        nonlocal identity_busy,update_busy,candidate,staged
+        try:
+            kind,value,error=update_events.get_nowait();update_busy=False
+            if error:update_status.set('Update failed: '+error)
+            elif kind=='check':candidate=value;update_status.set('Update available: '+value['tag'] if value else 'No newer compatible preview found.')
+            else:staged=value;candidate=None;update_status.set('Preview staged and self-test passed. Launch when ready; old version preserved.')
+        except queue.Empty:pass
+        if FROZEN and get('auto_update_check') and not session.active() and not update_busy and not identity_busy and time.monotonic()-last_check>=3600:check_updates()
         while True:
             try:line=session.messages.get_nowait();append(line)
             except queue.Empty:break
@@ -337,7 +390,11 @@ def main():
             code,forced=result;host_token.set('');status.set('Session ended'+(' · forced shutdown; verify host input released' if forced else ' · code '+str(code)))
             append(status.get())
         active=session.active()
-        for button in (host_button,viewer_button,make_identity):button.configure(state='disabled' if active or identity_busy or closing else 'normal')
+        for button in (host_button,viewer_button,make_identity):button.configure(state='disabled' if active or identity_busy or update_busy or closing else 'normal')
+        available=FROZEN and not active and not update_busy and not identity_busy and not closing
+        for button in (check_button,rollback_button):button.configure(state='normal' if available else 'disabled')
+        install_button.configure(state='normal' if available and candidate else 'disabled')
+        launch_button.configure(state='normal' if available and staged else 'disabled')
         stop_button.configure(state='normal' if active and session.stop_at is None else 'disabled')
         token_button.configure(state='normal' if active and host_token.get() else 'disabled')
         if active and session.stop_at is not None:status.set('Stopping session…')

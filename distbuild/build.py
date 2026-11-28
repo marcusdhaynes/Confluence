@@ -1,6 +1,7 @@
 """Build and validate platform-native portable Confluence preview packages."""
 import argparse
 import hashlib
+import json
 import os
 import pathlib
 import platform
@@ -50,14 +51,21 @@ def main():
     if OUT.exists():raise RuntimeError('release-out must be new; refusing to overwrite')
     OUT.mkdir()
     run('cargo','build','--release','--manifest-path',ROOT/'native'/'Cargo.toml',timeout=900)
-    run(sys.executable,'-m','PyInstaller','--noconfirm','--clean','--onedir','--console',
+    mode=['--windowed','--osx-bundle-identifier','com.somniel.confluence.preview'] if system=='Darwin' else ['--console']
+    run(sys.executable,'-m','PyInstaller','--noconfirm','--clean','--onedir',*mode,
         '--name','Confluence','--distpath',DIST,'--workpath',ROOT/'build'/'freeze',
         '--specpath',ROOT/'build',ROOT/'native'/'desktop.py',timeout=900)
     bundle=DIST/'Confluence';suffix='.exe' if system=='Windows' else ''
+    if system=='Darwin':bundle=DIST/'Confluence.app'/'Contents'/'MacOS'
     native='confluence-native-probe'+suffix
     shutil.copy2(ROOT/'native'/'target'/'release'/native,bundle/native)
     shutil.copy2(ROOT/'distbuild'/'PREVIEW.txt',bundle/'README.txt')
     write_text(bundle/'VERSION',VERSION+'\n')
+    commit=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip()
+    write_text(bundle/'BUILD.json',json.dumps({'tag':'preview-'+commit[:12],'commit':commit,'version':VERSION})+'\n')
+    if system=='Darwin':
+        run('codesign','--force','--deep','--sign','-',DIST/'Confluence.app',timeout=90)
+        run('codesign','--verify','--deep','--strict',DIST/'Confluence.app',timeout=90)
     # Test the actual frozen app, not the source interpreter.
     run(bundle/('Confluence'+suffix),'--self-test',timeout=100,cwd=bundle)
     tag={'Windows':'windows','Linux':'linux','Darwin':'macos'}[system]+'-'+machine
@@ -84,14 +92,11 @@ def main():
             run('dpkg-deb','--info',OUT/(base+'.deb'))
     else:
         stage=ROOT/'build'/'macos-stage';stage.mkdir(parents=True,exist_ok=True)
-        app=stage/'Confluence.app';contents=app/'Contents';mac=contents/'MacOS'
-        shutil.copytree(bundle,mac,symlinks=True)
-        with (contents/'Info.plist').open('wb') as stream:
-            plistlib.dump({'CFBundleName':'Confluence','CFBundleDisplayName':'Confluence Preview',
-                           'CFBundleIdentifier':'com.somniel.confluence.preview','CFBundleExecutable':'Confluence',
-                           'CFBundlePackageType':'APPL','CFBundleShortVersionString':'0.1.0',
-                           'CFBundleVersion':'1','NSHighResolutionCapable':True},stream)
+        app=stage/'Confluence.app'
+        shutil.copytree(DIST/'Confluence.app',app,symlinks=True)
+        mac=app/'Contents'/'MacOS'
         run(mac/'Confluence','--self-test',timeout=100,cwd=mac)
+        run('codesign','--verify','--deep','--strict',app,timeout=90)
         archive_tar(app,OUT/(base+'-portable.tar.gz'))
         if a.installer:
             os.symlink('/Applications',stage/'Applications')

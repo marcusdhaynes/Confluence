@@ -15,6 +15,8 @@ Only use trusted LAN/VPN or the explicitly configured experimental relay.
 Do not expose the native host port to the public Internet. Host screen/audio/
 remote-control consent is explicit. Do not share private keys or pairing tokens.
 No unattended access, automatic native NAT discovery or signed updater yet.
+Preview Updates can check and stage a separate release with explicit approval;
+SHA-256 checksums do not authenticate the publisher. Previous version is retained.
 
 This build is not signed/notarized for production distribution. The release
 workflow checks bundled runtime and host start/stop, not real GPU, controller,

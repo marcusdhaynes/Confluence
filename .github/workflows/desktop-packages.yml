@@ -59,6 +59,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
       - run: python -m pip install -r distbuild/requirements.txt
+      - run: python -m unittest discover -s native -p test_update.py -v
       - run: cargo test --manifest-path native/Cargo.toml
       - run: python distbuild/build.py --expected-arch ${{ matrix.arch }} --installer
       - uses: actions/upload-artifact@v4
