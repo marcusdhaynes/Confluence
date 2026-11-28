@@ -1,0 +1,96 @@
+name: Desktop preview packages
+on:
+  push:
+    branches: [main]
+    paths: ['native/**', 'distbuild/**', '.github/workflows/desktop-packages.yml', 'engine/**', 'Cargo.toml']
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish an unsigned preview prerelease after all package checks pass
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: confluence-packages-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            arch: x64
+            platform: windows
+          - os: ubuntu-22.04
+            arch: x64
+            platform: linux
+          - os: macos-15
+            arch: arm64
+            platform: macos
+          - os: macos-15-intel
+            arch: x64
+            platform: macos
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Linux build prerequisites
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg python3-tk libopus0
+      - name: macOS media prerequisites
+        if: runner.os == 'macOS'
+        run: brew install ffmpeg
+      - name: Windows media and installer prerequisites
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install ffmpeg -y --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:Path = "C:\ProgramData\chocolatey\bin;$env:Path"
+          "C:\ProgramData\chocolatey\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - run: python -m pip install -r distbuild/requirements.txt
+      - run: cargo test --manifest-path native/Cargo.toml
+      - run: python distbuild/build.py --expected-arch ${{ matrix.arch }} --installer
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Confluence-${{ matrix.platform }}-${{ matrix.arch }}
+          path: release-out/*
+          if-no-files-found: error
+  publish-preview:
+    needs: package
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish == true)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Confluence-*
+          path: packages
+          merge-multiple: true
+      - name: Publish checked preview archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cd packages
+          test "$(find . -maxdepth 1 -type f | wc -l)" -eq 8
+          sha256sum Confluence-* > SHA256SUMS.txt
+          tag="preview-${GITHUB_SHA:0:12}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Existing release; refusing to overwrite."
+            exit 1
+          fi
+          gh release create "$tag" --target "$GITHUB_SHA" --draft --prerelease --title "Confluence desktop preview ${GITHUB_SHA:0:12}" --notes "Experimental unsigned desktop preview. All four packaging jobs passed runtime smoke checks. External FFmpeg/mpv/Opus and optional controller drivers are required. No production security, device, WAN, or latency certification. SHA256SUMS.txt provides integrity checks, not publisher authentication." Confluence-* SHA256SUMS.txt
+          gh release edit "$tag" --draft=false --prerelease --latest=false

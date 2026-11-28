@@ -9,3 +9,7 @@ __pycache__/
 
 *.der
 *.h264
+
+/dist/
+/build/
+/release-out/

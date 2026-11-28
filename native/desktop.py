@@ -19,6 +19,14 @@ from codec import ENCODER_CHOICES
 from render import RENDERERS,HWDEC
 
 ROOT=pathlib.Path(__file__).resolve().parent
+FROZEN=bool(getattr(sys,'frozen',False))
+APP_DIR=pathlib.Path(sys.executable).resolve().parent if FROZEN else ROOT
+NATIVE_NAME='confluence-native-probe.exe' if os.name=='nt' else 'confluence-native-probe'
+DEFAULT_NATIVE=APP_DIR/NATIVE_NAME if FROZEN else ROOT/'target'/'release'/NATIVE_NAME
+
+def media_command(args):
+    prefix=[sys.executable,'--media-worker'] if FROZEN else [sys.executable,str(ROOT/'media.py')]
+    return [*prefix,*args]
 BROWSER='https://marcusdhaynes.github.io/Confluence/'
 TOKEN=re.compile(r'^[0-9a-fA-F]{64}$')
 PROFILES={'Bad Internet':(320,20,750),'Balanced':(640,30,2500),'Gaming':(1280,60,6000),'High Quality':(1920,60,12000)}
@@ -154,7 +162,7 @@ class Session:
         env=os.environ.copy();env.pop('CONFLUENCE_TOKEN',None);env.update(extra_env);env['PYTHONUNBUFFERED']='1'
         flags={'creationflags':subprocess.CREATE_NEW_PROCESS_GROUP} if os.name=='nt' else {'start_new_session':True}
         try:
-            self.proc=subprocess.Popen([sys.executable,str(ROOT/'media.py'),*args,'--stop-file',str(pathlib.Path(self.temp.name)/'stop')],
+            self.proc=subprocess.Popen(media_command([*args,'--stop-file',str(pathlib.Path(self.temp.name)/'stop')]),
                   stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,env=env,bufsize=0,**flags)
         except Exception:
             self.temp.cleanup();self.temp=None;raise
@@ -207,7 +215,7 @@ def main():
     session=Session();closing=False;identity_busy=False;identity_results=queue.Queue()
     host_token=tk.StringVar();status=tk.StringVar(value='Ready · no session active')
     notebook=ttk.Notebook(root);notebook.pack(fill='both',expand=True,padx=16,pady=8)
-    default=ROOT/'target'/'release'/('confluence-native-probe.exe' if os.name=='nt' else 'confluence-native-probe')
+    default=DEFAULT_NATIVE
     vars={}
     def panel(name):
         p=ttk.Frame(notebook,padding=14);notebook.add(p,text=name);p.columnconfigure(1,weight=1);return p
@@ -337,4 +345,57 @@ def main():
         root.after(100,tick)
     root.protocol('WM_DELETE_WINDOW',close);tick();root.mainloop()
 
-if __name__=='__main__':main()
+def package_self_test():
+    import tkinter
+    # Validate bundled Tcl without depending on a display server.
+    assert tkinter.Tcl().eval('expr {2+2}')=='4'
+    native=existing(str(DEFAULT_NATIVE),'Bundled native transport')
+    subprocess.run(media_command(['--help']),check=True,capture_output=True,timeout=15)
+    with tempfile.TemporaryDirectory(prefix='confluence-package-test-') as td:
+        cert=pathlib.Path(td)/'cert.der';key=pathlib.Path(td)/'key.der'
+        subprocess.run([native,'--generate-identity','--cert',str(cert),'--key',str(key)],check=True,capture_output=True,timeout=15)
+        session=Session()
+        try:
+            session.start(['--serve','--native',native,'--bind','127.0.0.1:0','--cert',str(cert),'--key',str(key),'--source','synthetic','--encoder','mjpeg','--fps','20','--width','320','--recover'],{})
+            deadline=time.monotonic()+20
+            while time.monotonic()<deadline:
+                if session.take_token():break
+                if session.poll() is not None:raise RuntimeError('Packaged host exited during startup')
+                time.sleep(.1)
+            else:raise RuntimeError('Packaged host startup timed out')
+            session.request_stop();deadline=time.monotonic()+20
+            while time.monotonic()<deadline:
+                result=session.poll()
+                if result is not None:
+                    if result!=(0,False):raise RuntimeError('Packaged host did not shut down gracefully')
+                    break
+                time.sleep(.1)
+            else:raise RuntimeError('Packaged host shutdown timed out')
+        finally:
+            session.request_stop()
+            deadline=time.monotonic()+24
+            while session.active() and time.monotonic()<deadline:session.poll();time.sleep(.1)
+    print('PASS: packaged Tcl, media worker, native identity and host start/stop')
+
+def entry():
+    # PyInstaller's process-local library search path must not leak into system
+    # FFmpeg/mpv/native processes. Import bundled Tk/media modules first.
+    import media
+    import tkinter
+    if FROZEN:
+        if sys.platform.startswith('linux'):
+            original=os.environ.get('LD_LIBRARY_PATH_ORIG')
+            if original is None:os.environ.pop('LD_LIBRARY_PATH',None)
+            else:os.environ['LD_LIBRARY_PATH']=original
+        elif os.name=='nt':
+            import ctypes
+            ctypes.windll.kernel32.SetDllDirectoryW(None)
+    if len(sys.argv)>1 and sys.argv[1]=='--media-worker':
+        sys.argv.pop(1);media.main()
+    elif sys.argv[1:]==['--self-test']:package_self_test()
+    elif sys.argv[1:]==['--version']:print('Confluence 0.1.0-alpha')
+    elif len(sys.argv)>1:raise SystemExit('Unsupported launcher argument')
+    else:main()
+
+if __name__=='__main__':entry()
+

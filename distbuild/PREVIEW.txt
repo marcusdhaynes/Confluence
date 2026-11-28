@@ -1,0 +1,22 @@
+Confluence 0.1.0-alpha — EXPERIMENTAL PREVIEW
+
+Keep the entire extracted portable folder together. Windows: run Confluence.exe.
+Linux: run ./Confluence. macOS: open Confluence.app (unsigned preview; normal
+macOS security policy applies). No separate Python or Rust installation needed.
+
+Media dependencies are NOT bundled in this preview. Install trusted FFmpeg
+(and FFplay for audio/legacy output) and optionally mpv, on PATH. Opus audio
+requires local libopus; Windows additionally requires an explicit trusted DLL.
+macOS Finder may not inherit shell PATH: start the app from a terminal if
+Homebrew media tools are not found. Controller emulation is optional and
+requires a compatible driver/client installed by the operator.
+
+Only use trusted LAN/VPN or the explicitly configured experimental relay.
+Do not expose the native host port to the public Internet. Host screen/audio/
+remote-control consent is explicit. Do not share private keys or pairing tokens.
+No unattended access, automatic native NAT discovery or signed updater yet.
+
+This build is not signed/notarized for production distribution. The release
+workflow checks bundled runtime and host start/stop, not real GPU, controller,
+screen capture or WAN latency. Report bugs at:
+https://github.com/marcusdhaynes/Confluence/issues
