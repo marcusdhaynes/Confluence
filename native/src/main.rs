@@ -4,7 +4,7 @@ struct AbortInput(tokio::task::JoinHandle<()>);
 impl Drop for AbortInput {fn drop(&mut self){self.0.abort();}}
 use anyhow::{ensure, Context, Result};
 use bytes::Bytes;
-use confluence_engine::packet::{fragment, Assembler, Packet};
+use confluence_engine::packet::{fragment, fragment_resilient, Assembler, Packet};
 use quinn::{ClientConfig, Endpoint, ServerConfig};
 use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
 use std::{net::{Ipv4Addr,SocketAddr},sync::Arc,time::{Duration,Instant}};
@@ -60,7 +60,7 @@ async fn authenticate_viewer(c:&quinn::Connection,token:&[u8])->Result<()>{
  let response=timeout(Duration::from_secs(10),recv.read_to_end(32)).await.context("host authentication timed out")??;
  ensure!(response==b"OK/1","host rejected pairing token");Ok(())
 }
-async fn remote_host(bind:&str,cert_path:&str,key_path:&str,drop_first:bool,allow_input:bool)->Result<()>{
+async fn remote_host(bind:&str,cert_path:&str,key_path:&str,drop_first:bool,allow_input:bool,drop_burst:bool)->Result<()>{
  ensure!(!allow_input||input::supported(),"remote input is currently supported only on Windows hosts");
  let certs=load_certs(cert_path)?;let key=load_key(key_path)?;
  let config=ServerConfig::with_single_cert(certs,key)?;
@@ -82,9 +82,10 @@ async fn remote_host(bind:&str,cert_path:&str,key_path:&str,drop_first:bool,allo
   let size=u32::from_be_bytes(prefix) as usize;
   ensure!(size>0&&size<=confluence_engine::packet::MAX_FRAME,"invalid frame size");
   let mut frame=vec![0u8;size];input.read_exact(&mut frame).await?;
-  let packets=fragment(frame_id,&frame,true).map_err(|e|anyhow::anyhow!("packetization: {e:?}"))?;
+  let packets=fragment_resilient(frame_id,&frame).map_err(|e|anyhow::anyhow!("packetization: {e:?}"))?;
   for packet in packets{
    if drop_first&&packet.index==0{continue;}
+   if drop_burst&&packet.index<4&&frame.len()>=32_000{continue;}
    let encoded=packet.encode().map_err(|e|anyhow::anyhow!("packet encoding: {e:?}"))?;
    ensure!(encoded.len()<=max,"path MTU does not support configured datagram shard size");
    connection.send_datagram(Bytes::from(encoded))?;
@@ -197,7 +198,7 @@ async fn probe()->Result<()>{
 async fn main()->Result<()>{
  let args=std::env::args().skip(1).collect::<Vec<_>>();
  if args.iter().any(|x|x=="--generate-identity"){return generate_identity(&flag_value(&args,"--cert")?,&flag_value(&args,"--key")?);}
- if args.iter().any(|x|x=="--host"){return remote_host(&flag_value(&args,"--bind")?,&flag_value(&args,"--cert")?,&flag_value(&args,"--key")?,args.iter().any(|x|x=="--drop-first-shard"),args.iter().any(|x|x=="--allow-input")).await;}
+ if args.iter().any(|x|x=="--host"){return remote_host(&flag_value(&args,"--bind")?,&flag_value(&args,"--cert")?,&flag_value(&args,"--key")?,args.iter().any(|x|x=="--drop-first-shard"),args.iter().any(|x|x=="--allow-input"),args.iter().any(|x|x=="--drop-burst")).await;}
  if args.iter().any(|x|x=="--view"){return remote_view(&flag_value(&args,"--address")?,&flag_value(&args,"--trust-cert")?,args.iter().any(|x|x=="--control")).await;}
  if args.iter().any(|x|x=="--media"){return media_session().await;}
  timeout(Duration::from_secs(15),probe()).await.context("diagnostic timed out")??;Ok(())

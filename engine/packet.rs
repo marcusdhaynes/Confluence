@@ -1,4 +1,4 @@
-//! Bounded, versioned frame datagrams with single-erasure XOR parity.
+//! Bounded, versioned frame datagrams with legacy XOR parity and interleaved group parity.
 //! The caller must deliver authenticated packets and expire incomplete frames.
 pub const SHARD: usize = 1000;
 pub const MAX_SHARDS: usize = 2048;
@@ -11,11 +11,14 @@ pub enum PacketError { Size, Header, Conflict, Expired }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Packet { pub frame: u64, pub total: usize, pub index: usize, pub payload: Vec<u8> }
 
+const GROUP_SIZE:usize=8;
 fn count(total: usize) -> usize { total.div_ceil(SHARD) }
+fn groups(n:usize)->usize{n.div_ceil(GROUP_SIZE)}
+fn parity_groups(n:usize)->usize{if n>GROUP_SIZE{groups(n)}else{0}}
 impl Packet {
     fn valid(&self) -> bool {
-        self.total > 0 && self.total <= MAX_FRAME && self.index <= count(self.total) &&
-        self.payload.len() == if self.index == count(self.total) { SHARD } else { (self.total - self.index * SHARD).min(SHARD) }
+        self.total > 0 && self.total <= MAX_FRAME && self.index <= count(self.total)+parity_groups(count(self.total)) &&
+        self.payload.len() == if self.index >= count(self.total) { SHARD } else { (self.total - self.index * SHARD).min(SHARD) }
     }
     pub fn encode(&self) -> Result<Vec<u8>, PacketError> {
         if !self.valid() { return Err(PacketError::Size); }
@@ -51,11 +54,73 @@ pub fn fragment(frame:u64, bytes:&[u8], parity:bool)->Result<Vec<Packet>,PacketE
     if parity {out.push(Packet{frame,total:bytes.len(),index:count(bytes.len()),payload:xor});}
     Ok(out)
 }
-struct Pending { frame:u64,total:usize,first_ms:u64,parts:Vec<Option<Vec<u8>>>,parity:Option<Vec<u8>> }
-/// Holds one frame only. Newer frames supersede older incomplete frames.
-/// For independently decodable units only; inter-frame decoder recovery is a separate layer.
-pub struct Assembler { pending:Option<Pending>, retired:Option<u64>, deadline_ms:u64 }
-impl Assembler {
+/// Keep legacy global parity, and add one XOR shard for each interleaved
+/// group of at most eight data shards. Adjacent data packets belong to different
+/// groups. Two losses in a single group may remain unrecoverable.
+pub fn fragment_resilient(frame:u64,bytes:&[u8])->Result<Vec<Packet>,PacketError>{
+    let mut out=fragment(frame,bytes,true)?;
+    let n=count(bytes.len());let g=parity_groups(n);
+    if g==0{return Ok(out);}
+    let mut parity=vec![vec![0u8;SHARD];g];
+    for (i,part) in bytes.chunks(SHARD).enumerate(){
+        for (a,b) in parity[i%g].iter_mut().zip(part){*a^=*b;}
+    }
+    for (i,payload) in parity.into_iter().enumerate(){
+        out.push(Packet{frame,total:bytes.len(),index:n+1+i,payload});
+    }
+    Ok(out)
+}
+struct Pending {
+    frame:u64,total:usize,first_ms:u64,parts:Vec<Option<Vec<u8>>>,
+    parity:Option<Vec<u8>>,group_parity:Vec<Option<Vec<u8>>>,
+    missing:usize,group_missing:Vec<usize>
+}
+impl Pending{
+    fn new(frame:u64,total:usize,first_ms:u64)->Self{
+        let n=count(total);let g=groups(n);
+        let mut missing=vec![0;g];
+        for i in 0..n{missing[i%g]+=1;}
+        Self{frame,total,first_ms,parts:vec![None;n],parity:None,
+            group_parity:vec![None;parity_groups(n)],missing:n,group_missing:missing}
+    }
+    fn store(&mut self,i:usize,data:Vec<u8>){
+        let g=i%self.group_missing.len();
+        self.parts[i]=Some(data);self.missing-=1;self.group_missing[g]-=1;
+    }
+    fn repair_group(&mut self,g:usize){
+        if self.group_missing[g]!=1{return;}
+        let Some(parity)=self.group_parity.get(g).and_then(|v|v.as_ref())else{return;};
+        let mut restored=parity.clone();
+        let mut missing=None;
+        for i in (g..self.parts.len()).step_by(self.group_missing.len()){
+            match &self.parts[i]{
+                Some(part)=>for (a,b) in restored.iter_mut().zip(part){*a^=*b;},
+                None=>missing=Some(i),
+            }
+        }
+        if let Some(i)=missing{
+            restored.truncate((self.total-i*SHARD).min(SHARD));self.store(i,restored);
+        }
+    }
+    fn repair_global(&mut self){
+        if self.missing!=1{return;}
+        let Some(parity)=&self.parity else{return;};
+        let mut restored=parity.clone();
+        let mut missing=None;
+        for (i,part) in self.parts.iter().enumerate(){
+            match part{
+                Some(part)=>for (a,b) in restored.iter_mut().zip(part){*a^=*b;},
+                None=>missing=Some(i),
+            }
+        }
+        if let Some(i)=missing{
+            restored.truncate((self.total-i*SHARD).min(SHARD));self.store(i,restored);
+        }
+    }
+}
+/// Holds one frame only; newer frames supersede incomplete older frames.
+pub struct Assembler{pending:Option<Pending>,retired:Option<u64>,deadline_ms:u64}
+impl Assembler{
     pub fn new(deadline_ms:u64)->Self{Self{pending:None,retired:None,deadline_ms:deadline_ms.max(1)}}
     pub fn expire(&mut self,now_ms:u64){
         if self.pending.as_ref().is_some_and(|p|now_ms.saturating_sub(p.first_ms)>=self.deadline_ms){
@@ -66,26 +131,36 @@ impl Assembler {
         if !packet.valid(){return Err(PacketError::Size);}
         self.expire(now_ms);
         if self.retired.is_some_and(|f|packet.frame<=f){return Err(PacketError::Expired);}
-        if let Some(p)=&self.pending {
+        if let Some(p)=&self.pending{
             if packet.frame<p.frame{return Err(PacketError::Expired);}
             if packet.frame>p.frame{self.retired=Some(p.frame);self.pending=None;}
         }
-        let p=self.pending.get_or_insert_with(||Pending{frame:packet.frame,total:packet.total,first_ms:now_ms,parts:vec![None;count(packet.total)],parity:None});
+        let p=self.pending.get_or_insert_with(||Pending::new(packet.frame,packet.total,now_ms));
         if p.total!=packet.total{return Err(PacketError::Conflict);}
-        let slot=if packet.index==p.parts.len(){&mut p.parity}else{&mut p.parts[packet.index]};
-        if let Some(old)=slot {if *old!=packet.payload{return Err(PacketError::Conflict);}}
-        else {*slot=Some(packet.payload);}
-        let missing:Vec<usize>=p.parts.iter().enumerate().filter_map(|(i,v)|v.is_none().then_some(i)).collect();
-        if missing.len()==1 {
-            if let Some(parity)=&p.parity{
-                let i=missing[0];let mut restored=parity.clone();
-                for part in p.parts.iter().flatten(){for (a,b) in restored.iter_mut().zip(part){*a^=*b;}}
-                restored.truncate((p.total-i*SHARD).min(SHARD));
-                p.parts[i]=Some(restored);
-            }else{return Ok(None);}
-        }else if !missing.is_empty(){return Ok(None);}
-        let p=self.pending.take().unwrap();
-        self.retired=Some(p.frame);
+        let n=p.parts.len();
+        if packet.index<n{
+            if let Some(old)=&p.parts[packet.index]{
+                if *old!=packet.payload{return Err(PacketError::Conflict);}
+            }else{
+                let g=packet.index%p.group_missing.len();
+                p.store(packet.index,packet.payload);
+                p.repair_group(g);
+            }
+        }else if packet.index==n{
+            if let Some(old)=&p.parity{
+                if *old!=packet.payload{return Err(PacketError::Conflict);}
+            }else{p.parity=Some(packet.payload);}
+        }else{
+            let g=packet.index-n-1;
+            let slot=&mut p.group_parity[g];
+            if let Some(old)=slot{
+                if *old!=packet.payload{return Err(PacketError::Conflict);}
+            }else{*slot=Some(packet.payload);}
+            p.repair_group(g);
+        }
+        p.repair_global();
+        if p.missing!=0{return Ok(None);}
+        let p=self.pending.take().unwrap();self.retired=Some(p.frame);
         let mut data=Vec::with_capacity(p.total);
         for part in p.parts.into_iter().flatten(){data.extend(part);}
         Ok(Some(data))
@@ -107,6 +182,39 @@ mod tests{
         let mut a=Assembler::new(5000);let mut result=None;
         for (i,p) in packets.into_iter().enumerate(){if i!=500{if let Some(v)=a.push(p,1).unwrap(){result=Some(v);}}}
         assert_eq!(result,Some(d));
+    }
+    fn simulate(d:&[u8],lost:&[usize],reverse:bool)->Option<Vec<u8>>{
+        let mut packets=fragment_resilient(1,d).unwrap();
+        if reverse{packets.reverse();}
+        let mut a=Assembler::new(100);
+        for packet in packets{
+            if lost.contains(&packet.index){continue;}
+            let p=Packet::decode(&packet.encode().unwrap()).unwrap();
+            match a.push(p,1){Ok(Some(v))=>return Some(v),Ok(None)=>{},Err(e)=>panic!("{e:?}")}
+        }
+        None
+    }
+    #[test] fn recover_burst_in_distinct_groups(){
+        let d:Vec<u8>=(0..31_419).map(|i|(i%239) as u8).collect();
+        for start in 0..29{for reverse in [true,false]{
+            assert_eq!(simulate(&d,&[start,start+1,start+2,start+3],reverse),Some(d.clone()));
+        }}
+    }
+    #[test] fn group_collision_fails_closed(){
+        let d=vec![37;32_000];
+        assert_eq!(simulate(&d,&[0,4],false),None);
+    }
+    #[test] fn global_parity_recovers_when_one_group_parity_lost(){
+        let d:Vec<u8>=(0..32_000).map(|i|(i%239) as u8).collect();
+        assert_eq!(simulate(&d,&[0,1,33],false),Some(d));
+    }
+    #[test] fn group_overhead_bounded(){
+        let d=vec![17;32_000];
+        let packets=fragment_resilient(2,&d).unwrap();
+        assert_eq!(packets.len(),37);
+        assert!(packets.iter().all(|p|p.encode().unwrap().len()<=HEADER+SHARD));
+        let mut invalid=packets.last().unwrap().clone();invalid.index+=1;
+        assert_eq!(invalid.encode(),Err(PacketError::Size));
     }
     #[test] fn conflicting_duplicate(){let mut a=Assembler::new(50);let p=fragment(1,&data(),false).unwrap();a.push(p[0].clone(),0).unwrap();let mut q=p[0].clone();q.payload[0]^=1;assert_eq!(a.push(q,1),Err(PacketError::Conflict));}
 }

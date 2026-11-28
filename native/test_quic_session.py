@@ -25,11 +25,15 @@ class QuicSessionTests(unittest.TestCase):
         if not cls.native.exists():
             raise unittest.SkipTest('native executable not built')
     def test_authenticated_quic_video_frames_and_single_loss_recovery(self):
+        self.exercise(False)
+    def test_authenticated_quic_burst_recovery(self):
+        self.exercise(True)
+    def exercise(self,burst):
         with tempfile.TemporaryDirectory() as td:
             cert=pathlib.Path(td)/'host-cert.der'
             key=pathlib.Path(td)/'host-key.der'
             subprocess.run([str(self.native),'--generate-identity','--cert',str(cert),'--key',str(key)],check=True,capture_output=True,timeout=10)
-            host=subprocess.Popen([str(self.native),'--host','--bind','127.0.0.1:0','--cert',str(cert),'--key',str(key),'--drop-first-shard'],stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,bufsize=0)
+            host=subprocess.Popen([str(self.native),'--host','--bind','127.0.0.1:0','--cert',str(cert),'--key',str(key),('--drop-burst' if burst else '--drop-first-shard')],stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,bufsize=0)
             viewer=None
             try:
                 line=host.stderr.readline().decode().strip()
@@ -45,7 +49,7 @@ class QuicSessionTests(unittest.TestCase):
                 viewer=subprocess.Popen([str(self.native),'--view','--address',address,'--trust-cert',str(cert)],stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env,bufsize=0)
                 connected=viewer.stderr.readline().decode().strip()
                 self.assertTrue(connected.startswith('CONNECTED securely'),connected)
-                frames=[bytes((i+j)%251 for j in range(2457)) for i in range(1,5)]
+                frames=[bytes((i+j)%251 for j in range(32_000 if burst else 2457)) for i in range(1,5)]
                 for frame in frames:
                     host.stdin.write(struct.pack('>I',len(frame))+frame)
                     host.stdin.flush()
