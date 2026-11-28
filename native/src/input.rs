@@ -6,6 +6,8 @@ pub const SIZE:usize=40;
 const LEASE:Duration=Duration::from_millis(1200);
 const MAGIC:&[u8;4]=b"CFI1";
 const MAGIC2:&[u8;4]=b"CFI2";
+const MAGIC3:&[u8;4]=b"CFI3";
+use crate::gamepad;
 
 #[derive(Clone,Copy,Debug,Default,PartialEq,Eq)]
 pub struct State { pub keys:[u8;32], pub buttons:u8, pub pointer:Option<(u16,u16)>, pub motion:Option<(i16,i16)>, pub wheel:Option<(i16,i16)> }
@@ -74,16 +76,23 @@ impl<B:Backend> Drop for Held<B>{
     }
 }
 
-async fn receive<B:Backend>(c:&quinn::Connection,enabled:bool,backend:B)->Result<()>{
+async fn receive<B:Backend>(c:&quinn::Connection,enabled:bool,backend:B,gamepad_path:Option<&str>)->Result<()>{
     let (mut send,mut recv)=c.accept_bi().await?;
     let mut hello=[0;4];timeout(Duration::from_secs(5),recv.read_exact(&mut hello)).await??;
-    let extended=&hello==MAGIC2;
+    let controller=&hello==MAGIC3;
+    let extended=&hello==MAGIC2||controller;
     ensure!(&hello==MAGIC||extended,"invalid input request");
-    if !enabled {
+    if !enabled || (controller && gamepad_path.is_none()) {
         send.write_all(b"NO!").await?;send.finish()?;
         let _=timeout(Duration::from_secs(2),send.stopped()).await;
         return Ok(());
     }
+    let mut pad=if controller{
+        match gamepad::open(gamepad_path.unwrap()){
+            Ok(sink)=>Some(gamepad::Lease::new(sink)),
+            Err(e)=>{eprintln!("Controller backend unavailable: {e}");send.write_all(b"NO!").await?;send.finish()?;let _=timeout(Duration::from_secs(2),send.stopped()).await;return Ok(());}
+        }
+    }else{None};
     send.write_all(b"YES").await?;send.finish()?;
     eprintln!("REMOTE INPUT ACTIVE; stop the host to revoke control");
     let mut held=Held::new(backend);
@@ -91,25 +100,29 @@ async fn receive<B:Backend>(c:&quinn::Connection,enabled:bool,backend:B)->Result
     let mut burst=0u32;
     loop {
         let mut b=[0;SIZE];
-        match timeout(LEASE,recv.read_exact(&mut b)).await {
+        match timeout(if controller{gamepad::LEASE}else{LEASE},recv.read_exact(&mut b)).await {
             Ok(Ok(()))=>{},
             _=>break,
         }
         if last.elapsed()>=Duration::from_secs(1){last=Instant::now();burst=0;}
         burst+=1;ensure!(burst<=180,"input snapshot rate exceeded");
-        held.apply(State::decode_version(&b,extended)?)?;
+        if let Some(p)=pad.as_mut(){p.expire(Instant::now())?;}
+        if b[0]==3{
+            let p=pad.as_mut().ok_or_else(||anyhow::anyhow!("controller not authorized"))?;
+            p.apply(gamepad::Report::decode(&b)?,Instant::now())?;
+        }else{held.apply(State::decode_version(&b,extended)?)?;}
     }
     let _=recv.stop(0u32.into());
     eprintln!("REMOTE INPUT ENDED; releasing held inputs");
     Ok(())
 }
 
-pub async fn host(c:quinn::Connection,enabled:bool){
-    if let Err(e)=receive(&c,enabled,OsBackend).await{eprintln!("Input channel closed: {e}");}
+pub async fn host(c:quinn::Connection,enabled:bool,gamepad_path:Option<String>){
+    if let Err(e)=receive(&c,enabled,OsBackend,gamepad_path.as_deref()).await{eprintln!("Input channel closed: {e}");}
 }
-pub async fn viewer(c:quinn::Connection,extended:bool)->Result<()>{
+pub async fn viewer(c:quinn::Connection,extended:bool,controller:bool)->Result<()>{
     let (mut send,mut recv)=timeout(Duration::from_secs(5),c.open_bi()).await??;
-    send.write_all(if extended{MAGIC2}else{MAGIC}).await?;
+    send.write_all(if controller{MAGIC3}else if extended{MAGIC2}else{MAGIC}).await?;
     let response=timeout(Duration::from_secs(5),recv.read_to_end(3)).await??;
     if response!=b"YES"{eprintln!("INPUT DENIED");return Ok(());}
     eprintln!("INPUT GRANTED");
@@ -124,7 +137,7 @@ pub async fn viewer(c:quinn::Connection,extended:bool)->Result<()>{
         tokio::select!{
             _=c.closed()=>break,
             b=rx.recv()=>match b{
-                Some(b)=>{State::decode_version(&b,extended)?;timeout(LEASE,send.write_all(&b)).await??;}
+                Some(b)=>{if controller&&b[0]==3{gamepad::Report::decode(&b)?;}else{State::decode_version(&b,extended||controller)?;}timeout(LEASE,send.write_all(&b)).await??;}
                 None=>break,
             }
         }
@@ -215,7 +228,7 @@ mod tests{
         let addr=server.local_addr().unwrap();
         let (host,view)=tokio::join!(async{server.accept().await.unwrap().await.unwrap()},async{client.connect(addr,"localhost").unwrap().await.unwrap()});
         let m=WireMotion::default();let backend=m.clone();
-        let task=tokio::spawn(async move{receive(&host,true,backend).await.unwrap()});
+        let task=tokio::spawn(async move{receive(&host,true,backend,None).await.unwrap()});
         let (mut tx,mut rx)=view.open_bi().await.unwrap();
         tx.write_all(MAGIC2).await.unwrap();
         assert_eq!(rx.read_to_end(3).await.unwrap(),b"YES");
@@ -228,6 +241,15 @@ mod tests{
         assert_eq!(*m.0.lock().unwrap(),vec![(17,0,1),(0,-120,2)]);
     }
     fn packet()->[u8;SIZE]{let mut b=[0;SIZE];b[0]=1;b[8+65/8]=1<<(65%8);b}
+    #[tokio::test] async fn controller_requires_separate_authorization(){
+        let (server,client)=crate::endpoints().unwrap();
+        let addr=server.local_addr().unwrap();
+        let (host,view)=tokio::join!(async{server.accept().await.unwrap().await.unwrap()},async{client.connect(addr,"localhost").unwrap().await.unwrap()});
+        let task=tokio::spawn(async move{receive(&host,true,Mock::default(),None).await.unwrap()});
+        let (mut tx,mut rx)=view.open_bi().await.unwrap();tx.write_all(MAGIC3).await.unwrap();
+        assert_eq!(rx.read_to_end(3).await.unwrap(),b"NO!");
+        timeout(Duration::from_secs(4),task).await.unwrap().unwrap();
+    }
     #[test] fn reject_invalid(){let mut b=packet();b[8]=1;assert!(State::decode(&b).is_err());b=packet();b[2]=1;assert!(State::decode(&b).is_err());assert!(State::decode(&b[..39]).is_err());}
     #[test] fn deduplicate_and_release(){let m=Mock::default();{let mut h=Held::new(m.clone());let s=State::decode(&packet()).unwrap();h.apply(s).unwrap();h.apply(s).unwrap();}assert_eq!(*m.0.lock().unwrap(),vec![(65,true),(65,false)]);}
     #[tokio::test]
@@ -238,7 +260,7 @@ mod tests{
             let (host,view)=tokio::join!(async{server.accept().await.unwrap().await.unwrap()},async{client.connect(addr,"localhost").unwrap().await.unwrap()});
             let m=Mock::default();let other=m.clone();
             let host_for_task=host.clone();
-            let task=tokio::spawn(async move{receive(&host_for_task,enabled,other).await.unwrap()});
+            let task=tokio::spawn(async move{receive(&host_for_task,enabled,other,None).await.unwrap()});
             let (mut tx,mut rx)=view.open_bi().await.unwrap();
             tx.write_all(if extended{MAGIC2}else{MAGIC}).await.unwrap();
             let reply=rx.read_to_end(3).await.unwrap();

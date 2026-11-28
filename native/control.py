@@ -48,7 +48,7 @@ class InputQueue:
     def get(self,timeout):
         return self.queue.get(timeout=timeout)
 
-def run_panel(native, recover=False, extended=False):
+def run_panel(native, recover=False, extended=False, controller_index=None):
     import tkinter as tk
     from viewer import stream, map_pointer
     root=tk.Tk();root.title('Confluence • Remote desktop');root.geometry('1000x650');root.minsize(980,620)
@@ -69,6 +69,10 @@ def run_panel(native, recover=False, extended=False):
     tk.Label(root,text='Click video to control • Focus loss releases input • Close to disconnect',bg='#182330',fg='white',pady=8).pack()
     latest=InputQueue();messages=queue.Queue();done=threading.Event()
     relative=False; dx=dy=0; center=None
+    pad_reader=pad_gate=None
+    if controller_index is not None:
+        from gamepad import XInput, FocusGate
+        pad_reader=XInput(controller_index);pad_gate=FocusGate()
     keys={};buttons=0;pointer=None;active=False;granted=False
     manual_close=False; unsafe=False; displayed=False
     playback_failed=threading.Event()
@@ -105,9 +109,12 @@ def run_panel(native, recover=False, extended=False):
         except Exception as e: playback_failed.set();messages.put(str(e))
         finally: done.set()
     def release(_=None):
-        nonlocal buttons,pointer,active,relative,dx,dy,center
+        nonlocal buttons,pointer,active,relative,dx,dy,center,unsafe
         keys.clear();buttons=0;pointer=None;active=False;relative=False;dx=dy=0;center=None
         pad.configure(cursor='');publish(critical=True)
+        if pad_gate is not None and granted:
+            if not latest.put(pad_gate.release().encode(),True):done.set();unsafe=True
+        elif pad_gate is not None:pad_gate.release()
     def focus(_=None):
         nonlocal active
         if not recover: active=True
@@ -174,11 +181,16 @@ def run_panel(native, recover=False, extended=False):
         delta=max(-4096,min(4096,delta))
         if delta:publish(critical=True,wheel=(delta,0) if event.state&1 else (0,delta))
         return 'break'
+    if pad_gate is not None:
+        def arm_pad():
+            if not granted or video_rect is None:return
+            pad.focus_set();pad_gate.arm();status.set('Controller armed • release all controls once to begin')
+        tk.Button(root,text='Enable Controller',command=arm_pad).pack(pady=3)
     if extended:
         tk.Button(root,text='Relative Mouse (Experimental)',command=arm_relative).pack(pady=3)
         pad.bind('<MouseWheel>',scroll);pad.bind('<Button-4>',scroll);pad.bind('<Button-5>',scroll)
     def tick():
-        nonlocal granted,video_rect,image,displayed
+        nonlocal granted,video_rect,image,displayed,unsafe
         try:
             w,h,rgb=latest_video.get_nowait()
             image=tk.PhotoImage(data=f'P6\n{w} {h}\n255\n'.encode()+rgb,format='PPM')
@@ -195,7 +207,11 @@ def run_panel(native, recover=False, extended=False):
             elif line.startswith('INPUT DENIED'): granted=False;release();status.set('Host denied remote input • view only')
             else: status.set(line)
         if done.is_set(): root.destroy();return
-        publish();root.after(16 if extended else 33,tick)
+        publish()
+        if pad_gate is not None and granted:
+            report=pad_gate.sample(pad_reader.poll() if pad_gate.armed and root.focus_get()==pad else None)
+            if not latest.put(report.encode(),True):unsafe=True;done.set()
+        root.after(16 if extended or pad_gate is not None else 33,tick)
     pad.bind('<FocusIn>',focus);pad.bind('<FocusOut>',release);pad.bind('<Leave>',leave)
     pad.bind('<Motion>',move);pad.bind('<KeyPress>',lambda e:key(e,True));pad.bind('<KeyRelease>',lambda e:key(e,False))
     for i in (1,2,3):

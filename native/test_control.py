@@ -32,6 +32,25 @@ class InputTests(unittest.TestCase):
         self.assertEqual(impulse(delta=(0,-120),mode=2)[:8],bytes.fromhex('020000020000ff88'))
         for delta,mode in [((4097,0),1),((0,-4097),2),((0,0),3)]:
             with self.assertRaises(ValueError):impulse(delta=delta,mode=mode)
+    def test_gamepad_wire_and_focus_gate(self):
+        from gamepad import Report,FocusGate,XInput,State
+        import ctypes
+        active=Report(0x1000,255,0,-32768,32767,1,-1)
+        self.assertEqual(active.encode()[:16],bytes.fromhex('030000001000ff0080007fff0001ffff'))
+        self.assertEqual(len(active.encode()),40)
+        gate=FocusGate();gate.arm()
+        self.assertEqual(gate.sample(active),Report())
+        self.assertEqual(gate.sample(Report()),Report())
+        self.assertEqual(gate.sample(active),active)
+        self.assertEqual(gate.sample(None),Report())
+        self.assertEqual(gate.sample(active),Report())
+        self.assertEqual(gate.release(),Report())
+        def reader(index,ptr):
+            self.assertEqual(index,2)
+            s=ctypes.cast(ptr,ctypes.POINTER(State)).contents
+            s.gamepad.buttons=0x1000;s.gamepad.lx=-32768
+            return 0
+        self.assertEqual(XInput(2,reader).poll(),Report(buttons=0x1000,lx=-32768))
     def test_reconnect_supervisor(self):
         from media import recover_control
         now=[0]

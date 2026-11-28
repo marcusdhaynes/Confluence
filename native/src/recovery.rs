@@ -101,7 +101,7 @@ async fn send_session(c:&Connection,rx:&mut watch::Receiver<Capture>,budget:Dura
     }
 }
 
-pub async fn host(bind:&str,cert:&str,key:&str,budget_ms:u64,allow_input:bool)->Result<()>{
+pub async fn host(bind:&str,cert:&str,key:&str,budget_ms:u64,allow_input:bool,gamepad_path:Option<String>)->Result<()>{
     ensure!(!allow_input||super::input::supported(),"recoverable remote input is supported only on Windows hosts");
     if allow_input{eprintln!("WARNING: remote control authorized for authenticated reconnects until host stops");}
     let mut cfg=ServerConfig::with_single_cert(load_certs(cert)?,load_key(key)?)?;
@@ -128,7 +128,7 @@ pub async fn host(bind:&str,cert:&str,key:&str,budget_ms:u64,allow_input:bool)->
         paired=true;
         // Join the cancelled input task before accepting another connection.
         // Dropping its Held state releases any keys/buttons from this session.
-        let input_task=tokio::spawn(super::input::host(c.clone(),allow_input));
+        let input_task=tokio::spawn(super::input::host(c.clone(),allow_input,gamepad_path.clone()));
         let outcome=send_session(&c,&mut rx,Duration::from_millis(budget_ms)).await;
         input_task.abort();
         let _=input_task.await;
@@ -152,7 +152,7 @@ async fn connect(endpoint:&Endpoint,address:SocketAddr,token:&[u8],deadline:Cloc
     }
 }
 
-pub async fn viewer(address:&str,cert:&str,control:bool,extended:bool)->Result<()>{
+pub async fn viewer(address:&str,cert:&str,control:bool,extended:bool,controller:bool)->Result<()>{
     let mut roots=rustls::RootCertStore::empty();
     for c in load_certs(cert)?{roots.add(c)?;}
     let mut cfg=ClientConfig::with_root_certificates(Arc::new(roots))?;
@@ -171,7 +171,7 @@ pub async fn viewer(address:&str,cert:&str,control:bool,extended:bool)->Result<(
         // Control mode is one native process per attempt: the UI supervisor
         // creates a fresh input queue and decoder instead of replaying stdin.
         let _input=if control{let conn=c.clone();Some(AbortInput(tokio::spawn(async move{
-            if let Err(e)=super::input::viewer(conn,extended).await{eprintln!("INPUT DENIED: {e}");}
+            if let Err(e)=super::input::viewer(conn,extended,controller).await{eprintln!("INPUT DENIED: {e}");}
         })))}else{None};
         let mut assembler=Assembler::new(250);
         let start=Instant::now();

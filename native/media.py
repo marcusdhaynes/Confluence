@@ -142,6 +142,9 @@ def serve(args):
             raise ValueError('Remote input requires a Windows screen host and explicit capture consent')
         print('WARNING: the paired viewer may control your desktop. Stop the host to revoke.',file=sys.stderr,flush=True)
         native_cmd.append('--allow-input')
+    if args.gamepad_dll:
+        if not args.allow_input:raise ValueError('--gamepad-dll requires explicit --allow-input')
+        native_cmd.extend(['--gamepad-dll',os.path.abspath(args.gamepad_dll)])
     pacer = FramePacer(args.fps, enabled=not args.fixed_rate)
     host = subprocess.Popen(native_cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
     def read_diagnostics():
@@ -236,14 +239,16 @@ def view(args):
     cmd=[args.native,'--view','--address',args.address,'--trust-cert',args.trust_cert]
     if args.recover:
         cmd.append('--recover')
+    if args.gamepad is not None and (not args.control or platform.system()!='Windows'):
+        raise ValueError('--gamepad requires a Windows viewer with --control')
     if args.extended_input and not args.control:
         raise ValueError('--extended-input requires --control')
     if args.control:
         import tkinter
         from control import run_panel
         def attempt():
-            native=subprocess.Popen(cmd+['--control']+(['--extended-input'] if args.extended_input else []),stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env,bufsize=0)
-            try:return run_panel(native, recover=args.recover, extended=args.extended_input)
+            native=subprocess.Popen(cmd+['--control']+(['--extended-input'] if args.extended_input else [])+(['--gamepad'] if args.gamepad is not None else []),stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env,bufsize=0)
+            try:return run_panel(native, recover=args.recover, extended=args.extended_input or args.gamepad is not None, controller_index=args.gamepad)
             finally:
                 stop(native)
                 for pipe in (native.stdin,native.stdout,native.stderr):
@@ -320,6 +325,8 @@ def main():
     parser.add_argument('--allow-screen-capture', action='store_true')
     parser.add_argument('--allow-input', action='store_true', help='Explicitly allow the paired viewer to control this Windows screen host')
     parser.add_argument('--recover', action='store_true', help='Opt-in recovery with a 30-second reconnect window; enable on both endpoints')
+    parser.add_argument('--gamepad-dll', help='Trusted local virtual Xbox controller client DLL; requires host input consent')
+    parser.add_argument('--gamepad', type=int, choices=range(4), help='Experimental Windows XInput controller slot (0–3)')
     parser.add_argument('--extended-input', action='store_true', help='Negotiate relative mouse and wheel input on an updated host')
     parser.add_argument('--control', action='store_true', help='Open a focused input panel; the host must authorize input')
     parser.add_argument('--device')
