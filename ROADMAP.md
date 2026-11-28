@@ -53,3 +53,5 @@ Android host candidate 9897a00 passed all five workflows including native hostin
 Apple mobile native libraries and mutual TLS unit test passed; first Swift build failed on combined @State declarations, now split. Independent H.264 system sample-buffer display and opt-in CFI1 touch input implemented with bounded queues and new tests. Simulator/device verification pending; physical hardware decoding, audio and control not verified.
 
 Apple unsigned ARM64 device build passed for 7b92337. Optional native Opus audio, physical keyboard and GameController forwarding with CFI3, bounded buffers and neutral arming implemented. New native and simulator tests pending; device audio/controller, exact timing and signing remain unverified.
+
+Apple device and simulator preview 7b92337 fully passed and uploaded unsigned artifacts. iOS owner-scoped account sign-in/device registration/one-time invitation discovery and validation, and direct-first/relay-only routing via shared CFR2 adapter implemented. Native and simulator verification pending; no managed relay, physical signing, or live account test yet.

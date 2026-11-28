@@ -47,6 +47,16 @@ final class ViewerTests:XCTestCase {
         for _ in 0..<12{frames += decoder.decode(packet)?.frameLength ?? 0}
         XCTAssertGreaterThanOrEqual(frames,960)
     }
+    func testCloudEndpointAndFingerprintValidation() throws{
+        XCTAssertEqual(try CloudAccount.endpoint("192.168.1.3",45455),"192.168.1.3:45455")
+        XCTAssertThrowsError(try CloudAccount.endpoint("8.8.8.8",443))
+        XCTAssertThrowsError(try CloudAccount.endpoint("192.168.01.3",443))
+        let cert=try DeviceIdentity.load().0
+        XCTAssertEqual(try CloudAccount.unhex(CloudAccount.hex(cert)),cert)
+        XCTAssertThrowsError(try CloudAccount.digest("invalid"))
+        let invite=try Invitation(["id":"00000000-0000-4000-8000-000000000001","host_id":"00000000-0000-4000-8000-000000000002","host_fingerprint":DeviceIdentity.fingerprint(cert),"host_name":"Desktop"])
+        XCTAssertEqual(invite.name,"Desktop")
+    }
     func testLatestFrameAndStop() {
         let s=Session();let expectation=expectation(description:"Image delivered")
         s.publish={ _ in expectation.fulfill();s.stop() }

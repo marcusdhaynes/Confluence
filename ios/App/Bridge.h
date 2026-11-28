@@ -11,5 +11,6 @@ typedef struct {
  int32_t (*wants_gamepad)(void *);
  void (*audio)(void *, const uint8_t *, size_t);
 } CFCallbacks;
-int32_t cf_ios_view(const char *, const char *, const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *, size_t, const CFCallbacks *);
+int32_t cf_ios_view(const char *, const char *, const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *, size_t, int32_t, const char *, const char *, const CFCallbacks *);
+int32_t cf_ios_check_identity(const uint8_t *, size_t, const uint8_t *, size_t);
 int32_t cf_ios_generate(const char *, const char *);

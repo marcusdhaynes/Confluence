@@ -12,3 +12,4 @@ rustls = { version = "0.23", default-features = false, features = ["std", "ring"
 rcgen = { version = "0.13", default-features = false, features = ["ring"] }
 tokio = { version = "1", features = ["rt", "macros", "time", "io-util", "net"] }
 confluence-engine = { path = "../.." }
+ring = "0.17"

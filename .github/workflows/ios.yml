@@ -1,9 +1,9 @@
 name: iOS native preview
 on:
   push:
-    paths: ['ios/**','engine/**','Cargo.toml','.github/workflows/ios.yml']
+    paths: ['ios/**','mobile/native/src/relay.rs','engine/**','Cargo.toml','.github/workflows/ios.yml']
   pull_request:
-    paths: ['ios/**','engine/**','Cargo.toml','.github/workflows/ios.yml']
+    paths: ['ios/**','mobile/native/src/relay.rs','engine/**','Cargo.toml','.github/workflows/ios.yml']
   workflow_dispatch:
 permissions:
   contents: read

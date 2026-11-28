@@ -139,11 +139,11 @@ private let audioCallback:@convention(c)(UnsafeMutableRawPointer?,UnsafePointer<
     guard let ctx,let p,n>8,n<=1000 else{return};Unmanaged<Session>.fromOpaque(ctx).takeUnretainedValue().audio?.push(Data(bytes:p,count:n))
 }
 enum Native {
-    static func run(address:String,token:String,pin:Data,cert:Data,key:Data,session:Session) -> Int32 {
+    static func run(address:String,token:String,pin:Data,cert:Data,key:Data,session:Session,route:Int32=0,relayAddress:String="",relayKey:String="") -> Int32 {
         let retained=Unmanaged.passRetained(session);defer { retained.release() }
         var cb=CFCallbacks(context:retained.toOpaque(),status:statusCallback,frame:frameCallback,stopped:stopCallback,wants_control:wantsControlCallback,control:controlCallback,poll_input:pollCallback,wants_gamepad:wantsGamepadCallback,audio:audioCallback)
         return pin.withUnsafeBytes { h in cert.withUnsafeBytes { c in key.withUnsafeBytes { k in
-            cf_ios_view(address,token,h.bindMemory(to:UInt8.self).baseAddress,h.count,c.bindMemory(to:UInt8.self).baseAddress,c.count,k.bindMemory(to:UInt8.self).baseAddress,k.count,&cb)
+            cf_ios_view(address,token,h.bindMemory(to:UInt8.self).baseAddress,h.count,c.bindMemory(to:UInt8.self).baseAddress,c.count,k.bindMemory(to:UInt8.self).baseAddress,k.count,route,relayAddress,relayKey,&cb)
         }}}
     }
 }
@@ -155,8 +155,9 @@ enum Native {
     @Published var connected=false
     private var session:Session?
     private var physical:PhysicalInput?
-    func start(address:String,token:String,pin:Data,mutual:Bool,control:Bool=false,gamepad:Bool=false,audio:Bool=false) {
+    func start(address:String,token:String,pin:Data,mutual:Bool,control:Bool=false,gamepad:Bool=false,audio:Bool=false,route:Int32=0,relayAddress:String="",relayKey:String="") {
         guard session==nil else { return }
+        guard route==0 || (mutual && !control && !gamepad && relayKey.count==64 && !relayAddress.isEmpty) else{status="Relay requires mutual TLS, view-only mode and a fresh viewer key";return}
         let identity:(Data,Data)
         do { identity = mutual ? try DeviceIdentity.load() : (Data(),Data()) }
         catch { status="Device identity unavailable";return }
@@ -167,7 +168,7 @@ enum Native {
         s.report={ [weak self,weak s] message in guard let self,let s,self.session===s else { return };self.status=message;if message=="Reconnecting" { self.frame=nil;self.armed=false;self.controlGranted=false } }
         s.onControl={ [weak self,weak s] granted in guard let self,let s,self.session===s else{return};self.controlGranted=granted;self.armed=false }
         DispatchQueue.global(qos:.userInitiated).async { [weak self] in
-            _=Native.run(address:address,token:token,pin:pin,cert:identity.0,key:identity.1,session:s)
+            _=Native.run(address:address,token:token,pin:pin,cert:identity.0,key:identity.1,session:s,route:route,relayAddress:relayAddress,relayKey:relayKey)
             s.stop()
             DispatchQueue.main.async { guard let self,self.session===s else { return };self.physical?.stop();self.physical=nil;self.session=nil;self.connected=false;self.frame=nil;self.controlGranted=false;self.armed=false }
         }
@@ -193,12 +194,19 @@ struct Viewer: View {
     @State private var requestControl=false
     @State private var requestGamepad=false
     @State private var receiveAudio=false
+    @StateObject private var cloud=CloudModel()
+    @State private var showCloud=false
+    @State private var inviteDeadline:TimeInterval=0
+    @State private var route:Int32=0
+    @State private var relayAddress=""
+    @State private var relayKey=""
     @State private var certificate=PublicCertificate(data:Data())
     var body: some View {
         VStack(spacing:12) {
             if !fullscreen { Text("Confluence").font(.largeTitle.bold());Text(model.status).font(.subheadline) }
             if !model.connected {
                 ScrollView { VStack(alignment:.leading,spacing:12) {
+                    Button("Cloud devices / invitations"){clearInvite();showCloud=true}
                     TextField("Host IPv4:port",text:$address).keyboardType(.numbersAndPunctuation).textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(.roundedBorder)
                     SecureField("64-character pairing token",text:$token).textContentType(.oneTimeCode).textFieldStyle(.roundedBorder)
                     Button("Choose trusted host DER certificate") { importing=true }
@@ -207,12 +215,14 @@ struct Viewer: View {
                     Toggle("Request touch / keyboard control (Windows host)",isOn:$requestControl)
                     Toggle("Request physical controller (host virtual driver)",isOn:$requestGamepad)
                     Toggle("Receive host audio",isOn:$receiveAudio)
+                    Picker("Connection route",selection:$route){Text("Direct").tag(Int32(0));Text("Auto").tag(Int32(1));Text("Relay only").tag(Int32(2))}
+                    if route != 0{TextField("Authorized relay IPv4:port",text:$relayAddress).textInputAutocapitalization(.never);SecureField("Fresh viewer relay key",text:$relayKey);Text("Operator-configured relay · mutual TLS · view-only").font(.caption)}
                     Button("Create / export my public certificate") {
                         do { certificate=PublicCertificate(data:try DeviceIdentity.load().0);exporting=true }
                         catch { model.status="Identity creation failed" }
                     }
                     Text("Host: independent H.264 or MJPEG, recovery enabled, no timestamped A/V. Approve this device’s certificate when mutual authentication is enabled.").font(.caption)
-                    Button("Connect") { confirm=true }.buttonStyle(.borderedProminent)
+                    Button("Connect") { if inviteDeadline>0 && ProcessInfo.processInfo.systemUptime>=inviteDeadline{clearInvite();model.status="Invitation expired"}else{confirm=true} }.buttonStyle(.borderedProminent)
                         .disabled(pin==nil || address.isEmpty || token.count != 64)
                 }.padding() }
             } else {
@@ -233,16 +243,21 @@ struct Viewer: View {
         }.padding(fullscreen ? 0:12).background(Color(UIColor.systemBackground))
         .statusBarHidden(fullscreen)
         .fileImporter(isPresented:$importing,allowedContentTypes:[.data]) { result in
-            do { pin=try DeviceIdentity.importPin(result.get());model.status="Verify host fingerprint before connecting" }
+            do { clearInvite();pin=try DeviceIdentity.importPin(result.get());model.status="Verify host fingerprint before connecting" }
             catch { pin=nil;model.status="Invalid DER certificate" }
         }
         .fileExporter(isPresented:$exporting,document:certificate,contentType:.data,defaultFilename:"confluence-ios-public.der") { _ in }
+        .sheet(isPresented:$showCloud){CloudPanel(model:cloud){connection in
+            guard phase == .active else{return};address=connection.address;token=connection.token;pin=connection.pin;mutual=true;inviteDeadline=connection.deadline
+            let deadline=connection.deadline;Task{@MainActor in try? await Task.sleep(nanoseconds:20_000_000_000);if inviteDeadline==deadline{clearInvite();model.status="Invitation expired locally"}}
+        }}
         .alert("Verify host identity",isPresented:$confirm) {
             Button("Cancel",role:.cancel) {}
-            Button("Connect") { if let pin { let secret=token;token="";model.start(address:address,token:secret,pin:pin,mutual:mutual,control:requestControl,gamepad:requestGamepad,audio:receiveAudio) } }
+            Button("Connect") { if inviteDeadline>0 && ProcessInfo.processInfo.systemUptime>=inviteDeadline{clearInvite();return};if let pin { let secret=token,key=relayKey;token="";relayKey="";inviteDeadline=0;model.start(address:address,token:secret,pin:pin,mutual:mutual,control:requestControl,gamepad:requestGamepad,audio:receiveAudio,route:route,relayAddress:relayAddress,relayKey:key) } }
         } message: { Text("Independently confirm the host SHA-256 fingerprint:\n\n"+(pin.map(DeviceIdentity.fingerprint) ?? "")) }
-        .onChange(of:phase) { state in if state != .active { model.stop();token="";fullscreen=false } }
+        .onChange(of:phase) { state in if state != .active { model.stop();clearInvite();cloud.cancel();token="";relayKey="";fullscreen=false } }
         .onChange(of:model.connected) { active in if !active { fullscreen=false } }
     }
+    private func clearInvite(){if inviteDeadline>0{inviteDeadline=0;pin=nil;token=""}}
 }
 @main struct ConfluenceApp: App { var body: some Scene { WindowGroup { Viewer() } } }

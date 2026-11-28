@@ -5,6 +5,8 @@ use quinn::{ClientConfig,Connection,ConnectionError,Endpoint,TransportConfig,cry
 use rustls::{RootCertStore,pki_types::{CertificateDer,PrivateKeyDer,PrivatePkcs8KeyDer}};
 use std::{ffi::{c_void,CStr,c_char},net::SocketAddr,sync::Arc,time::{Duration,Instant}};
 use tokio::time::timeout;
+#[path="../../../mobile/native/src/relay.rs"]
+mod relay;
 fn config(host:&CertificateDer<'static>,cert:Vec<u8>,key:Vec<u8>,relay_safe:bool)->Result<ClientConfig>{
     ensure!(!host.is_empty()&&host.len()<=65536,"Invalid host certificate");
     let mut roots=RootCertStore::empty();roots.add(host.clone())?;
@@ -74,20 +76,32 @@ fn input_valid(b:&[u8;40],pad:bool)->bool{
         matches!(k,8|9|13|16|17|18|19|20|27|32..=40|45|46|48..=57|65..=90|96..=111|112..=123|144|145|186..=192|219..=222)||b[8+k/8]&(1<<(k%8))==0)
 }
 fn touch_valid(b:&[u8;40])->bool{input_valid(b,false)}
-async fn receive(cb:&Callbacks,address:String,token:String,host:Vec<u8>,cert:Vec<u8>,key:Vec<u8>)->Result<()>{
+async fn receive(cb:&Callbacks,address:String,token:String,host:Vec<u8>,cert:Vec<u8>,key:Vec<u8>,mode:i32,relay_address:String,relay_key:String)->Result<()>{
     let addr:SocketAddr=address.parse().context("Expected numeric IPv4:port")?;
     ensure!(addr.is_ipv4()&&addr.port()!=0&&!addr.ip().is_unspecified()&&!addr.ip().is_multicast(),"Invalid endpoint");
     ensure!(token.len()==64&&token.bytes().all(|b|b.is_ascii_hexdigit()),"Invalid pairing token");
+    ensure!((0..=2).contains(&mode),"Invalid route mode");
+    ensure!(mode==0||(!cert.is_empty()&&!key.is_empty()&&(cb.wants_control)(cb.context)==0),"Relay requires mutual TLS and view-only mode");
     let pin=CertificateDer::from(host);
     let mut endpoint=Endpoint::client("0.0.0.0:0".parse()?)?;
-    endpoint.set_default_client_config(config(&pin,cert,key,false)?);
+    endpoint.set_default_client_config(config(&pin,cert,key,mode!=0)?);
+    let adapter=if mode!=0{
+        let remote:SocketAddr=relay_address.parse().context("Expected relay IPv4:port")?;
+        let peer=SocketAddr::from(([127,0,0,1],endpoint.local_addr()?.port()));
+        Some(relay::Adapter::start(remote,&relay_key,peer).await?)
+    }else{None};
+    let mut routes=Vec::new();if mode!=2{routes.push(addr);}
+    if let Some(a)=adapter.as_ref(){routes.push(a.address);}
+    let mut route=0usize;
     cb.status("Connecting securely");
-    let mut c=connect(&endpoint,addr,&pin,&token).await?;
+    let mut c=match connect(&endpoint,routes[0],&pin,&token).await{
+        Ok(c)=>c,Err(e)=>{if routes.len()==1||cb.stop(){return Err(e);}route=1;cb.status("Direct unavailable — trying approved relay");connect(&endpoint,routes[route],&pin,&token).await?}
+    };
     let mut recovery:Option<Instant>=None;
     loop{
         if cb.stop(){break;}
         (cb.control)(cb.context,0);
-        cb.status("Connected — waiting for video");
+        cb.status(if adapter.as_ref().is_some_and(|a|a.address==routes[route]){"Connected via relay — waiting for video"}else{"Connected directly — waiting for video"});
         let pad=(cb.wants_gamepad)(cb.context)!=0;
         let mut input=if (cb.wants_control)(cb.context)!=0{input_channel(&c,pad).await.unwrap_or(None)}else{None};
         (cb.control)(cb.context,input.is_some() as i32);
@@ -130,7 +144,8 @@ async fn receive(cb:&Callbacks,address:String,token:String,host:Vec<u8>,cert:Vec
             tokio::time::sleep(Duration::from_millis(delay).min(deadline.saturating_duration_since(Instant::now()))).await;
             if cb.stop(){return Ok(());}
             let remaining=deadline.saturating_duration_since(Instant::now());
-            if let Ok(Ok(next))=timeout(remaining,connect(&endpoint,addr,&pin,&token)).await{c=next;break;}
+            if let Ok(Ok(next))=timeout(remaining,connect(&endpoint,routes[route],&pin,&token)).await{c=next;break;}
+            route=(route+1)%routes.len();
             delay=(delay*2).min(2000);
         }
     }
@@ -144,16 +159,24 @@ unsafe fn bytes(p:*const u8,n:usize)->Result<Vec<u8>>{
     ensure!(!p.is_null(),"Missing bytes");Ok(std::slice::from_raw_parts(p,n).to_vec())
 }
 #[no_mangle]
-pub unsafe extern "C" fn cf_ios_view(address:*const c_char,token:*const c_char,host:*const u8,hn:usize,cert:*const u8,cn:usize,key:*const u8,kn:usize,callbacks:*const Callbacks)->i32{
+pub unsafe extern "C" fn cf_ios_view(address:*const c_char,token:*const c_char,host:*const u8,hn:usize,cert:*const u8,cn:usize,key:*const u8,kn:usize,mode:i32,relay_address:*const c_char,relay_key:*const c_char,callbacks:*const Callbacks)->i32{
     if callbacks.is_null(){return 1;}
     let cb=&*callbacks;
     let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||->Result<()>{
         let address=string(address)?;let token=string(token)?;
         let host=bytes(host,hn)?;let cert=bytes(cert,cn)?;let key=bytes(key,kn)?;
         let rt=tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-        rt.block_on(receive(cb,address,token,host,cert,key))
+        rt.block_on(receive(cb,address,token,host,cert,key,mode,string(relay_address)?,string(relay_key)?))
     }));
     match result{Ok(Ok(()))=>{cb.status("Disconnected");0},Ok(Err(_))=>{cb.status("Connection ended. Check host identity, token, encoder and network.");1},Err(_)=>{cb.status("Native session failed");1}}
+}
+#[no_mangle]
+pub unsafe extern "C" fn cf_ios_check_identity(cert:*const u8,cn:usize,key:*const u8,kn:usize)->i32{
+    let result=std::panic::catch_unwind(||->Result<()>{
+        let c=bytes(cert,cn)?;let k=bytes(key,kn)?;
+        ensure!(!c.is_empty()&&!k.is_empty(),"Missing identity");
+        let _=rustls::ServerConfig::builder().with_no_client_auth().with_single_cert(vec![CertificateDer::from(c)],PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(k)))?;Ok(())
+    });if matches!(result,Ok(Ok(()))){0}else{1}
 }
 #[no_mangle]
 pub unsafe extern "C" fn cf_ios_generate(cert:*const c_char,key:*const c_char)->i32{
