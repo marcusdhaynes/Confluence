@@ -31,12 +31,9 @@ def existing(value,label):
 def endpoint(value,bind=False):
     ip,sep,port=value.strip().rpartition(':')
     if not sep or not port.isdecimal() or not 1<=int(port)<=65535:
-        raise ValueError('Enter an IPv4 address or hostname and port.')
-    if bind:
-        try:ipaddress.IPv4Address(ip)
-        except ValueError:raise ValueError('Host bind must be an IPv4 address.')
-    elif not re.fullmatch(r'[A-Za-z0-9.-]{1,253}',ip):
-        raise ValueError('Invalid host address.')
+        raise ValueError('Enter an IPv4 address and port.')
+    try:ipaddress.IPv4Address(ip)
+    except ValueError:raise ValueError('Native QUIC currently requires an IPv4 address.')
     return ip+':'+str(int(port))
 
 def certificate(path):
@@ -126,6 +123,8 @@ def build(o,mode,system=None,which=shutil.which):
         else:
             if o.gamepad!='Off' or o.extended:raise ValueError('Controller and relative mouse require control mode.')
             if o.renderer not in RENDERERS or o.hwdec not in HWDEC:raise ValueError('Invalid renderer option.')
+            if o.renderer in ('gpu','software') and not which('mpv'):raise ValueError('Selected renderer requires mpv.')
+            if o.renderer=='legacy' and not which('ffplay'):raise ValueError('Selected renderer requires FFplay.')
             if not which('mpv') and not which('ffplay'):raise ValueError('Install mpv or FFplay.')
             if o.audio and not which('ffplay'):raise ValueError('Audio playback requires FFplay.')
             cmd+=['--renderer',o.renderer,'--hwdec',o.hwdec]
@@ -237,7 +236,7 @@ def main():
     field(host,9,'Virtual controller DLL (optional)','gamepad_dll',browse=True)
     field(host,10,'Recovery','h_recover',True,boolean=True)
     join=panel('Connect')
-    field(join,0,'Host or local relay address','v_address','127.0.0.1:45455')
+    field(join,0,'Host or local relay IPv4 address','v_address','127.0.0.1:45455')
     field(join,1,'Trusted public certificate','v_cert',browse=True)
     field(join,2,'Pairing token','token',secret=True)
     field(join,3,'Streaming profile / expected FPS','v_profile','Balanced',tuple(PROFILES))

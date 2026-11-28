@@ -1,7 +1,11 @@
 import pathlib
+import os
+import socket
+import subprocess
+import time
 import tempfile
 import unittest
-from desktop import Options,build,redact,certificate,endpoint
+from desktop import Options,build,redact,certificate,endpoint,Session
 class DesktopTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
@@ -36,4 +40,39 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(len(certificate(str(self.cert))),64)
         self.assertEqual(redact('PAIRING TOKEN '+'a'*64),('token','a'*64))
         self.assertNotIn('a'*64,redact('oops '+'a'*64)[1])
+class LifecycleTests(unittest.TestCase):
+    def test_real_host_start_and_stop(self):
+        root=pathlib.Path(__file__).resolve().parent
+        native=root/'target'/'release'/('confluence-native-probe.exe' if os.name=='nt' else 'confluence-native-probe')
+        self.assertTrue(native.is_file(),'CI must build native transport first')
+        with tempfile.TemporaryDirectory() as td:
+            cert=pathlib.Path(td)/'cert.der';key=pathlib.Path(td)/'key.der'
+            subprocess.run([str(native),'--generate-identity','--cert',str(cert),'--key',str(key)],check=True,capture_output=True,timeout=15)
+            with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as s:
+                s.bind(('127.0.0.1',0));port=s.getsockname()[1]
+            options=Options(str(native),address='127.0.0.1:'+str(port),cert=str(cert),key=str(key),encoder='mjpeg',recover=True)
+            args,env=build(options,'host')
+            session=Session()
+            try:
+                session.start(args,env)
+                token=None;deadline=time.monotonic()+15
+                while time.monotonic()<deadline:
+                    token=session.take_token()
+                    if token:break
+                    if session.poll() is not None:break
+                    time.sleep(.05)
+                self.assertIsNotNone(token,'Host did not publish pairing token')
+                self.assertEqual(len(token),64)
+                session.request_stop();result=None;deadline=time.monotonic()+15
+                while time.monotonic()<deadline:
+                    result=session.poll()
+                    if result is not None:break
+                    time.sleep(.05)
+                self.assertEqual(result,(0,False),'Expected graceful host shutdown')
+                self.assertFalse(session.active())
+                with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as s:s.bind(('127.0.0.1',port))
+            finally:
+                session.request_stop()
+                deadline=time.monotonic()+22
+                while session.active() and time.monotonic()<deadline:session.poll();time.sleep(.1)
 if __name__=='__main__':unittest.main()
