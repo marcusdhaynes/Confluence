@@ -26,11 +26,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,x86_64-linux-android
+      - uses: android-actions/setup-android@v3
       - name: Android SDK and NDK
         run: |
           sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018'
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
-          cargo install cargo-ndk --locked
+          cargo install cargo-ndk --version 3.5.4 --locked
       - run: cargo ndk -t arm64-v8a -t x86_64 -o android/app/src/main/jniLibs build --manifest-path mobile/native/Cargo.toml --release
       - run: gradle -p android assembleDebug assembleDebugAndroidTest --no-daemon
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg

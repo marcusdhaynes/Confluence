@@ -37,3 +37,5 @@ Public desktop preview 336df674e5ef published with all four packaging checks and
 Opt-in common-monotonic timestamp envelopes, exact decoded-frame PTS association, bounded arrival-relative adaptive A/V playout and reconnect reset implemented for matched SDL control peers. Capture timestamps are output-availability estimates; physical lip-sync, audio device clock and hardware decode in sync mode remain pending.
 
 Android native preview: Java Android Activity, Rust JNI QUIC client reusing the shared frame assembler and pairing protocol, optional app-private mutual-TLS identity, bounded MJPEG viewer and reconnect, arm64/x86_64 debug APK build and real desktop-host emulator test implemented. Build/emulator results pending. H.264 MediaCodec, touch input, audio, cloud/relay, production signing, mobile hosting and iOS remain outstanding.
+
+Android AVC MediaCodec direct-surface decoding, hardware-first/software configuration fallback, fullscreen system-bar hiding and focused opt-in absolute touchscreen CFI1 control implemented. First Android workflow failed before build (sdkmanager missing); SDK setup corrected. Emulator and physical AVC/input verification pending.

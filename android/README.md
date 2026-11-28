@@ -28,3 +28,6 @@ workflow uploads a debug-signed APK artifact, not a production-signed release.
 Current scope: MJPEG-only, view-only, no audio or timestamp mode, no touch
 remote input, no account discovery, no mobile hosting, no H.264 hardware decode,
 no relay integration or public NAT discovery. Physical phone verification pending.
+
+## H.264 and touch preview
+The native viewer now accepts independent Annex-B H.264 with AUD/SPS/PPS/IDR and MJPEG. Android MediaCodec prefers a compatible hardware decoder, falls back to software on configuration failure, and outputs to a TextureView surface. SPS/PPS changes reconfigure the decoder; dimensions are bounded. The first preview has no audio or timestamp envelopes. Touch control requests the existing CFI1 channel, requires explicit Windows host permission and local Arm touch, sends ordered 40-byte absolute left-button snapshots, and disarms on focus loss, stale video, reconnect or layout change. No keyboard, multitouch, relative pointer or gamepad yet. Fullscreen hides system bars with controls retained. Android SDK setup now uses the SDK action after the first runner lacked sdkmanager. Emulator tests cover MJPEG mutual TLS, wrong token, host-denied input and local touch state; physical H.264 decoder and Windows touch verification remain pending.

@@ -6,6 +6,9 @@ public final class NativeClient {
         void onStatus(String message);
         void onFrame(byte[] data);
         boolean isStopped();
+        default boolean wantsControl(){return false;}
+        default void onControl(boolean granted){}
+        default byte[] pollInput(){return null;}
     }
     public static native int run(String address,String token,byte[] host,byte[] viewerCert,byte[] viewerKey,Callbacks callbacks);
     public static native int generate(String certificatePath,String keyPath);

@@ -5,6 +5,13 @@ import android.os.Bundle;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.SurfaceTexture;
+import android.view.TextureView;
+import android.view.Surface;
+import android.view.MotionEvent;
+import android.os.SystemClock;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.net.Uri;
 import android.text.InputType;
 import android.view.View;
@@ -17,7 +24,7 @@ import java.util.concurrent.atomic.*;
 
 public final class MainActivity extends Activity {
     private EditText address,token;private TextView status,hostLabel;private Button connect,disconnect,choose,identity;
-    private ImageView screen;private CheckBox mutual;private LinearLayout setup;
+    private ImageView screen;private TextureView video;private FrameLayout display;private CheckBox mutual,control;private LinearLayout setup,root;private Button arm,fullscreen;private boolean immersive;private volatile SurfaceTexture texture;
     private byte[] hostCert;private Session active;private File certFile,keyFile;
     private static final int OPEN=11,EXPORT=12;
     private TextView text(String s){TextView t=new TextView(this);t.setText(s);t.setTextColor(Color.WHITE);return t;}
@@ -26,9 +33,9 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle state){
         super.onCreate(state);getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         certFile=new File(getNoBackupFilesDir(),"viewer-cert.der");keyFile=new File(getNoBackupFilesDir(),"viewer-key.der");
-        LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(20,16,20,16);root.setBackgroundColor(0xff101a26);
+        root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(20,16,20,16);root.setBackgroundColor(0xff101a26);
         TextView title=text("CONFLUENCE");title.setTextSize(26);root.addView(title);
-        status=text("Native Android preview · MJPEG view only");root.addView(status);
+        status=text("Native Android preview · H.264 / MJPEG");root.addView(status);
         setup=new LinearLayout(this);setup.setOrientation(LinearLayout.VERTICAL);
         ScrollView scroll=new ScrollView(this);scroll.addView(setup);root.addView(scroll,new LinearLayout.LayoutParams(-1,-2));
         address=input("Host IPv4:port",false);token=input("64-character pairing token",true);
@@ -37,11 +44,28 @@ public final class MainActivity extends Activity {
         hostLabel=text("No trusted host certificate selected");setup.addView(hostLabel);
         mutual=new CheckBox(this);mutual.setText("Use my approved device identity");setup.addView(mutual);
         identity=button("Create / Export my public certificate",this::exportIdentity);setup.addView(identity);
-        setup.addView(text("Host: MJPEG encoder, recovery enabled, timestamped A/V disabled. For mutual TLS, approve this device's exported public certificate."));
+        control=new CheckBox(this);control.setText("Request touchscreen control (Windows host)");setup.addView(control);
+        setup.addView(text("Host: independent H.264 or MJPEG, recovery enabled, timestamped A/V disabled. For mutual TLS, approve this device's exported public certificate."));
         connect=button("Connect",this::confirm);setup.addView(connect);
         disconnect=button("Disconnect",this::stop);root.addView(disconnect);disconnect.setEnabled(false);
         screen=new ImageView(this);screen.setScaleType(ImageView.ScaleType.FIT_CENTER);screen.setBackgroundColor(Color.BLACK);
-        root.addView(screen,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
+        display=new FrameLayout(this);display.setBackgroundColor(Color.BLACK);
+        display.addView(screen,new FrameLayout.LayoutParams(-1,-1));
+        video=new TextureView(this);video.setSurfaceTextureListener(new TextureView.SurfaceTextureListener(){
+            public void onSurfaceTextureAvailable(SurfaceTexture s,int w,int h){texture=s;}
+            public void onSurfaceTextureSizeChanged(SurfaceTexture s,int w,int h){resizeVideo();}
+            public boolean onSurfaceTextureDestroyed(SurfaceTexture s){texture=null;stop();return true;}
+            public void onSurfaceTextureUpdated(SurfaceTexture s){}
+        });
+        display.addView(video,new FrameLayout.LayoutParams(-1,-1,android.view.Gravity.CENTER));video.setAlpha(0f);
+        display.setOnTouchListener((v,e)->touch(e));
+        display.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->resizeVideo());
+        root.addView(display,new LinearLayout.LayoutParams(-1,0,1));
+        arm=button("Arm touch",()->{Session s=active;if(s!=null&&s.fresh()&&s.input.arm()){arm.setText("Release touch");}else if(s!=null){s.input.release();arm.setText("Arm touch");}});
+        arm.setOnClickListener(v->{Session s=active;if(s==null)return;if(s.input.isArmed()){s.input.release();arm.setText("Arm touch");}else if(s.fresh()&&s.input.arm())arm.setText("Release touch");});
+        arm.setEnabled(false);root.addView(arm);
+        fullscreen=button("Fullscreen",this::toggleFullscreen);root.addView(fullscreen);fullscreen.setEnabled(false);
+        setContentView(root);
     }
     private static byte[] bounded(InputStream in)throws IOException{
         try(InputStream source=in;ByteArrayOutputStream out=new ByteArrayOutputStream()){
@@ -80,6 +104,7 @@ public final class MainActivity extends Activity {
     private void confirm(){
         if(active!=null)return;
         String endpoint=address.getText().toString().trim(),secret=token.getText().toString().trim();
+        if(texture==null){status.setText("Video surface not ready");return;}
         if(hostCert==null||!secret.matches("[a-fA-F0-9]{64}")){status.setText("Select a host certificate and enter the pairing token");return;}
         try{
             byte[] cert=mutual.isChecked()?bounded(new FileInputStream(certFile)):new byte[0];
@@ -92,27 +117,41 @@ public final class MainActivity extends Activity {
     }
     private void start(String endpoint,String secret,byte[] pin,byte[] cert,byte[] key){
         if(active!=null){Arrays.fill(key,(byte)0);return;}
-        Session s=new Session();active=s;setup.setVisibility(View.GONE);disconnect.setEnabled(true);
+        Session s=new Session(control.isChecked());active=s;setup.setVisibility(View.GONE);disconnect.setEnabled(true);fullscreen.setEnabled(true);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        Surface surface=new Surface(texture);
         Thread decoder=new Thread(()->{
-            while(!s.stop.get()){
+            AvcDecoder avc=new AvcDecoder(surface,new AvcDecoder.Listener(){
+                public void format(int w,int h,boolean hardware){s.width=w;s.height=h;s.input.release();runOnUiThread(()->{if(active==s){video.setAlpha(1f);screen.setVisibility(View.INVISIBLE);resizeVideo();status.setText(hardware?"H.264 hardware decoder":"H.264 software decoder");arm.setText("Arm touch");}});}
+                public void presented(){s.lastFrame=SystemClock.elapsedRealtime();}
+            });
+            int mode=0;
+            try{while(!s.stop.get()){
                 byte[] data=s.encoded.getAndSet(null);
-                if(data==null){try{Thread.sleep(5);}catch(InterruptedException e){break;}continue;}
-                Bitmap bitmap=Frames.decode(data);
-                if(bitmap!=null){Bitmap previous=s.decoded.getAndSet(bitmap);if(previous!=null)previous.recycle();postFrame(s);}
-            }
+                if(data==null){if(mode==2)avc.drain();try{Thread.sleep(5);}catch(InterruptedException e){break;}continue;}
+                boolean jpeg=data.length>=4&&(data[0]&255)==255&&(data[1]&255)==216;
+                int next=jpeg?1:2;if(mode!=0&&mode!=next)throw new IOException("Codec changed; reconnect");mode=next;
+                if(jpeg){
+                    Bitmap bitmap=Frames.decode(data);
+                    if(bitmap!=null){s.width=bitmap.getWidth();s.height=bitmap.getHeight();Bitmap previous=s.decoded.getAndSet(bitmap);if(previous!=null)previous.recycle();postFrame(s);}
+                }else avc.feed(data);
+            }}catch(Exception e){s.stop.set(true);runOnUiThread(()->{if(active==s)status.setText("Video decoder failed; reconnect with compatible encoder");});}
+            finally{avc.close();surface.release();}
         },"confluence-decode");decoder.start();
         new Thread(()->{
             try{NativeClient.run(endpoint,secret,pin,cert,key,new NativeClient.Callbacks(){
-                public boolean isStopped(){return s.stop.get();}
+                public boolean isStopped(){return s.stop.get()||s.input.isUnsafe();}
+                public boolean wantsControl(){return s.requestControl;}
+                public void onControl(boolean granted){s.input.grant(granted);runOnUiThread(()->{if(active==s){arm.setEnabled(granted);arm.setText("Arm touch");}});}
+                public byte[] pollInput(){if(!s.fresh())s.input.release();return s.input.poll(SystemClock.elapsedRealtime());}
                 public void onFrame(byte[] data){if(!s.stop.get())s.encoded.set(data);}
-                public void onStatus(String message){runOnUiThread(()->{if(active==s)status.setText(message);});}
+                public void onStatus(String message){if(message.startsWith("Reconnecting")){s.lastFrame=0;s.encoded.set(null);s.input.release();}runOnUiThread(()->{if(active==s)status.setText(message);});}
             });}catch(Throwable e){runOnUiThread(()->{if(active==s)status.setText("Native client unavailable");});}
             finally{
                 Arrays.fill(key,(byte)0);s.stop.set(true);decoder.interrupt();
                 try{decoder.join(1500);}catch(InterruptedException ignored){}
                 Bitmap b=s.decoded.getAndSet(null);if(b!=null)b.recycle();
-                runOnUiThread(()->{if(active==s){active=null;setup.setVisibility(View.VISIBLE);disconnect.setEnabled(false);screen.setImageDrawable(null);getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);}});
+                runOnUiThread(()->{if(active==s){active=null;setup.setVisibility(View.VISIBLE);disconnect.setEnabled(false);arm.setEnabled(false);fullscreen.setEnabled(false);if(immersive)toggleFullscreen();screen.setVisibility(View.VISIBLE);screen.setImageDrawable(null);video.setAlpha(0f);getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);}});
             }
         },"confluence-quic").start();
     }
@@ -120,16 +159,46 @@ public final class MainActivity extends Activity {
         if(!s.posted.compareAndSet(false,true))return;
         runOnUiThread(()->{
             Bitmap image=s.decoded.getAndSet(null);
-            if(image!=null){if(active==s&&!s.stop.get())screen.setImageBitmap(image);else image.recycle();}
+            if(image!=null){if(active==s&&!s.stop.get()){screen.setImageBitmap(image);s.lastFrame=SystemClock.elapsedRealtime();}else image.recycle();}
             s.posted.set(false);
             if(s.decoded.get()!=null&&!s.stop.get())postFrame(s);
         });
     }
-    private void stop(){if(active!=null){active.stop.set(true);status.setText("Disconnecting…");disconnect.setEnabled(false);screen.setImageDrawable(null);}}
+    private void resizeVideo(){
+        Session s=active;if(s==null||s.width<1||s.height<1||display.getWidth()<1||display.getHeight()<1)return;
+        double factor=Math.min((double)display.getWidth()/s.width,(double)display.getHeight()/s.height);
+        int w=Math.max(1,(int)(s.width*factor)),h=Math.max(1,(int)(s.height*factor));
+        android.view.ViewGroup.LayoutParams p=video.getLayoutParams();if(p.width!=w||p.height!=h){p.width=w;p.height=h;video.setLayoutParams(p);s.input.release();arm.setText("Arm touch");}
+    }
+    private boolean touch(MotionEvent e){
+        Session s=active;if(s==null||!s.input.isArmed()||!s.fresh())return false;
+        if(e.getPointerCount()!=1){s.input.release();arm.setText("Arm touch");return true;}
+        int[] point=TouchInput.map(e.getX(),e.getY(),display.getWidth(),display.getHeight(),s.width,s.height);
+        switch(e.getActionMasked()){
+            case MotionEvent.ACTION_DOWN:s.input.press(point);break;
+            case MotionEvent.ACTION_MOVE:s.input.move(point);break;
+            case MotionEvent.ACTION_UP:s.input.up(point);break;
+            case MotionEvent.ACTION_CANCEL:s.input.release();arm.setText("Arm touch");break;
+        }
+        return true;
+    }
+    private void toggleFullscreen(){
+        immersive=!immersive;fullscreen.setText(immersive?"Exit fullscreen":"Fullscreen");
+        if(active!=null)active.input.release();arm.setText("Arm touch");
+        if(android.os.Build.VERSION.SDK_INT>=30){
+            WindowInsetsController c=getWindow().getInsetsController();if(c!=null){if(immersive){c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);c.hide(WindowInsets.Type.systemBars());}else c.show(WindowInsets.Type.systemBars());}
+        }else getWindow().getDecorView().setSystemUiVisibility(immersive?5894:0);
+        root.setPadding(immersive?0:20,immersive?0:16,immersive?0:20,immersive?0:16);
+    }
+    @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(!focused&&active!=null){active.input.release();arm.setText("Arm touch");}}
+    private void stop(){if(active!=null){active.input.release();active.stop.set(true);status.setText("Disconnecting…");disconnect.setEnabled(false);screen.setImageDrawable(null);}}
     @Override protected void onStop(){stop();super.onStop();}
     private static final class Session{
         final AtomicBoolean stop=new AtomicBoolean(),posted=new AtomicBoolean();
         final AtomicReference<byte[]> encoded=new AtomicReference<>();
         final AtomicReference<Bitmap> decoded=new AtomicReference<>();
+        final TouchInput input=new TouchInput();final boolean requestControl;volatile int width,height;volatile long lastFrame;
+        Session(boolean control){requestControl=control;}
+        boolean fresh(){return lastFrame>0&&SystemClock.elapsedRealtime()-lastFrame<500;}
     }
 }

@@ -49,6 +49,40 @@ async fn connect(ep:&Endpoint,addr:SocketAddr,pin:&CertificateDer<'static>,token
         Ok(c)
     }).await.context("Connection timed out")?
 }
+fn control_enabled(env:&mut JNIEnv,cb:&JObject)->Result<bool>{
+    Ok(env.call_method(cb,"wantsControl","()Z",&[])?.z()?)
+}
+fn control_state(env:&mut JNIEnv,cb:&JObject,granted:bool)->Result<()>{
+    env.call_method(cb,"onControl","(Z)V",&[jni::objects::JValue::Bool(granted as u8)])?;Ok(())
+}
+fn poll_input(env:&mut JNIEnv,cb:&JObject)->Result<Option<Vec<u8>>>{
+    let obj=env.call_method(cb,"pollInput","()[B",&[])?.l()?;
+    if obj.is_null(){return Ok(None);}
+    let array=JByteArray::from(obj);let data=env.convert_byte_array(&array)?;
+    env.delete_local_ref(array)?;
+    ensure!(data.len()==40&&data[0]==1&&data[1]<=1&&data[2]<=1&&data[3]==0&&
+        (data[1]!=0||data[2]==0)&&data[8..].iter().all(|b|*b==0),"Invalid touch state");
+    Ok(Some(data))
+}
+async fn input_channel(c:&Connection)->Result<Option<quinn::SendStream>>{
+    timeout(Duration::from_secs(4),async{
+        let (mut tx,mut rx)=c.open_bi().await?;
+        tx.write_all(b"CFI1").await?;
+        if rx.read_to_end(3).await?==b"YES"{Ok(Some(tx))}else{let _=tx.finish();Ok(None)}
+    }).await?
+}
+fn supported_video(body:&[u8])->bool{
+    if body.starts_with(&[255,216])&&body.ends_with(&[255,217]){return true;}
+    // Validate independent H.264 access units, same SPS/PPS/IDR contract as desktop.
+    let mut types=0u32;let mut first=None;let mut i=0;
+    while i+3<body.len(){
+        let n=if body[i..].starts_with(&[0,0,0,1]){4}else if body[i..].starts_with(&[0,0,1]){3}else{i+=1;continue};
+        if i+n>=body.len(){break;}
+        let kind=body[i+n]&31;if first.is_none(){first=Some((i,kind));}
+        types|=1u32<<kind;i+=n+1;
+    }
+    first==Some((0,9))&&types&((1<<7)|(1<<8)|(1<<5))==((1<<7)|(1<<8)|(1<<5))&&types&0x1e==0
+}
 async fn session(env:&mut JNIEnv<'_>,cb:&JObject<'_>,address:String,token:String,host:Vec<u8>,cert:Vec<u8>,key:Vec<u8>)->Result<()>{
     let addr:SocketAddr=address.parse().context("Enter an IPv4 address and port")?;
     ensure!(addr.is_ipv4()&&addr.port()!=0,"IPv4 endpoint required");
@@ -60,19 +94,26 @@ async fn session(env:&mut JNIEnv<'_>,cb:&JObject<'_>,address:String,token:String
     let mut c=connect(&endpoint,addr,&pin,&token).await?;
     loop {
         if stopped(env,cb)?{break;}
-        status(env,cb,"Connected — waiting for MJPEG")?;
+        control_state(env,cb,false)?;
+        status(env,cb,"Connected — waiting for video")?;
+        let mut input=if control_enabled(env,cb)?{input_channel(&c).await.unwrap_or(None)}else{None};
+        control_state(env,cb,input.is_some())?;
         let mut assembler=Assembler::new(250);let started=Instant::now();
         let mut last_frame=Instant::now();let mut feedback_at=Instant::now();
         let mut highest=0u64;let mut delivered=0u64;
         loop {
             if stopped(env,cb)?{c.close(0u32.into(),b"viewer stopped");return Ok(());}
-            match timeout(Duration::from_millis(200),c.read_datagram()).await{
+            if let Some(tx)=input.as_mut(){
+                if let Some(data)=poll_input(env,cb)?{
+                    if !matches!(timeout(Duration::from_millis(250),tx.write_all(&data)).await,Ok(Ok(()))){c.close(1u32.into(),b"input stalled");break;}
+                }
+            }
+            match timeout(Duration::from_millis(16),c.read_datagram()).await{
                 Ok(Ok(d))=>{
                     if let Ok(p)=Packet::decode(&d){
                         let id=p.frame;
                         if let Ok(Some(body))=assembler.push(p,started.elapsed().as_millis() as u64){
-                            // The initial Android client is deliberately MJPEG-only.
-                            ensure!(body.starts_with(&[255,216])&&body.ends_with(&[255,217]),"Set desktop encoder to MJPEG; disable timestamped A/V");
+                            ensure!(supported_video(&body),"Unsupported video; use independent H.264 or MJPEG and disable timestamped A/V");
                             frame(env,cb,&body)?;last_frame=Instant::now();
                             if id>highest{highest=id;delivered=delivered.saturating_add(1);}
                             if feedback_at.elapsed()>=Duration::from_secs(2){
@@ -88,6 +129,8 @@ async fn session(env:&mut JNIEnv<'_>,cb:&JObject<'_>,address:String,token:String
             }
             if last_frame.elapsed()>=Duration::from_secs(4){break;}
         }
+        control_state(env,cb,false)?;
+        if let Some(mut tx)=input{let _=tx.finish();}
         c.close(0u32.into(),b"viewer stalled");
         status(env,cb,"Reconnecting")?;
         let deadline=Instant::now()+Duration::from_secs(30);let mut delay=250u64;
