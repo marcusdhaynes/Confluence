@@ -1,9 +1,9 @@
 // Public client configuration. No privileged service key or persistent credentials.
 export const PROJECT='https://tbrqqjrzknhdnwcpkqro.supabase.co';
 export const PUBLIC_KEY="sb_publishable_BlALANbrrBPf_0IHiuL7HQ_55P6XiTS";
-const RPC=new Set(['confluence_list_devices','confluence_register_device','confluence_revoke_device']);
+const RPC=new Set(['confluence_list_devices','confluence_register_device','confluence_revoke_device','confluence_create_invite','confluence_list_invites','confluence_read_invite','confluence_answer_invite','confluence_cancel_invite']);
 export class Account {
-  #token=null; #refresh=null; #expires=0; #generation=0;
+  #token=null; #refresh=null; #expires=0; #generation=0; #refreshing=null;
   constructor(fetcher=globalThis.fetch,clock=Date.now){this.fetcher=fetcher;this.clock=clock;}
   get signedIn(){return !!this.#token;}
   async request(path,body,token=null){
@@ -33,7 +33,7 @@ export class Account {
     if(gen!==this.#generation)throw Error('Registration cancelled.');
     if(data?.access_token){this.#set(data);return true;}return false;
   }
-  clear(){this.#generation++;this.#token=null;this.#refresh=null;this.#expires=0;}
+  clear(){this.#generation++;this.#token=null;this.#refresh=null;this.#expires=0;this.#refreshing=null;}
   async signOut(){
     const token=this.#token;this.clear();
     if(token)await this.request('/auth/v1/logout?scope=local',{},token);
@@ -43,11 +43,19 @@ export class Account {
     if(!this.#token)throw Error('Sign in first.');
     const gen=this.#generation;
     if(this.clock()+30000>=this.#expires){
-      try{
-        const data=await this.request('/auth/v1/token?grant_type=refresh_token',{refresh_token:this.#refresh});
-        if(gen!==this.#generation)throw Error('Session ended.');
-        this.#set(data);
-      }catch(e){if(gen===this.#generation)this.clear();throw e;}
+      if(!this.#refreshing){
+        const refresh=this.#refresh;
+        this.#refreshing=(async()=>{
+          try{
+            const data=await this.request('/auth/v1/token?grant_type=refresh_token',{refresh_token:refresh});
+            if(gen!==this.#generation)throw Error('Session ended.');
+            this.#set(data);
+          }catch(e){if(gen===this.#generation)this.clear();throw e;}
+          finally{if(gen===this.#generation)this.#refreshing=null;}
+        })();
+      }
+      await this.#refreshing;
+      if(gen!==this.#generation)throw Error('Session ended.');
     }
     const result=await this.request('/rest/v1/rpc/'+name,args,this.#token);
     if(gen!==this.#generation)throw Error('Session ended.');
@@ -72,3 +80,5 @@ export async function certificateFingerprint(file,crypto=globalThis.crypto){
   if(new Uint8Array(data)[0]!==0x30)throw Error('Expected a DER-encoded public certificate.');
   return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',data)),x=>x.toString(16).padStart(2,'0')).join('');
 }
+
+export const account=new Account();

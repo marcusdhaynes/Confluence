@@ -1,19 +1,27 @@
 import {Adaptive} from './adaptive.mjs';
+import {account} from './account.mjs';
+import {Signaling,validId} from './signaling.mjs';
+const signaling=new Signaling(account);
 import {DEFAULT_ICE_SERVERS, parseIceServers} from './ice.mjs';
 const $=id=>document.getElementById(id);
 const video=$('video'), incoming=$('incoming'), outgoing=$('outgoing');
 let pc=null, capture=null, timer=null, epoch=0, busy=false, role=null, policy=null, previous=null, applied=null, sampling=false;
+let cloud=false,invite=null,pollTimer=null,polling=false;
 const ICE_KEY='confluence.iceServers.v1';
 function currentIceServers(){try{const raw=sessionStorage.getItem(ICE_KEY);return raw?parseIceServers(raw):DEFAULT_ICE_SERVERS;}catch{return DEFAULT_ICE_SERVERS;}}
 function loadIceSettings(){try{$('iceConfig').value=JSON.stringify(currentIceServers(),null,2);}catch{$('iceConfig').value=JSON.stringify(DEFAULT_ICE_SERVERS,null,2);}}
 const status=m=>{$('status').textContent=m;};
 function stop(){
+ const cancelled=invite;invite=null;cloud=false;clearInterval(pollTimer);pollTimer=null;polling=false;
+ if(cancelled&&account.signedIn)signaling.cancel(cancelled).catch(()=>{});
  epoch++;clearInterval(timer);timer=null;capture?.getTracks().forEach(t=>t.stop());capture=null;
  pc?.close();pc=null;role=null;video.srcObject=null;video.muted=false;incoming.value='';outgoing.value='';
  $('connection').textContent='Disconnected';$('stats').textContent='No metrics yet';previous=null;applied=null;sampling=false;busy=false;controls();status('Disconnected.');
 }
 function controls(){
- $('host').disabled=busy||!!pc;$('viewer').disabled=busy||!!pc;$('answer').disabled=busy||role!=='host'||pc?.signalingState!=='have-local-offer';
+ $('host').disabled=busy||!!pc;$('viewer').disabled=busy||!!pc;$('answer').disabled=busy||cloud||role!=='host'||pc?.signalingState!=='have-local-offer';
+ $('cloudHost').disabled=busy||!!pc||!account.signedIn;$('cloudJoin').disabled=busy||!!pc||!account.signedIn;
+ $('cloudRefresh').disabled=busy||!!pc||!account.signedIn;
  $('mode').disabled=busy||!!pc;$('copy').disabled=!outgoing.value;$('iceConfig').disabled=busy||!!pc;$('saveIce').disabled=busy||!!pc;$('defaultIce').disabled=busy||!!pc;
 }
 function makePeer(myEpoch){
@@ -74,20 +82,54 @@ async function sample(peer,myEpoch){
  finally{if(epoch===myEpoch)sampling=false;}
 }
 async function run(fn){if(busy)return;busy=true;controls();const id=epoch;try{await fn(id);}catch(e){if(id===epoch){stop();status(e.message);}}finally{if(id===epoch){busy=false;controls();}}}
-$('host').onclick=()=>run(async id=>{
+async function startHost(id,useCloud=false){
  if(!navigator.mediaDevices?.getDisplayMedia)throw Error('Screen capture requires HTTPS or localhost and a supported browser.');
  const stream=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:{ideal:60}},audio:true});
  if(id!==epoch){stream.getTracks().forEach(t=>t.stop());return;}
  capture=stream;role='host';policy=new Adaptive(Number($('mode').value));pc=makePeer(id);const peer=pc;
  video.muted=true;video.srcObject=stream;for(const track of stream.getTracks()){peer.addTrack(track,stream);if(track.kind==='video')track.onended=()=>{if(id===epoch)stop();};}
  await peer.setLocalDescription(await peer.createOffer());await gather(peer);if(id!==epoch)return;
- outgoing.value=JSON.stringify(peer.localDescription);status('Send offer privately to viewer, then paste their answer.');timer=setInterval(()=>sample(peer,id),1000);
-});
-$('viewer').onclick=()=>run(async id=>{
- const offer=parse('offer');role='viewer';pc=makePeer(id);const peer=pc;
+ outgoing.value=JSON.stringify(peer.localDescription);timer=setInterval(()=>sample(peer,id),1000);
+ if(!useCloud){status('Send offer privately to viewer, then paste their answer.');return;}
+ const created=await signaling.create($('cloudLabel').value,peer.localDescription.sdp);
+ if(id!==epoch){if(account.signedIn)signaling.cancel(created).catch(()=>{});return;}
+ invite=created;outgoing.value='';status('Invitation published for your signed-in devices. Expires in five minutes.');
+ pollTimer=setInterval(()=>pollAnswer(peer,id,created),1500);
+}
+async function startViewer(id,offer,inviteId=null){
+ role='viewer';pc=makePeer(id);const peer=pc;
  await peer.setRemoteDescription(offer);await peer.setLocalDescription(await peer.createAnswer());await gather(peer);if(id!==epoch)return;
- outgoing.value=JSON.stringify(peer.localDescription);status('Send answer privately to host.');timer=setInterval(()=>sample(peer,id),1000);
+ if(inviteId){await signaling.answer(inviteId,peer.localDescription.sdp);if(id!==epoch)return;status('Invitation answered; establishing encrypted connection.');}
+ else{outgoing.value=JSON.stringify(peer.localDescription);status('Send answer privately to host.');}
+ timer=setInterval(()=>sample(peer,id),1000);
+}
+async function pollAnswer(peer,id,code){
+ if(polling||id!==epoch||invite!==code)return;polling=true;
+ try{
+  const row=await signaling.read(code);if(id!==epoch||invite!==code)return;
+  if(!row){stop();status('Invitation expired or cancelled.');return;}
+  if(row.answer){
+   clearInterval(pollTimer);pollTimer=null;
+   await peer.setRemoteDescription(row.answer);if(id!==epoch)return;
+   invite=null;await signaling.cancel(code).catch(()=>{});if(id===epoch)status('Answer applied; establishing connection.');
+  }
+ }catch(e){if(id===epoch){stop();status('Signaling stopped: '+e.message);}}
+ finally{if(id===epoch)polling=false;}
+}
+$('host').onclick=()=>run(id=>startHost(id));
+$('viewer').onclick=()=>run(id=>startViewer(id,parse('offer')));
+$('cloudHost').onclick=()=>run(async id=>{if(!account.signedIn)throw Error('Sign in first.');cloud=true;await startHost(id,true);});
+$('cloudRefresh').onclick=()=>run(async id=>{
+ const rows=await signaling.list();if(id!==epoch)return;const list=$('cloudInvites');list.replaceChildren();
+ for(const r of rows){const option=document.createElement('option');option.value=r.id;option.textContent=r.label;list.append(option);}
+ status(rows.length?'Choose a screen invitation from your account.':'No pending invitations. Start sharing on your other device.');
 });
+$('cloudJoin').onclick=()=>run(async id=>{
+ const code=validId($('cloudInvites').value);cloud=true;const row=await signaling.read(code);if(id!==epoch)return;
+ if(!row||row.answer)throw Error('Invitation expired or already answered.');await startViewer(id,row.offer,code);
+});
+window.addEventListener('confluence-account-state',()=>{if(!account.signedIn){$('cloudInvites').replaceChildren();if(cloud)stop();}controls();});
+window.addEventListener('confluence-account-signout',()=>{if(cloud)stop();});
 $('answer').onclick=()=>run(async id=>{const peer=pc;if(!peer||role!=='host')throw Error('No active host session');await peer.setRemoteDescription(parse('answer'));if(id===epoch)status('Answer applied; establishing connection.');});
 $('copy').onclick=async()=>{try{await navigator.clipboard.writeText(outgoing.value);status('Copied. Exchange privately.');}catch{outgoing.select();status('Select and copy the message manually.');}};
 $('saveIce').onclick=()=>{try{const servers=parseIceServers($('iceConfig').value);sessionStorage.setItem(ICE_KEY,JSON.stringify(servers));status('Connection settings saved. Disconnect and reconnect to apply them.');}catch(e){status('Invalid connection settings: '+e.message);}};

@@ -1,6 +1,5 @@
-import {Account,certificateFingerprint} from './account.mjs';
+import {account,certificateFingerprint} from './account.mjs';
 const $=id=>document.getElementById(id);
-const account=new Account();
 const buttons=['accountLogin','accountSignup','accountLogout','deviceAdd','deviceRefresh'];
 let busy=false;
 function controls(){
@@ -9,6 +8,7 @@ function controls(){
   $('accountSignup').disabled=busy||account.signedIn;
   for(const id of ['accountLogout','deviceAdd','deviceRefresh','deviceCert'])$(id).disabled=busy||!account.signedIn;
   $('accountEmail').disabled=busy||account.signedIn;$('accountPassword').disabled=busy||account.signedIn;
+  window.dispatchEvent(new Event('confluence-account-state'));
   $('deviceList').querySelectorAll('button').forEach(b=>{b.disabled=busy||!account.signedIn;});
 }
 function message(text){$('accountStatus').textContent=text;}
@@ -36,7 +36,7 @@ async function refresh(){
 }
 $('accountLogin').onclick=()=>run(async()=>{const password=$('accountPassword').value;$('accountPassword').value='';await account.signIn($('accountEmail').value.trim(),password);await refresh();message('Signed in.');});
 $('accountSignup').onclick=()=>run(async()=>{const password=$('accountPassword').value;$('accountPassword').value='';const signed=await account.signUp($('accountEmail').value.trim(),password);if(signed){await refresh();message('Signed in.');}else message('Check your email for confirmation, then return here to sign in.');});
-$('accountLogout').onclick=()=>run(async()=>{try{await account.signOut();message('Signed out.');}finally{$('deviceList').replaceChildren();$('accountPassword').value='';$('deviceFingerprint').value='';$('deviceName').value='';$('deviceCert').value='';}});
+$('accountLogout').onclick=()=>run(async()=>{window.dispatchEvent(new Event('confluence-account-signout'));try{await account.signOut();message('Signed out.');}finally{$('deviceList').replaceChildren();$('accountPassword').value='';$('deviceFingerprint').value='';$('deviceName').value='';$('deviceCert').value='';}});
 $('deviceAdd').onclick=()=>run(async()=>{await account.register($('deviceName').value,$('deviceFingerprint').value);$('deviceFingerprint').value='';$('deviceName').value='';$('deviceCert').value='';await refresh();message('Device registered. Private-key verification is not enabled yet.');});
 $('deviceRefresh').onclick=()=>run(async()=>{await refresh();message('Device list updated.');});
 $('deviceCert').onchange=()=>run(async()=>{$('deviceFingerprint').value=await certificateFingerprint($('deviceCert').files[0]);$('deviceCert').value='';});
