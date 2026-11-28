@@ -94,7 +94,8 @@ def build(o,mode,system=None,which=shutil.which):
     env={}
     if o.recover:cmd+=['--recover']
     if o.audio:
-        if not o.recover or o.control:raise ValueError('Audio currently requires view-only recovery mode.')
+        if not o.recover:raise ValueError('Audio requires recovery mode.')
+        if mode=='viewer' and not which('ffplay'):raise ValueError('Audio playback requires FFplay.')
         if not 0<=o.volume<=100:raise ValueError('Audio volume must be 0–100.')
         if system=='Windows' and not o.opus_library:raise ValueError('Select a trusted local Opus DLL.')
         cmd+=['--audio','--audio-volume',str(o.volume)]

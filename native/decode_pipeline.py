@@ -119,17 +119,14 @@ class Decoder:
             if not thread.is_alive() and not pipe.closed:pipe.close()
         if self.writer.is_alive() or self.reader.is_alive():raise RuntimeError('Decoder workers did not stop')
 
-def stream(native,publish,done,request='auto-safe',max_width=1920,max_height=1080,on_backend=None):
+def stream(native,publish,done,request='auto-safe',max_width=1920,max_height=1080,on_backend=None,audio=None):
     incoming=Latest();eof=threading.Event();errors=[];decoder=None;fmt=None
     last=None;backend='no';fallback=False;received=0;decoded=0;discarded=0
     def read_native():
         try:
-            while not done.is_set():
-                first=native.stdout.read(1)
-                if not first:break
-                size,=struct.unpack('>I',first+read_exact(native.stdout,3))
-                if not 0<size<=MAX_FRAME:raise ValueError('Invalid encoded frame size')
-                frame=read_exact(native.stdout,size)
+            from av_stream import packets
+            for frame in packets(native.stdout,audio):
+                if done.is_set():break
                 incoming.put(frame)
         except (OSError,ValueError,EOFError) as e:
             if not done.is_set():errors.append(e)

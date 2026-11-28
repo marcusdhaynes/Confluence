@@ -1,4 +1,6 @@
 import math
+import io
+from av_stream import packets
 import os
 import pathlib
 import queue
@@ -28,6 +30,18 @@ class AudioTests(unittest.TestCase):
         for s in [100,101,102]:j.push(s,b'x')
         self.assertEqual(j.pop(),('packet',b'x'))
         j.push(200,b'y');self.assertEqual(j.pop(),('idle',None))
+    def test_interleaved_demux_and_bounded_playout(self):
+        a=pack(1,b'abc');v=b'video'
+        data=struct.pack('>I',FLAG|len(a))+a+struct.pack('>I',len(v))+v
+        seen=[]
+        self.assertEqual(list(packets(io.BytesIO(data),seen.append)),[v])
+        self.assertEqual(seen,[a])
+        self.assertEqual(list(packets(io.BytesIO(data))),[v])
+        with self.assertRaises(ValueError):list(packets(io.BytesIO(struct.pack('>I',FLAG|1001))))
+        j=Jitter()
+        for s in range(1,9):j.push(s,bytes([s]))
+        self.assertTrue(j.trim());self.assertEqual(j.trimmed,5)
+        self.assertTrue(j.discontinuity);self.assertEqual(j.pop(),('packet',b'\x06'))
     def test_real_opus_encode_decode_and_plc(self):
         lib=load_opus()
         enc=Opus(lib,True);dec=Opus(lib)
@@ -64,7 +78,7 @@ class NativeAudioTests(unittest.TestCase):
             try:
                 addr=host.stderr.readline().decode().split()[1];host.stderr.readline()
                 token=host.stderr.readline().decode().split()[2]
-                viewer=subprocess.Popen([str(NATIVE),'--view','--recover','--audio','--address',addr,'--trust-cert',cert],stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=dict(os.environ,CONFLUENCE_TOKEN=token))
+                viewer=subprocess.Popen([str(NATIVE),'--view','--recover','--audio','--control','--address',addr,'--trust-cert',cert],stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=dict(os.environ,CONFLUENCE_TOKEN=token))
                 self.assertIn(b'CONNECTED',viewer.stderr.readline())
                 def send():
                     try:

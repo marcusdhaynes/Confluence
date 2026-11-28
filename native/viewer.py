@@ -48,7 +48,7 @@ def map_pointer(x,y,rect):
     if not (left<=x<left+w and top<=y<top+h): return None
     return round((x-left)/max(1,w-1)*65535),round((y-top)/max(1,h-1)*65535)
 
-def stream(native, publish, done,max_width=MAX_WIDTH,max_height=MAX_HEIGHT):
+def stream(native, publish, done,max_width=MAX_WIDTH,max_height=MAX_HEIGHT,audio=None):
     decoder=None
     reader=None
     errors=[]
@@ -63,12 +63,9 @@ def stream(native, publish, done,max_width=MAX_WIDTH,max_height=MAX_HEIGHT):
             if decoder.poll() is None and errors: decoder.terminate()
     try:
         fmt=None
-        while not done.is_set():
-            first=native.stdout.read(1)
-            if not first: break
-            size,=struct.unpack('>I',first+read_exact(native.stdout,3))
-            if not 0<size<=MAX_FRAME: raise ValueError('Invalid encoded frame size')
-            frame=read_exact(native.stdout,size)
+        from av_stream import packets
+        for frame in packets(native.stdout,audio):
+            if done.is_set():break
             current=codec_format(frame)
             if decoder is None:
                 fmt=current

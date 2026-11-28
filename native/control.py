@@ -48,7 +48,7 @@ class InputQueue:
     def get(self,timeout):
         return self.queue.get(timeout=timeout)
 
-def run_panel(native, recover=False, extended=False, controller_index=None):
+def run_panel(native, recover=False, extended=False, controller_index=None,audio_player=None):
     import tkinter as tk
     from viewer import stream, map_pointer
     root=tk.Tk();root.title('Confluence • Remote desktop');root.geometry('1000x650');root.minsize(980,620)
@@ -105,7 +105,7 @@ def run_panel(native, recover=False, extended=False, controller_index=None):
             line=raw.decode(errors='replace').strip()
             if line.startswith('INPUT '): messages.put(line)
     def playback():
-        try: stream(native,publish_video,done)
+        try: stream(native,publish_video,done,audio=audio_player.push if audio_player else None)
         except Exception as e: playback_failed.set();messages.put(str(e))
         finally: done.set()
     def release(_=None):
@@ -195,6 +195,7 @@ def run_panel(native, recover=False, extended=False, controller_index=None):
             w,h,rgb=latest_video.get_nowait()
             image=tk.PhotoImage(data=f'P6\n{w} {h}\n255\n'.encode()+rgb,format='PPM')
             pad.itemconfigure(image_id,image=image);pad.itemconfigure(placeholder,state='hidden');displayed=True
+            if audio_player:audio_player.video_presented()
         except queue.Empty:pass
         if image is not None:
             w,h=image.width(),image.height()

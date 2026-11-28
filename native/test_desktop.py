@@ -30,7 +30,11 @@ class DesktopTests(unittest.TestCase):
         self.assertNotIn(self.o.token,args);self.assertEqual(env['CONFLUENCE_TOKEN'],self.o.token)
     def test_incompatible_features_rejected(self):
         self.o.audio=True;self.o.control=True
+        self.o.opus_library=str(self.native)
+        args,_=self.build('viewer');self.assertIn('--audio',args);self.assertIn('--control',args)
+        self.o.recover=False
         with self.assertRaises(ValueError):self.build('viewer')
+        self.o.recover=True
         self.o.audio=False;self.o.control=False;self.o.gamepad='0'
         with self.assertRaises(ValueError):self.build('viewer')
     def test_validation_and_redaction(self):

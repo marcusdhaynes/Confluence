@@ -153,8 +153,8 @@ def serve(args):
     if args.recover:
         native_cmd.append('--recover')
     if args.audio:
-        if not args.recover or args.allow_input or not args.allow_audio_capture:
-            raise ValueError('Audio requires view-only --recover and explicit --allow-audio-capture')
+        if not args.recover or not args.allow_audio_capture:
+            raise ValueError('Audio requires --recover and explicit --allow-audio-capture')
         from audio import load_opus,audio_command
         audio_lib=load_opus(args.opus_library)
         audio_cmd=audio_command(args.audio_source,args.audio_device)
@@ -185,9 +185,18 @@ def serve(args):
     capture = None
     worker = None
     audio_capture=None
-    write_lock=threading.Lock()
+    audio_pending=queue.Queue(maxsize=3)
     def send_audio(body):
-        with write_lock:
+        # Capture never blocks on the video/native pipe.
+        try:audio_pending.put_nowait(body)
+        except queue.Full:
+            try:audio_pending.get_nowait()
+            except queue.Empty:pass
+            audio_pending.put_nowait(body)
+    def drain_audio():
+        for _ in range(3):
+            try:body=audio_pending.get_nowait()
+            except queue.Empty:return
             host.stdin.write(struct.pack('>I',0x80000000|len(body))+body);host.stdin.flush()
     def start_capture(p):
         process = subprocess.Popen(command_for(p), stdout=subprocess.PIPE, bufsize=0)
@@ -236,13 +245,14 @@ def serve(args):
                 print(f'Adaptive quality: width={profile.width} bitrate={profile.kbps} fps={profile.fps}',
                       file=sys.stderr, flush=True)
                 capture, worker, latest, finished, failure = start_capture(profile)
+            drain_audio()
             try:
-                frame = latest.get(timeout=0.2)
+                frame = latest.get(timeout=.02 if args.audio else .2)
             except queue.Empty:
                 if finished.is_set(): break
                 continue
             if pacer.admit():
-                with write_lock:write_frame(host.stdin, frame)
+                write_frame(host.stdin, frame)
         if failure and not stop_requested(args):
             raise failure[0]
         if audio_capture is not None:audio_capture.close();audio_capture=None
@@ -282,7 +292,8 @@ def view(args):
     if args.recover:
         cmd.append('--recover')
     if args.audio:
-        if not args.recover or args.control:raise ValueError('Audio currently requires view-only --recover')
+        if not args.recover:raise ValueError('Audio requires --recover')
+        if not shutil.which('ffplay'):raise ValueError('ffplay is required for audio output')
         from audio import load_opus
         audio_lib=load_opus(args.opus_library)
         cmd.append('--audio')
@@ -297,14 +308,19 @@ def view(args):
             if stop_requested(args):return ('closed',False) if args.recover else 0
             native=subprocess.Popen(cmd+['--control']+(['--extended-input'] if args.extended_input else [])+(['--gamepad'] if args.gamepad is not None else []),stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env,bufsize=0)
             watch_view_stop(args,native)
+            audio_player=None
             try:
+                if args.audio:
+                    from audio import Playback
+                    audio_player=Playback(audio_lib,args.audio_volume,gate_video=True)
                 if args.renderer!='legacy':
-                    try:return run_gpu(native,args.recover,args.extended_input or args.gamepad is not None,args.gamepad,accelerated=args.renderer!='software',fullscreen=args.fullscreen,hwdec='no' if args.renderer=='software' else args.hwdec)
+                    try:return run_gpu(native,args.recover,args.extended_input or args.gamepad is not None,args.gamepad,accelerated=args.renderer!='software',fullscreen=args.fullscreen,hwdec='no' if args.renderer=='software' else args.hwdec,audio_player=audio_player)
                     except DisplayUnavailable:
                         print('SDL display unavailable; falling back to focused Tk control panel',file=sys.stderr,flush=True)
-                return run_panel(native, recover=args.recover, extended=args.extended_input or args.gamepad is not None, controller_index=args.gamepad)
+                return run_panel(native, recover=args.recover, extended=args.extended_input or args.gamepad is not None, controller_index=args.gamepad,audio_player=audio_player)
             finally:
                 stop(native)
+                if audio_player:audio_player.close()
                 for pipe in (native.stdin,native.stdout,native.stderr):
                     if pipe:pipe.close()
         if args.recover:
@@ -418,7 +434,7 @@ def main():
     parser.add_argument('--relay-config',help='Private role-specific relay config; never share')
     parser.add_argument('--relay-mode',choices=['direct','auto','relay-only'],default='direct')
     parser.add_argument('--recover', action='store_true', help='Opt-in recovery with a 30-second reconnect window; enable on both endpoints')
-    parser.add_argument('--audio', action='store_true', help='Opt-in Opus audio on view-only recoverable sessions')
+    parser.add_argument('--audio', action='store_true', help='Opt-in Opus audio on recoverable view/control sessions')
     parser.add_argument('--allow-audio-capture', action='store_true')
     parser.add_argument('--audio-source', choices=['synthetic','system'], default='synthetic')
     parser.add_argument('--audio-device', help='Explicit system monitor/loopback capture device')

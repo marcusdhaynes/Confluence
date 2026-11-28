@@ -63,7 +63,7 @@ class TextureDisplay:
         if self.window:self.window.destroy();self.window=None
         self.pg.display.quit()
 
-def run(native,recover,extended,controller_index,accelerated=True,fullscreen=False,hwdec='auto-safe'):
+def run(native,recover,extended,controller_index,accelerated=True,fullscreen=False,hwdec='auto-safe',audio_player=None):
     # Startup failure is safe to fall back from: no stream or input consumed yet.
     try:display=TextureDisplay(accelerated,fullscreen)
     except Exception as e:raise DisplayUnavailable('SDL accelerated display unavailable') from e
@@ -116,7 +116,7 @@ def run(native,recover,extended,controller_index,accelerated=True,fullscreen=Fal
                 try:latest.get_nowait()
                 except queue.Empty:pass
                 latest.put_nowait(data)
-        try:stream(native,frame,done,request=hwdec,max_width=1920,max_height=1080,on_backend=lambda mode:notice('decoder:'+mode))
+        try:stream(native,frame,done,request=hwdec,max_width=1920,max_height=1080,on_backend=lambda mode:notice('decoder:'+mode),audio=audio_player.push if audio_player else None)
         except Exception:notice('decoder-failed')
         finally:done.set()
     threads=[threading.Thread(target=fn,daemon=True) for fn in (write,stderr,receive)]
@@ -138,6 +138,7 @@ def run(native,recover,extended,controller_index,accelerated=True,fullscreen=Fal
             except queue.Empty:frame=None
             if frame:
                 rect=display.frame(frame);displayed=bool(rect);last_frame=now
+                if displayed and audio_player:audio_player.video_presented()
             elif displayed and now-last_frame>1 and (armed or (pad_gate and pad_gate.armed)):
                 release();display.window.title=title+' | Video stalled; click to rearm after recovery'
             for event in pg.event.get():

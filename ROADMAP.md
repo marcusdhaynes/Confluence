@@ -31,3 +31,5 @@ Integrated operator-configured relay adapters, direct-first automatic fallback a
 Integrated SDL accelerated control viewer with CPU-decoded bounded 1080p RGB texture presentation, explicit focused input, relative mouse, controller arming and software/Tk fallback implemented. Physical GPU/input testing and hardware decoding/zero-copy remain pending.
 
 Control viewer now has bounded latest-only decode queues, runtime H.264 hardware decoder probing and CPU failover; GPU surface presentation remains copy-back RGB rather than zero-copy. CI and physical hardware verification pending.
+
+Public desktop preview 336df674e5ef published with all four packaging checks and integrated release validation successful. Subsequent recoverable control audio, bounded capture/demux and video freshness-gated jitter trimming implemented; physical audio/control and timestamped A/V synchronization remain pending.

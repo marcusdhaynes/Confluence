@@ -99,11 +99,11 @@ def unpack(body):
 class Jitter:
     """Reorder a few packets, bound backlog, and stop concealment on stalls."""
     def __init__(self):
-        self.pending={};self.next=None;self.misses=0;self.started=False;self.highest=0
+        self.pending={};self.next=None;self.misses=0;self.started=False;self.highest=0;self.discontinuity=False;self.trimmed=0
     def push(self,seq,packet):
         if self.next is not None and seq<self.next:return
         if self.next is not None and seq>=self.next+8:
-            self.pending.clear();self.next=None;self.started=False;self.misses=0
+            self.pending.clear();self.next=None;self.started=False;self.misses=0;self.discontinuity=True
         if self.next is None and self.highest and seq+8<self.highest:return
         self.highest=max(self.highest,seq)
         if len(self.pending)>=8 and seq not in self.pending:
@@ -111,6 +111,14 @@ class Jitter:
             if seq<=oldest:return
             del self.pending[oldest]
         self.pending.setdefault(seq,packet)
+    def trim(self,target=3):
+        """Drop a contiguous stale prefix when audio backlog exceeds five packets."""
+        if len(self.pending)<=5:return False
+        keep=sorted(self.pending)[-target:]
+        removed=len(self.pending)-len(keep)
+        self.pending={s:self.pending[s] for s in keep};self.next=None
+        self.started=False;self.misses=0;self.trimmed+=removed;self.discontinuity=True
+        return True
     def pop(self):
         if not self.started:
             if len(self.pending)<3:return 'idle',None
@@ -154,27 +162,40 @@ class Capture:
             self.proc.stdout.close();self.codec.close()
 
 class Playback:
-    def __init__(self,lib,volume=100):
+    def __init__(self,lib,volume=100,gate_video=False):
         if not 0<=volume<=100:raise ValueError('Audio volume must be 0–100')
         self.lib=lib;self.codec=Opus(lib);self.queue=queue.Queue(maxsize=8)
         self.done=threading.Event();self.error=None;self.proc=None
+        self.gate_video=gate_video;self.video_at=0.;self.lock=threading.Lock();self.trimmed=0
         try:
             self.proc=subprocess.Popen(['ffplay','-hide_banner','-loglevel','error','-nodisp',
               '-autoexit','-volume',str(volume),'-f','s16le','-ar',str(RATE),'-ac','2','-i','pipe:0'],
               stdin=subprocess.PIPE,bufsize=0)
         except Exception:self.codec.close();raise
         def run():
-            jitter=Jitter();deadline=time.monotonic()
+            jitter=Jitter();deadline=time.monotonic();was_live=False
             try:
                 while not self.done.is_set():
                     while True:
                         try:seq,packet=self.queue.get_nowait();jitter.push(seq,packet)
                         except queue.Empty:break
-                    kind,packet=jitter.pop()
-                    if kind=='reset':
+                    with self.lock:live=not self.gate_video or time.monotonic()-self.video_at<.5
+                    if not live:
+                        if was_live or jitter.pending:jitter=Jitter();jitter.discontinuity=True
+                        kind,packet='idle',None
+                    else:
+                        jitter.trim();self.trimmed+=jitter.trimmed;jitter.trimmed=0
+                        kind,packet=jitter.pop()
+                    was_live=live
+                    if kind=='reset' or jitter.discontinuity:
+                        jitter.discontinuity=False
                         self.codec.close();self.codec=Opus(self.lib)
                     pcm=self.codec.decode(packet) if kind in ('packet','loss') else bytes(PCM_BYTES)
-                    self.proc.stdin.write(pcm)
+                    data=memoryview(pcm)
+                    while data and not self.done.is_set():
+                        n=self.proc.stdin.write(data)
+                        if not n:raise BrokenPipeError('Audio output closed')
+                        data=data[n:]
                     deadline+=.02
                     now=time.monotonic()
                     if deadline<now-.04:deadline=now
@@ -182,8 +203,13 @@ class Playback:
             except Exception as e:
                 if not self.done.is_set():self.error=e
         self.thread=threading.Thread(target=run,daemon=True);self.thread.start()
+    def video_presented(self):
+        with self.lock:self.video_at=time.monotonic()
     def push(self,body):
+        if self.error:raise RuntimeError('Audio playback failed') from self.error
         item=unpack(body)
+        with self.lock:
+            if self.gate_video and time.monotonic()-self.video_at>=.5:return
         try:self.queue.put_nowait(item)
         except queue.Full:
             try:self.queue.get_nowait()

@@ -266,7 +266,7 @@ async fn main()->Result<()>{
  }else{None};
  let controller=args.iter().any(|x|x=="--gamepad");
  let audio_enabled=args.iter().any(|x|x=="--audio");
- ensure!(!audio_enabled||args.iter().any(|x|x=="--recover")&&!args.iter().any(|x|matches!(x.as_str(),"--control"|"--allow-input")),"audio currently requires view-only --recover");
+ ensure!(!audio_enabled||args.iter().any(|x|x=="--recover"),"audio requires --recover");
  ensure!(!controller||args.iter().any(|x|x=="--view")&&args.iter().any(|x|x=="--control"),"--gamepad requires --view --control");
  if args.iter().any(|x|x=="--generate-identity"){return generate_identity(&flag_value(&args,"--cert")?,&flag_value(&args,"--key")?);}
  if args.iter().any(|x|x=="--recover"){
