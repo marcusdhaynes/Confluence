@@ -134,6 +134,10 @@ def serve(args):
             capture_base.insert(capture_base.index('-i'), '-re')
         return encoder_command(capture_base, encoder, p.kbps)
     native_cmd = [args.native,'--host','--bind',args.bind,'--cert',args.cert,'--key',args.key,'--frame-budget-ms',str(args.frame_budget_ms)]
+    if args.recover:
+        if args.allow_input:
+            raise ValueError('Recovery currently supports view-only sessions')
+        native_cmd.append('--recover')
     if args.allow_input:
         if platform.system()!='Windows' or args.source!='screen' or not args.allow_screen_capture:
             raise ValueError('Remote input requires a Windows screen host and explicit capture consent')
@@ -231,6 +235,10 @@ def view(args):
     env = os.environ.copy()
     env['CONFLUENCE_TOKEN'] = args.token or env.get('CONFLUENCE_TOKEN') or getpass.getpass('Host pairing token: ')
     cmd=[args.native,'--view','--address',args.address,'--trust-cert',args.trust_cert]
+    if args.recover:
+        if args.control:
+            raise ValueError('Recovery currently supports view-only sessions')
+        cmd.append('--recover')
     if args.control:
         import tkinter
         from control import run_panel
@@ -286,6 +294,7 @@ def main():
     parser.add_argument('--source', choices=['synthetic', 'screen'], default='synthetic')
     parser.add_argument('--allow-screen-capture', action='store_true')
     parser.add_argument('--allow-input', action='store_true', help='Explicitly allow the paired viewer to control this Windows screen host')
+    parser.add_argument('--recover', action='store_true', help='Opt-in view-only recovery with a 30-second reconnect window; enable on both endpoints')
     parser.add_argument('--control', action='store_true', help='Open a focused input panel; the host must authorize input')
     parser.add_argument('--device')
     parser.add_argument('--encoder', choices=ENCODER_CHOICES, default='auto', help='Live host codec; auto tests GPU encoders then falls back')

@@ -14,3 +14,4 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo build --release --manifest-path native/Cargo.toml
       - run: python3 -m unittest discover -s native -p test_quic_session.py -v
+      - run: timeout 90 python3 -m unittest discover -s native -p test_recovery.py -v

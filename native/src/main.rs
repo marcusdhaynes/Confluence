@@ -1,6 +1,7 @@
 //! Native QUIC transport; remote input is explicitly opt-in.
 mod input;
 mod feedback;
+mod recovery;
 struct AbortInput(tokio::task::JoinHandle<()>);
 impl Drop for AbortInput {fn drop(&mut self){self.0.abort();}}
 use anyhow::{ensure, Context, Result};
@@ -238,6 +239,12 @@ async fn probe()->Result<()>{
 async fn main()->Result<()>{
  let args=std::env::args().skip(1).collect::<Vec<_>>();
  if args.iter().any(|x|x=="--generate-identity"){return generate_identity(&flag_value(&args,"--cert")?,&flag_value(&args,"--key")?);}
+ if args.iter().any(|x|x=="--recover"){
+  ensure!(!args.iter().any(|x|matches!(x.as_str(),"--allow-input"|"--control"|"--drop-first-shard"|"--drop-burst")),"recovery currently supports view-only sessions without diagnostic shard dropping");
+  if args.iter().any(|x|x=="--host"){return recovery::host(&flag_value(&args,"--bind")?,&flag_value(&args,"--cert")?,&flag_value(&args,"--key")?,optional_budget(&args)?).await;}
+  if args.iter().any(|x|x=="--view"){return recovery::viewer(&flag_value(&args,"--address")?,&flag_value(&args,"--trust-cert")?).await;}
+  anyhow::bail!("--recover requires --host or --view");
+ }
  if args.iter().any(|x|x=="--host"){return remote_host(&flag_value(&args,"--bind")?,&flag_value(&args,"--cert")?,&flag_value(&args,"--key")?,args.iter().any(|x|x=="--drop-first-shard"),args.iter().any(|x|x=="--allow-input"),args.iter().any(|x|x=="--drop-burst"),optional_budget(&args)?).await;}
  if args.iter().any(|x|x=="--view"){return remote_view(&flag_value(&args,"--address")?,&flag_value(&args,"--trust-cert")?,args.iter().any(|x|x=="--control")).await;}
  if args.iter().any(|x|x=="--media"){return media_session().await;}

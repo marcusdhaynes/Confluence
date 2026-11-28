@@ -1,0 +1,203 @@
+//! Opt-in, view-only bounded recovery. Capture survives a network outage.
+use super::{authenticate_host,authenticate_viewer,feedback,load_certs,load_key,queue_before,AbortInput};
+use anyhow::{ensure,Context,Result};
+use bytes::Bytes;
+use confluence_engine::packet::{fragment_resilient,Assembler,Packet,MAX_FRAME};
+use quinn::{ClientConfig,Connection,ConnectionError,Endpoint,ServerConfig,TransportConfig};
+use rand::RngCore;
+use std::{io::Read,net::SocketAddr,sync::{Arc,Mutex,atomic::{AtomicU64,Ordering}},time::{Duration,Instant}};
+use tokio::{io::AsyncWriteExt,sync::watch,time::{timeout_at,Instant as Clock}};
+
+const GRACE:Duration=Duration::from_secs(30);
+const STALL:Duration=Duration::from_secs(4);
+const HANDSHAKE:Duration=Duration::from_secs(4);
+
+fn transport()->Arc<TransportConfig>{
+    let mut t=TransportConfig::default();
+    t.datagram_send_buffer_size(128*1024);
+    t.max_idle_timeout(Some(Duration::from_secs(5).try_into().expect("valid idle timeout")));
+    t.keep_alive_interval(Some(Duration::from_secs(1)));
+    Arc::new(t)
+}
+
+#[derive(Clone)]
+enum Capture{Waiting,Frame(Bytes),End,Error(String)}
+fn capture_pipe()->watch::Receiver<Capture>{
+    let (tx,rx)=watch::channel(Capture::Waiting);
+    std::thread::spawn(move||{
+        let mut input=std::io::stdin().lock();
+        loop{
+            let next=(||->Result<Option<Bytes>>{
+                let mut header=[0u8;4];
+                if input.read(&mut header[..1])?==0{return Ok(None);}
+                input.read_exact(&mut header[1..])?;
+                let size=u32::from_be_bytes(header) as usize;
+                ensure!(size>0&&size<=MAX_FRAME,"invalid capture frame size");
+                let mut frame=vec![0;size];input.read_exact(&mut frame)?;
+                Ok(Some(Bytes::from(frame)))
+            })();
+            match next{
+                Ok(Some(frame))=>{if tx.send(Capture::Frame(frame)).is_err(){return;}},
+                Ok(None)=>{let _=tx.send(Capture::End);return;},
+                Err(e)=>{let _=tx.send(Capture::Error(e.to_string()));return;},
+            }
+        }
+    });
+    rx
+}
+async fn capture_ended(rx:&mut watch::Receiver<Capture>)->Result<()>{
+    let state=rx.wait_for(|s|matches!(s,Capture::End|Capture::Error(_))).await?;
+    match &*state{Capture::Error(e)=>anyhow::bail!("capture: {e}"),_=>Ok(())}
+}
+async fn accept(endpoint:&Endpoint,token:&[u8],deadline:Clock)->Result<Connection>{
+    loop{
+        let incoming=timeout_at(deadline,endpoint.accept()).await?.context("endpoint closed")?;
+        let attempt=deadline.min(Clock::now()+HANDSHAKE);
+        let c=match timeout_at(attempt,incoming).await{Ok(Ok(c))=>c,_=>continue};
+        match timeout_at(attempt,authenticate_host(&c,token)).await{
+            Ok(Ok(()))=>return Ok(c),
+            _=>{c.close(1u32.into(),b"pairing rejected");}
+        }
+    }
+}
+
+enum Outcome{End,Disconnected}
+async fn send_session(c:&Connection,rx:&mut watch::Receiver<Capture>,budget:Duration)->Result<Outcome>{
+    let sent=Arc::new(AtomicU64::new(0));
+    let feedback=Arc::new(Mutex::new(feedback::Feedback::default()));
+    let _task=AbortInput(tokio::spawn(feedback::receive(c.clone(),sent.clone(),feedback.clone())));
+    let _input=AbortInput(tokio::spawn(super::input::host(c.clone(),false)));
+    let mut frame_id=1u64;
+    let mut queued=0u64;let mut abandoned=0u64;let mut last=Instant::now();
+    // Only send a newly captured frame after pairing, never replay a stale one.
+    let initial=rx.borrow_and_update().clone();
+    match initial{Capture::End=>return Ok(Outcome::End),Capture::Error(e)=>anyhow::bail!("capture: {e}"),_=>{}}
+    loop{
+        tokio::select!{
+            _=c.closed()=>return Ok(Outcome::Disconnected),
+            changed=rx.changed()=>{if changed.is_err(){return Ok(Outcome::End);}}
+        }
+        let state=rx.borrow_and_update().clone();
+        let frame=match state{Capture::Frame(frame)=>frame,Capture::Waiting=>continue,
+            Capture::End=>return Ok(Outcome::End),Capture::Error(e)=>anyhow::bail!("capture: {e}")};
+        let deadline=Clock::now()+budget;
+        sent.store(frame_id,Ordering::Relaxed);
+        let mut complete=true;
+        for p in fragment_resilient(frame_id,&frame).map_err(|e|anyhow::anyhow!("packetization: {e:?}"))?{
+            let bytes=Bytes::from(p.encode().map_err(|e|anyhow::anyhow!("packet encoding: {e:?}"))?);
+            match queue_before(c,bytes,deadline).await{
+                Ok(true)=>{},Ok(false)=>{complete=false;break;},Err(e)=>{
+                    if c.close_reason().is_some(){return Ok(Outcome::Disconnected);}
+                    return Err(e);
+                }
+            }
+        }
+        if complete{queued+=1;}else{abandoned+=1;}
+        if last.elapsed()>=Duration::from_secs(2){
+            let suffix=feedback.lock().unwrap().fresh_gap(Instant::now()).map(|p|format!(" receiver_gap_pct={p}")).unwrap_or_default();
+            eprintln!("VIDEO queued={queued} abandoned={abandoned} rtt_ms={} free_queue_bytes={}{suffix}",c.rtt().as_millis(),c.datagram_send_buffer_space());
+            last=Instant::now();
+        }
+        frame_id=frame_id.checked_add(1).context("frame ID exhausted")?;
+    }
+}
+
+pub async fn host(bind:&str,cert:&str,key:&str,budget_ms:u64)->Result<()>{
+    let mut cfg=ServerConfig::with_single_cert(load_certs(cert)?,load_key(key)?)?;
+    cfg.transport_config(transport());
+    let endpoint=Endpoint::server(cfg,bind.parse::<SocketAddr>()?)?;
+    let mut secret=[0u8;32];rand::rngs::OsRng.fill_bytes(&mut secret);
+    let token=secret.iter().map(|b|format!("{b:02x}")).collect::<String>();
+    eprintln!("LISTENING {}",endpoint.local_addr()?);
+    eprintln!("CERTIFICATE {cert}");eprintln!("PAIRING TOKEN {token}");
+    let mut rx=capture_pipe();
+    let mut end_rx=rx.clone();
+    let mut deadline=Clock::now()+Duration::from_secs(60);
+    let mut paired=false;
+    loop{
+        let c=tokio::select!{
+            result=accept(&endpoint,token.as_bytes(),deadline)=>match result{
+                Ok(c)=>c,
+                Err(e)=>{if paired{eprintln!("RECOVERY expired");return Ok(());}return Err(e);}
+            },
+            result=capture_ended(&mut end_rx)=>{result?;return Ok(());}
+        };
+        eprintln!("CONNECTED {}",c.remote_address());
+        if paired{eprintln!("RECOVERY host resumed");}
+        paired=true;
+        match send_session(&c,&mut rx,Duration::from_millis(budget_ms)).await?{
+            Outcome::End=>{c.close(0u32.into(),b"host stopped");endpoint.wait_idle().await;return Ok(());}
+            Outcome::Disconnected=>{
+                c.close(0u32.into(),b"session ended");
+                eprintln!("RECOVERY waiting for paired viewer (30 seconds)");
+                deadline=Clock::now()+GRACE;
+            }
+        }
+    }
+}
+
+async fn connect(endpoint:&Endpoint,address:SocketAddr,token:&[u8],deadline:Clock)->Result<Connection>{
+    let c=timeout_at(deadline,endpoint.connect(address,"confluence-host")?).await??;
+    match timeout_at(deadline,authenticate_viewer(&c,token)).await{
+        Ok(Ok(()))=>Ok(c),
+        Ok(Err(e))=>{c.close(1u32.into(),b"pairing rejected");Err(e)},
+        Err(e)=>{c.close(1u32.into(),b"authentication timeout");Err(e.into())}
+    }
+}
+
+pub async fn viewer(address:&str,cert:&str)->Result<()>{
+    let mut roots=rustls::RootCertStore::empty();
+    for c in load_certs(cert)?{roots.add(c)?;}
+    let mut cfg=ClientConfig::with_root_certificates(Arc::new(roots))?;
+    cfg.transport_config(transport());
+    let mut endpoint=Endpoint::client("0.0.0.0:0".parse()?)?;
+    endpoint.set_default_client_config(cfg);
+    let addr:SocketAddr=address.parse()?;
+    let token=std::env::var("CONFLUENCE_TOKEN").context("set CONFLUENCE_TOKEN")?;
+    ensure!(token.len()==64&&token.bytes().all(|b|b.is_ascii_hexdigit()),"invalid token");
+    let mut c=connect(&endpoint,addr,token.as_bytes(),Clock::now()+Duration::from_secs(15)).await?;
+    let mut output=tokio::io::stdout();
+    let mut recovery_deadline:Option<Clock>=None;
+    let mut delay=Duration::from_millis(250);
+    loop{
+        eprintln!("CONNECTED securely to {}",c.remote_address());
+        let mut assembler=Assembler::new(250);
+        let start=Instant::now();
+        let mut last_feedback=Instant::now();
+        let mut report=feedback::Report::default();
+        let mut stall=Clock::now()+STALL;
+        loop{
+            let until=recovery_deadline.map_or(stall,|d|d.min(stall));
+            let datagram=match timeout_at(until,c.read_datagram()).await{
+                Ok(Ok(d))=>d,
+                Ok(Err(ConnectionError::ApplicationClosed(close))) if close.reason.as_ref()==b"host stopped"=>return Ok(()),
+                _=>break
+            };
+            let Ok(packet)=Packet::decode(&datagram)else{continue};
+            let id=packet.frame;
+            if let Ok(Some(frame))=assembler.push(packet,start.elapsed().as_millis() as u64){
+                output.write_all(&(frame.len() as u32).to_be_bytes()).await?;
+                output.write_all(&frame).await?;output.flush().await?;
+                report.complete(id);
+                if recovery_deadline.take().is_some(){eprintln!("RECOVERY viewer resumed");}
+                delay=Duration::from_millis(250);
+                stall=Clock::now()+STALL;
+                if last_feedback.elapsed()>=Duration::from_secs(2){
+                    let _=c.send_datagram(report.encode());last_feedback=Instant::now();
+                }
+            }
+        }
+        c.close(0u32.into(),b"viewer stalled");
+        let deadline=*recovery_deadline.get_or_insert_with(||Clock::now()+GRACE);
+        eprintln!("RECOVERY viewer retrying");
+        loop{
+            ensure!(Clock::now()<deadline,"recovery window expired");
+            tokio::time::sleep_until((Clock::now()+delay).min(deadline)).await;
+            ensure!(Clock::now()<deadline,"recovery window expired");
+            match connect(&endpoint,addr,token.as_bytes(),deadline.min(Clock::now()+HANDSHAKE)).await{
+                Ok(next)=>{c=next;break;}
+                Err(_)=>{delay=(delay*2).min(Duration::from_secs(2));}
+            }
+        }
+    }
+}
