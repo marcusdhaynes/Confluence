@@ -337,9 +337,9 @@ def main():
     ttk.Label(cloud_panel,textvariable=cloud_status,wraplength=620).grid(row=4,column=0,columnspan=3,sticky='w',pady=8)
     cloud_list=tk.Listbox(cloud_panel,height=5,bg='#25384b',fg='#e8f1f7',exportselection=False)
     cloud_list.grid(row=5,column=0,columnspan=3,sticky='ew')
-    def cloud_work(kind,fn):
+    def cloud_work(kind,fn,allow_active=False):
         nonlocal cloud_busy
-        if cloud_busy or session.active() or identity_busy or update_busy:return
+        if cloud_busy or (session.active() and not allow_active) or identity_busy or update_busy:return
         cloud_busy=True;cloud_status.set('Working…')
         def worker():
             try:cloud_events.put((kind,fn(),None))
@@ -382,6 +382,49 @@ def main():
     cloud_buttons=[]
     for r,c,label,fn,need in [(6,0,'Sign In',cloud_login,False),(6,1,'Sign Out',lambda:cloud_work('logout',cloud_account.signout),True),(7,0,'Register Local Identity',cloud_register,True),(7,1,'Refresh',lambda:cloud_work('list',cloud_account.list),True),(8,0,'Use as Trusted Host',lambda:cloud_export('v_cert'),True),(8,1,'Use as Approved Viewer',lambda:cloud_export('trust_viewer_cert'),True),(9,0,'Revoke Selected Device',cloud_revoke,True)]:
         button=ttk.Button(cloud_panel,text=label,command=fn);button.grid(row=r,column=c,sticky='ew',padx=3,pady=3);cloud_buttons.append((button,need))
+    invite_panel=panel('Native Invitations')
+    invite_status=tk.StringVar(value='Start a mutually authenticated host, then publish to the approved viewer.')
+    invite_rows=[];published=None;host_snapshot=None;host_started=0;host_connected=False;loaded_until=0
+    field(invite_panel,0,'Reachable private host IP:port','invite_address')
+    ttk.Label(invite_panel,textvariable=invite_status,wraplength=620).grid(row=1,column=0,columnspan=3,sticky='w',pady=8)
+    invite_list=tk.Listbox(invite_panel,height=5,bg='#25384b',fg='#e8f1f7',exportselection=False)
+    invite_list.grid(row=2,column=0,columnspan=3,sticky='ew')
+    def publish_invitation():
+        if not host_snapshot or not host_token.get() or host_connected or time.monotonic()-host_started>35:return
+        addr=get('invite_address')
+        try:
+            from cloud import private_endpoint
+            ip,port=private_endpoint(addr)
+            if port!=int(host_snapshot[2].rsplit(':',1)[1]):raise ValueError('Advertised port must match the running host port')
+            if host_snapshot[2].split(':')[0] not in ('0.0.0.0',ip):raise ValueError('Advertised address must match the host bind or a wildcard bind')
+        except ValueError as e:messagebox.showerror('Publish invitation',str(e),parent=root);return
+        if not messagebox.askyesno('Publish invitation','Share the private endpoint and temporary pairing token with this account for 45 seconds? The approved viewer must still authenticate with its private key. The server stores this token temporarily.',parent=root):return
+        snap=host_snapshot;token=host_token.get()
+        cloud_work('invite_publish',lambda:cloud_account.publish_invite(snap[0],snap[1],addr,token),allow_active=True)
+    def refresh_invitations():
+        try:fp=certificate(get('viewer_cert'))
+        except ValueError as e:messagebox.showerror('Invitations',str(e),parent=root);return
+        cloud_work('invite_list',lambda:cloud_account.invitations(fp))
+    def claim_invitation():
+        sel=invite_list.curselection()
+        if not sel:return
+        row=invite_rows[sel[0]]
+        if not messagebox.askyesno('Approve host','Independently confirm this host certificate fingerprint:\n\n'+row['host_fingerprint']+'\n\nRetrieve one-time private-network connection details?',parent=root):return
+        try:
+            fp=certificate(get('viewer_cert'));native=existing(get('native'),'Native executable')
+            existing(get('viewer_key'),'Viewer private key')
+        except ValueError as e:messagebox.showerror('Invitation',str(e),parent=root);return
+        path=filedialog.asksaveasfilename(parent=root,defaultextension='.der',initialfile='invited-host.der')
+        if path:cloud_work('invite_claim',lambda:cloud_account.claim_invite(row,fp,path,native))
+    def cancel_invitation():
+        if published:
+            iid=published
+            cloud_work('invite_cancel',lambda:cloud_account.cancel_invite(iid),allow_active=True)
+    publish_button=ttk.Button(invite_panel,text='Publish Running Host',command=publish_invitation);publish_button.grid(row=3,column=0,sticky='ew',pady=4)
+    cancel_button=ttk.Button(invite_panel,text='Cancel Invitation',command=cancel_invitation);cancel_button.grid(row=3,column=1,sticky='ew',pady=4)
+    invite_refresh=ttk.Button(invite_panel,text='Find Invitations',command=refresh_invitations);invite_refresh.grid(row=4,column=0,sticky='ew',pady=4)
+    invite_claim=ttk.Button(invite_panel,text='Load Selected Invitation',command=claim_invitation);invite_claim.grid(row=4,column=1,sticky='ew',pady=4)
+    ttk.Label(invite_panel,text='Same-account private IPv4 sessions only. Host and viewer certificates must already be registered. Invitation retrieval is single-use; explicitly click Connect after loading. Cancellation removes discovery, not an active native connection.',wraplength=620).grid(row=5,column=0,columnspan=3,sticky='w',pady=8)
     diagnostics=panel('Diagnostics')
     log=tk.Text(diagnostics,height=16,bg='#101a26',fg='#c4e1ef',wrap='word',state='disabled');log.grid(row=0,column=0,columnspan=3,sticky='nsew')
     diagnostics.rowconfigure(0,weight=1)
@@ -396,6 +439,7 @@ def main():
             return Options(**common,address=get('h_address'),cert=get('h_cert'),key=get('h_key'),source=get('source'),profile=get('h_profile'),encoder=get('encoder'),adaptive=get('adaptive'),control=get('h_control'),recover=get('h_recover'),gamepad_dll=get('gamepad_dll'),audio=get('h_audio'),audio_source=get('audio_source'),audio_device=get('audio_device'),screen_device=get('screen_device'),trust_viewer_cert=get('trust_viewer_cert'))
         return Options(**common,address=get('v_address'),cert=get('v_cert'),token=get('token'),profile=get('v_profile'),control=get('v_control'),extended=get('extended'),gamepad=get('gamepad'),recover=get('v_recover'),renderer=get('renderer'),hwdec=get('hwdec'),fullscreen=get('fullscreen'),audio=get('v_audio'),viewer_cert=get('viewer_cert'),viewer_key=get('viewer_key'))
     def start(mode):
+        nonlocal host_snapshot,host_started,host_connected,loaded_until,published
         try:
             o=options(mode);args,env=build(o,mode)
             if mode=='host':
@@ -405,7 +449,9 @@ def main():
                 if o.audio:consent+='\nAudio capture is enabled.'
                 if not messagebox.askyesno('Explicit sharing permission',consent,parent=root):return
             elif not messagebox.askyesno('Verify host identity','Confirm this SHA-256 fingerprint with the host through a trusted channel:\n\n'+certificate(o.cert),parent=root):return
-            session.start(args,env);vars['token'].set('');host_token.set('');status.set('Starting '+mode+' session…')
+            snapshot=(certificate(o.cert),certificate(o.trust_viewer_cert),o.address) if mode=='host' and o.trust_viewer_cert else None
+            session.start(args,env);host_snapshot=snapshot;host_started=time.monotonic();host_connected=False;published=None;loaded_until=0
+            vars['token'].set('');host_token.set('');status.set('Starting '+mode+' session…')
             append('Starting '+mode+' session (secrets omitted).')
         except Exception as e:messagebox.showerror('Cannot start',str(e),parent=root)
     def identity():
@@ -441,7 +487,7 @@ def main():
         closing=True;session.request_stop()
         if not session.active():root.destroy()
     def tick():
-        nonlocal identity_busy,update_busy,candidate,staged,cloud_busy,cloud_rows
+        nonlocal identity_busy,update_busy,candidate,staged,cloud_busy,cloud_rows,invite_rows,published,host_snapshot,host_connected,loaded_until
         try:
             kind,value,error=cloud_events.get_nowait();cloud_busy=False
             if error:cloud_status.set('Account operation failed: '+error)
@@ -449,7 +495,18 @@ def main():
                 cloud_rows=value;cloud_list.delete(0,'end')
                 for row in cloud_rows:cloud_list.insert('end',row['display_name']+' · '+row['public_key_fingerprint'][:16])
                 cloud_status.set(str(len(cloud_rows))+' active public certificates. Private-key proof occurs during mutual TLS.')
-            elif kind=='logout':cloud_status.set('Signed out.')
+            elif kind=='invite_publish':published=value;invite_status.set('Invitation published for up to 45 seconds.');cloud_status.set('Invitation published.')
+            elif kind=='invite_cancel':published=None;invite_status.set('Invitation removed from discovery.')
+            elif kind=='invite_list':
+                invite_rows=value;invite_list.delete(0,'end')
+                for row in invite_rows:invite_list.insert('end',row['host_name']+' · '+row['host_fingerprint'][:16])
+                invite_status.set(str(len(invite_rows))+' pending invitations.')
+            elif kind=='invite_claim':
+                vars['v_cert'].set(value['cert']);vars['v_address'].set(value['address']);vars['token'].set(value['token']);loaded_until=time.monotonic()+20
+                invite_rows=[];invite_list.delete(0,'end');invite_status.set('Invitation loaded. Connect now, before the host pairing window closes.');notebook.select(join)
+            elif kind=='logout':
+                cloud_status.set('Signed out.');invite_rows=[];invite_list.delete(0,'end');published=None
+                if loaded_until:vars['token'].set('');loaded_until=0
             else:vars[kind].set(value);cloud_status.set('Public certificate pinned locally. Connection still requires pairing and explicit approval.')
             if not cloud_account.signed_in:cloud_rows=[];cloud_list.delete(0,'end')
         except queue.Empty:pass
@@ -461,7 +518,9 @@ def main():
         except queue.Empty:pass
         if FROZEN and get('auto_update_check') and not session.active() and not update_busy and not identity_busy and time.monotonic()-last_check>=3600:check_updates()
         while True:
-            try:line=session.messages.get_nowait();append(line)
+            try:
+                line=session.messages.get_nowait();append(line)
+                if line.startswith('CONNECTED ') and host_snapshot:host_connected=True
             except queue.Empty:break
         token=session.take_token()
         if token and session.active():host_token.set(token);status.set('Host ready · share certificate and pairing token privately.')
@@ -473,10 +532,17 @@ def main():
         result=session.poll()
         if result is not None:
             code,forced=result;host_token.set('');status.set('Session ended'+(' · forced shutdown; verify host input released' if forced else ' · code '+str(code)))
-            append(status.get())
+            append(status.get());host_snapshot=None;host_connected=False
+            if published and cloud_account.signed_in and not cloud_busy:cancel_invitation()
+        if loaded_until and time.monotonic()>=loaded_until:
+            vars['token'].set('');loaded_until=0;invite_status.set('Loaded invitation cleared. Request a fresh host session.')
         active=session.active()
         for button in (host_button,viewer_button,make_identity):button.configure(state='disabled' if active or identity_busy or update_busy or cloud_busy or closing else 'normal')
         for button,need in cloud_buttons:button.configure(state='normal' if not (active or cloud_busy or identity_busy or update_busy or closing) and cloud_account.signed_in==need else 'disabled')
+        invite_ready=cloud_account.signed_in and not (cloud_busy or identity_busy or update_busy or closing)
+        publish_button.configure(state='normal' if invite_ready and active and host_snapshot and host_token.get() and not host_connected and not published and time.monotonic()-host_started<=35 else 'disabled')
+        cancel_button.configure(state='normal' if invite_ready and published else 'disabled')
+        for button in (invite_refresh,invite_claim):button.configure(state='normal' if invite_ready and not active else 'disabled')
         available=FROZEN and not active and not update_busy and not identity_busy and not cloud_busy and not closing
         for button in (check_button,rollback_button):button.configure(state='normal' if available else 'disabled')
         install_button.configure(state='normal' if available and candidate else 'disabled')

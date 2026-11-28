@@ -23,3 +23,5 @@ A native synthetic QUIC transport benchmark suite and CI report pipeline now cov
 Security: device keys, MFA, revocable grants, visible access indicator, default-deny remote input/file/clipboard permissions, signed updates, threat model, no public exposure of unprotected host services. Relay must not decrypt media. Browser pairing is not a substitute for authenticated device identities.
 
 Free core: personal access, gaming, LAN/P2P, monitors, virtual displays, file transfers, self-hosted relays, customization; optional paid managed infrastructure/enterprise.
+
+Native same-account LAN/private VPN invitations now integrate temporary endpoint/token discovery with explicitly approved mutual-TLS identities; live SQL tests passed, desktop HTTP/GUI verification pending. Public NAT traversal, automated relay allocation and active-session cloud revocation remain pending.

@@ -28,7 +28,10 @@ class Updates(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             root=pathlib.Path(d);archive=root/'test.zip';dest=root/'dest';dest.mkdir()
             for bad in ['Confluence/../escape','Confluence/C:stream','Confluence/CON','Confluence/a\\b']:
-                with zipfile.ZipFile(archive,'w') as z:z.writestr(bad,b'bad')
+                with zipfile.ZipFile(archive,'w') as z:
+                    # Write raw ZIP names consistently even on Windows, where ZipInfo normalizes backslashes.
+                    info=zipfile.ZipInfo(bad.replace('\\','/'));info.filename=bad;info.orig_filename=bad
+                    z.writestr(info,b'bad')
                 with self.assertRaises(ValueError):extract(archive,dest,'Windows')
             with zipfile.ZipFile(archive,'w') as z:z.writestr('Confluence/Confluence.exe',b'exe')
             self.assertEqual((extract(archive,dest,'Windows')/'Confluence.exe').read_bytes(),b'exe')
