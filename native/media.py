@@ -8,6 +8,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import time
 
 MAX_FRAME = 256_000
 ENCODERS = ('h264_nvenc', 'hevc_nvenc', 'av1_nvenc', 'h264_amf', 'hevc_amf', 'av1_amf', 'h264_qsv', 'hevc_qsv', 'av1_qsv', 'h264_videotoolbox', 'hevc_videotoolbox')
@@ -103,9 +104,54 @@ def stop(proc):
             proc.kill()
             proc.wait()
 
+
+def serve(args):
+    if not args.native or not args.cert or not args.key or not args.bind:
+        raise ValueError('--serve requires --native, --cert, --key and explicit --bind IP:PORT')
+    native_cmd=[args.native,'--host','--bind',args.bind,'--cert',args.cert,'--key',args.key]
+    capture=subprocess.Popen(capture_args(args.source,args.fps,args.width,device=args.device),stdout=subprocess.PIPE,bufsize=0)
+    try:
+        host=subprocess.Popen(native_cmd,stdin=capture.stdout)
+        capture.stdout.close()
+        return host.wait()
+    finally:
+        stop(capture)
+
+def view(args):
+    if not args.native or not args.trust_cert or not args.token or not args.address:
+        raise ValueError('--view requires --native, --trust-cert, --token and --address')
+    if not shutil.which('ffplay'):
+        raise ValueError('ffplay is required for the live viewer')
+    env=os.environ.copy()
+    env['CONFLUENCE_TOKEN']=args.token
+    native=subprocess.Popen([args.native,'--view','--address',args.address,'--trust-cert',args.trust_cert],stdout=subprocess.PIPE,stderr=None,env=env,bufsize=0)
+    player=subprocess.Popen(['ffplay','-hide_banner','-loglevel','warning','-fflags','nobuffer','-flags','low_delay','-f','mjpeg','-i','pipe:0','-an','-framedrop','-window_title','Confluence'],stdin=subprocess.PIPE)
+    try:
+        while True:
+            prefix=native.stdout.read(4)
+            if not prefix: break
+            if len(prefix)!=4: raise EOFError('Truncated native frame header')
+            size,=struct.unpack('>I',prefix)
+            if not 0<size<=MAX_FRAME: raise ValueError('Invalid frame size from native client')
+            player.stdin.write(read_exact(native.stdout,size))
+            player.stdin.flush()
+        return native.wait()
+    finally:
+        if player.stdin and not player.stdin.closed: player.stdin.close()
+        stop(native)
+        stop(player)
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--probe', action='store_true')
+    parser.add_argument('--serve', action='store_true', help='Host a direct encrypted QUIC screen stream')
+    parser.add_argument('--view', action='store_true', help='View a direct encrypted QUIC stream')
+    parser.add_argument('--bind', help='Host UDP bind address, e.g. 0.0.0.0:45455')
+    parser.add_argument('--address', help='Host IP:port for viewer')
+    parser.add_argument('--cert', help='Host certificate PEM')
+    parser.add_argument('--key', help='Host private key PEM')
+    parser.add_argument('--trust-cert', help='Trusted host certificate PEM on viewer')
+    parser.add_argument('--token', help='Host pairing token; keep it private')
     parser.add_argument('--source', choices=['synthetic', 'screen'], default='synthetic')
     parser.add_argument('--allow-screen-capture', action='store_true')
     parser.add_argument('--device')
@@ -120,6 +166,14 @@ def main():
     if args.probe:
         print(json.dumps(probe_encoders(), indent=2))
         return
+    if args.serve and args.view:
+        parser.error('Choose only one of --serve or --view')
+    if args.serve:
+        if args.source == 'screen' and not args.allow_screen_capture:
+            parser.error('Screen capture requires explicit --allow-screen-capture')
+        raise SystemExit(serve(args))
+    if args.view:
+        raise SystemExit(view(args))
     if not args.native or not args.output or not 1 <= args.count <= 300:
         parser.error('--native, --output and a frame count of 1–300 are required')
     if args.source == 'screen' and not args.allow_screen_capture:
