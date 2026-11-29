@@ -78,3 +78,8 @@ main>#account{margin-left:auto;margin-right:0}
 }
 @media(max-width:720px){.sidebar{height:auto;overflow:visible}}
 @media(max-height:650px) and (min-width:851px){.sidebar{padding-top:12px;padding-bottom:8px}.sidebar nav{gap:2px}.sidebar nav a{min-height:32px;padding:5px 10px;font-size:12px}.sidebar nav a .glyph{width:17px;height:17px}.sidebar .account-nav{margin-top:5px;padding-top:6px}.rail-foot{padding:6px}.session-viewport{min-height:180px}}
+
+/* Session view: keep the shared screen large and readable. The page fit-to-screen zoom never shrinks below 90% on desktop (viewport-layout), and the session area takes most of the window height. */
+#workspace[data-view=session] .dashboard-top{min-height:calc(100vh - 205px)}
+#workspace[data-view=session] .session-viewport{aspect-ratio:auto;min-height:460px}
+@media(max-width:720px){#workspace[data-view=session] .dashboard-top{min-height:0}#workspace[data-view=session] .session-viewport{min-height:300px}}

@@ -25,7 +25,7 @@ function fitPage(){
  // Fixed natural width prevents zoom-induced reflow oscillation. Zoom affects layout, not just pixels.
  set(page,'--viewport-page-width',width+'px');
  const height=page.offsetHeight;if(!height)return;
- const scale=Math.min(1,Math.floor(available/height*1000)/1000);
+ const scale=Math.min(1,Math.max(innerWidth<=850?.01:.9,Math.floor(available/height*1000)/1000));
  set(page,'--viewport-page-scale',String(Math.max(.01,scale)));
 }
 function fitDialog(){
