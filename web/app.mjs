@@ -1,8 +1,10 @@
-import {FriendSignaling} from './friends.mjs';
+import {FriendSignaling,RequestSignaling} from './friends.mjs?v=20261129-access2';
 import {Adaptive} from './adaptive.mjs';
 import {account} from './account.mjs?v=20261129-somniel2';
 import {Signaling,validId} from './signaling.mjs';
 const signaling=new Signaling(account), friends=new FriendSignaling(account);let activeSignaling=signaling;
+const requests=new RequestSignaling(account);let pendingHostRequest=null;
+const requestService={create:async(label,sdp)=>{if(!pendingHostRequest)throw Error('No screen request selected.');await requests.offer(pendingHostRequest,sdp);return pendingHostRequest;},read:id=>requests.read(id),answer:(id,sdp)=>requests.answer(id,sdp),cancel:id=>requests.cancel(id)};
 import {DEFAULT_ICE_SERVERS, parseIceServers} from './ice.mjs';
 const $=id=>document.getElementById(id);
 const video=$('video'), incoming=$('incoming'), outgoing=$('outgoing');
@@ -137,3 +139,36 @@ $('copy').onclick=async()=>{try{await navigator.clipboard.writeText(outgoing.val
 $('saveIce').onclick=()=>{try{const servers=parseIceServers($('iceConfig').value);sessionStorage.setItem(ICE_KEY,JSON.stringify(servers));status('Connection settings saved. Disconnect and reconnect to apply them.');}catch(e){status('Invalid connection settings: '+e.message);}};
 $('defaultIce').onclick=()=>{sessionStorage.removeItem(ICE_KEY);loadIceSettings();status('Default STUN servers restored. Add a TURN server for relay fallback.');};
 $('stop').onclick=stop;window.addEventListener('pagehide',stop);loadIceSettings();controls();
+
+// Permission-based direct access: the viewer sends a screen request; the
+// host's open tab prompts once and a single Share click publishes the offer.
+async function accessFriend(id,contactId,name){
+ status('Requesting access to '+name+'\u2019s screen\u2026');
+ const requestId=await requests.createRequest(contactId);
+ if(id!==epoch){requests.cancel(requestId).catch(()=>{});return;}
+ activeSignaling=requestService;cloud=true;invite=requestId;
+ status('Request sent to '+name+'. Waiting for them to share their screen\u2026');
+ const deadline=Date.now()+5*60*1000;
+ while(id===epoch){
+  const row=await requests.read(requestId);if(id!==epoch)return;
+  if(!row){invite=null;status('Screen request expired.');return;}
+  if(row.offer){await startViewer(id,row.offer,requestId);return;}
+  if(Date.now()>deadline){status('No answer yet. The request stays open for 30 minutes and connects as soon as '+name+' shares.');return;}
+  await new Promise(r=>setTimeout(r,2000));
+ }
+}
+window.addEventListener('confluence-access',e=>{const d=e.detail||{};if(!d.contactId||!account.signedIn)return;run(id=>accessFriend(id,d.contactId,d.name||'your friend'));});
+const promptedRequests=new Set();let requestPoll=null;
+function showRequestPrompt(r){
+ pendingHostRequest=r.id;
+ $('screenRequestText').textContent=r.name+' wants to view your screen. Sharing always includes sound.';
+ const d=$('screenRequestDialog');
+ $('screenRequestShare').onclick=()=>{d.close();run(async id=>{activeSignaling=requestService;cloud=true;await startHost(id,true);if(id===epoch)status('Sharing your screen. Waiting for the viewer to connect\u2026');});};
+ $('screenRequestDecline').onclick=()=>{d.close();requests.cancel(r.id).catch(()=>{});};
+ if(!d.open)d.showModal();
+}
+async function pollRequests(){
+ if(!account.signedIn||pc||busy||$('screenRequestDialog').open)return;
+ try{const rows=await requests.list();const incoming=rows.find(r=>r.incoming&&!r.hasOffer&&!promptedRequests.has(r.id));if(incoming){promptedRequests.add(incoming.id);showRequestPrompt(incoming);}}catch{}
+}
+window.addEventListener('confluence-account-state',()=>{if(account.signedIn&&!requestPoll){requestPoll=setInterval(pollRequests,4000);pollRequests();}if(!account.signedIn&&requestPoll){clearInterval(requestPoll);requestPoll=null;}});
