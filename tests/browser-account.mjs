@@ -35,6 +35,12 @@ try{
  assert.equal(await page.locator('#authGuest').getAttribute('data-somniel-login-stage'),null);
  const assertGeometry=async()=>{const dimensions=await page.locator('#somnielLoginMount .social-circle').evaluateAll(buttons=>buttons.map(b=>{const r=b.getBoundingClientRect();return [Math.round(r.width*100),Math.round(r.height*100)];}));assert.equal(new Set(dimensions.map(JSON.stringify)).size,1,'all social buttons have equal dimensions');assert.equal(dimensions[0][0],dimensions[0][1],'social buttons are circular');const groups=await page.locator('.sl-communication,.sl-gaming').evaluateAll(items=>items.map(el=>el.getBoundingClientRect().width));assert.ok(Math.abs(groups[0]-groups[1])<1,'communication and gaming have equal widths');};
  await assertGeometry();
+ const assertFits=async(width,height)=>{await page.setViewportSize({width,height});await page.waitForFunction(()=>{const r=document.getElementById('somnielLoginMount').getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight-5&&document.documentElement.scrollWidth<=innerWidth;},{},{timeout:5000});await assertGeometry();};
+ await assertFits(1642,896);
+ await page.screenshot({path:'screenshots/somniel-login-fit-1642x896.png',fullPage:false});
+ await assertFits(1366,768);
+ await page.screenshot({path:'screenshots/somniel-login-fit-1366x768.png',fullPage:false});
+ await assertFits(1101,1376);
  await page.screenshot({path:'screenshots/somniel-login.png',fullPage:true});
  await page.setViewportSize({width:390,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'login mobile overflow');
  await assertGeometry();await page.screenshot({path:'screenshots/somniel-login-mobile.png',fullPage:true});await page.setViewportSize({width:1648,height:928});

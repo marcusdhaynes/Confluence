@@ -31,3 +31,9 @@ dialog{color:var(--text);background:linear-gradient(145deg,#25324b,#171d35);bord
 #somnielLoginMount[data-somniel-login]{width:100%;min-width:0;max-width:480px;margin:0 auto;padding:clamp(18px,3vw,30px);border-radius:30px}
 #authGuest.auth-layout{min-width:0}
 @media(max-width:850px){#somnielLoginMount[data-somniel-login]{padding:clamp(14px,4vw,25px);border-radius:26px}}
+
+/* Fit only Confluence's embedded login, preserving the central design and normal mobile scrolling. */
+@media(min-width:851px){
+ #authGuest.auth-layout{min-height:var(--confluence-login-space,70vh)}
+ #somnielLoginMount[data-somniel-login]{width:480px;max-width:100%;zoom:var(--confluence-login-scale,1)}
+}
