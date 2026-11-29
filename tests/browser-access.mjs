@@ -1,0 +1,61 @@
+import {chromium} from 'playwright';
+import assert from 'node:assert/strict';
+const browser=await chromium.launch({headless:true,args:['--autoplay-policy=no-user-gesture-required']});
+const contact='12345678-1234-1234-1234-123456789abc',request='22345678-1234-1234-1234-123456789abc';
+let row=null,granted=true,created=0;
+const errors=[];
+async function setup(who){
+ const context=await browser.newContext({viewport:{width:1500,height:1000}});
+ await context.addInitScript(who=>{
+  sessionStorage.setItem('confluence.session.v1',who+'-refresh');
+  // Real local WebRTC with deterministic local ICE, synthetic video instead of a physical display.
+  const Native=window.RTCPeerConnection;
+  window.RTCPeerConnection=class extends Native{constructor(config){super({...config,iceServers:[]});}};
+  window.captureCalls=0;
+  Object.defineProperty(navigator.mediaDevices,'getDisplayMedia',{configurable:true,value:async()=>{
+   window.captureCalls++;const canvas=document.createElement('canvas');canvas.width=320;canvas.height=180;const ctx=canvas.getContext('2d');let i=0;
+   const tick=()=>{ctx.fillStyle=i++%2?'#62aaee':'#ddaacc';ctx.fillRect(0,0,320,180);};tick();setInterval(tick,100);
+   return canvas.captureStream(15);
+  }});
+ },who);
+ await context.route('https://*.supabase.co/**',async route=>{
+  const req=route.request(),url=new URL(req.url()),headers={'access-control-allow-origin':'*','access-control-allow-headers':'apikey,authorization,content-type','access-control-allow-methods':'GET,POST,OPTIONS'};
+  if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
+  const action=url.pathname.split('/').pop(),body=req.postDataJSON()||{};
+  let data=[];
+  if(action==='settings')data={external:{google:true}};
+  else if(action==='token')data={access_token:who+'-access',refresh_token:who+'-refresh',expires_in:3600};
+  else if(action==='user')data={id:who,email:who+'@test.invalid'};
+  else if(action==='confluence_profile')data=[{handle:who,display_name:who,discoverable:true}];
+  else if(action==='confluence_contacts')data=[{id:contact,state:'accepted',handle:who==='host'?'viewer':'host',display_name:who==='host'?'Viewer':'Host',keyboard:who==='host'&&granted,mouse:false,gamepad:false}];
+  else if(action==='confluence_screen_request_create'){assert.equal(who,'viewer');assert.equal(body.p_contact,contact);created++;row={offer:null,answer:null};data=request;}
+  else if(action==='confluence_screen_request_list')data=row&&!row.answer?[{id:request,contact_id:contact,incoming:who==='host',requester_name:'Viewer',has_offer:!!row.offer}]:[];
+  else if(action==='confluence_screen_request_read')data=row?[row]:[];
+  else if(action==='confluence_screen_request_offer'){assert.equal(who,'host');if(row&&!row.offer){row.offer=body.p_offer;data=true;}else data=false;}
+  else if(action==='confluence_screen_request_answer'){assert.equal(who,'viewer');if(row?.offer&&!row.answer){row.answer=body.p_answer;data=true;}else data=false;}
+  else if(action==='confluence_screen_request_cancel'){row=null;data=true;}
+  await route.fulfill({status:200,headers,contentType:'application/json',body:JSON.stringify(data)});
+ });
+ const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));
+ await page.goto('http://localhost:8000/#workspace');await page.locator('#dashboardContacts button:has-text("Access")').waitFor({timeout:15000});return page;
+}
+try{
+ const host=await setup('host'),viewer=await setup('viewer');
+ await host.goto('http://localhost:8000/#settings');await host.locator('#browserAccessContact option').nth(1).waitFor({state:'attached',timeout:15000});
+ await host.locator('#browserAccessContact').selectOption(contact);
+ await host.locator('#browserAccessEnable').click();
+ await host.waitForFunction(()=>document.querySelector('#browserAccessState').textContent.includes('Ready for one-click'));
+ await viewer.locator('#dashboardContacts button:has-text("Access")').click();
+ await viewer.waitForFunction(()=>document.querySelector('#connection').textContent==='connected'&&document.querySelector('#video').videoWidth>0,{},{timeout:30000});
+ assert.equal(created,1);assert.equal(await host.evaluate(()=>window.captureCalls),1);assert.equal(await viewer.evaluate(()=>window.captureCalls),0);
+ assert.equal(await host.locator('#browserScreenRequestDialog').evaluate(e=>e.open),false);
+ await viewer.locator('#stop').click();await host.waitForFunction(()=>document.querySelector('#connection').textContent==='Disconnected',{},{timeout:15000});
+ // Second one-click session must reuse the same approved capture.
+ await viewer.locator('#dashboardContacts button:has-text("Access")').click();
+ await viewer.waitForFunction(()=>document.querySelector('#connection').textContent==='connected'&&document.querySelector('#video').videoWidth>0,{},{timeout:30000});
+ assert.equal(created,2);assert.equal(await host.evaluate(()=>window.captureCalls),1);
+ granted=false;await host.waitForFunction(()=>document.querySelector('#browserAccessState').textContent.includes('Not sharing'),{},{timeout:15000});
+ assert.equal(await host.locator('#connection').textContent(),'Disconnected');
+ assert.deepEqual(errors,[]);
+ console.log('PASS: two one-click browser sessions, real WebRTC video, one host capture, no second prompt, permission revocation stops sharing.');
+}finally{await browser.close();}

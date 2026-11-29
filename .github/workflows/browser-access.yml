@@ -1,0 +1,35 @@
+name: One-click browser access regression
+on:
+  push:
+    branches: [main]
+    paths: ['web/**','tests/browser-access.mjs','.github/workflows/browser-access.yml','native-access-extension/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  browser-access:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - run: |
+          python3 -m http.server 8000 --directory web &
+          SERVER=$!
+          trap 'kill "$SERVER" || true' EXIT
+          node tests/browser-access.mjs
+  extension:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cd native-access-extension
+          zip -q ../Confluence-Browser-Access.mext manifest.json content.js README.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Confluence-Browser-Access
+          path: Confluence-Browser-Access.mext
