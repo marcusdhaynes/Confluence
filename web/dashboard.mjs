@@ -1,4 +1,4 @@
-import {account} from './account.mjs?v=20261129-permanent-access1';
+import {account} from './account.mjs?v=20261129-browser-only1';
 const $=id=>document.getElementById(id), rpc=(n,a)=>account.rpc('confluence_'+n,a);
 let contacts=[],devices=[],profile=null,history=[],current=null,latency=[],saving=false;
 const node=(tag,text,cls)=>{const n=document.createElement(tag);if(text)n.textContent=text;if(cls)n.className=cls;return n;};

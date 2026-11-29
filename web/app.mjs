@@ -1,6 +1,6 @@
-import {FriendSignaling,RequestSignaling} from './friends.mjs?v=20261129-access2';
+import {FriendSignaling,RequestSignaling} from './friends.mjs?v=20261129-browser-only1';
 import {Adaptive} from './adaptive.mjs';
-import {account} from './account.mjs?v=20261129-permanent-access1';
+import {account} from './account.mjs?v=20261129-browser-only1';
 import {Signaling,validId} from './signaling.mjs';
 const signaling=new Signaling(account), friends=new FriendSignaling(account);let activeSignaling=signaling;
 const requests=new RequestSignaling(account);let pendingHostRequest=null;
@@ -8,7 +8,7 @@ let browserCapture=null, browserCapturePending=false, browserCaptureGeneration=0
 const captureLive=()=>!!browserCapture?.getVideoTracks().some(t=>t.readyState==='live');
 const grantedContact=(rows,id)=>Array.isArray(rows)&&rows.some(r=>r.id===id&&r.state==='accepted'&&r.screen_access===true);
 async function canShareWith(contact){return account.signedIn&&grantedContact(await account.rpc('confluence_contacts_v2'),contact);}
-function renderBrowserAccess(){const ready=captureLive();$('browserAccessEnable').disabled=!account.signedIn||browserCapturePending||ready||busy||!!pc;$('browserAccessDisable').disabled=!ready&&!browserCapturePending;$('browserAccessContact').disabled=ready||browserCapturePending;$('browserAccessState').textContent=ready?'Ready for one-click access from your selected friend. Keep this tab open.':'Not sharing. Choose a permitted friend and enable browser access.';}
+function renderBrowserAccess(){const ready=captureLive();$('browserAccessEnable').disabled=!account.signedIn||browserCapturePending||ready||busy||!!pc;$('browserAccessDisable').disabled=!ready&&!browserCapturePending;$('browserAccessContact').disabled=ready||browserCapturePending;$('browserAccessState').textContent=ready?'Ready for one-click access from your selected friend. Keep this tab and the approved capture open.':'Browser capture is off. Your friend authorization remains saved; enable capture once to receive browser connections.';}
 function disarmBrowserAccess(){browserCaptureGeneration++;browserCapturePending=false;const stream=browserCapture;browserCapture=null;browserContact=null;clearInterval(browserMonitor);browserMonitor=null;stream?.getTracks().forEach(t=>t.stop());if(browserSessionContact){browserSessionContact=null;stop();}renderBrowserAccess();}
 async function checkBrowserPermission(){if(!captureLive())return;const g=browserCaptureGeneration;try{const ok=await canShareWith(browserContact);if(g===browserCaptureGeneration&&!ok){disarmBrowserAccess();status('Browser access stopped: friend permission removed.');}}catch{if(g===browserCaptureGeneration){disarmBrowserAccess();status('Browser access stopped: permission could not be verified.');}}}
 async function loadBrowserContacts(){if(!account.signedIn)return;try{const rows=await account.rpc('confluence_contacts_v2');if(!account.signedIn||captureLive()||browserCapturePending)return;const select=$('browserAccessContact'),old=select.value;select.replaceChildren(new Option('Choose a permitted friend',''));for(const r of rows)if(grantedContact(rows,r.id))select.add(new Option(String(r.display_name).slice(0,80),r.id));if([...select.options].some(o=>o.value===old))select.value=old;}catch{}}
@@ -159,34 +159,26 @@ async function accessFriend(id,contactId,name){
  let requestId;try{requestId=await requests.createRequest(contactId);}catch(e){if(/HTTP 403|42501/.test(e.message))throw Error('Access denied. Ask your friend to open People, select you, and enable Always allow screen access.');throw e;}
  if(id!==epoch){requests.cancel(requestId).catch(()=>{});return;}
  activeSignaling=requestService;cloud=true;invite=requestId;
- connectionState('Waiting for host');status('Request delivered to '+name+'. Waiting for their browser to share. They must have enabled browser access or accept the request.');
+ connectionState('Waiting for host');status('Request delivered to '+name+'. Waiting for their authorized browser stream. No Windows host or approval prompt will be opened.');
  const deadline=Date.now()+45000;
  while(id===epoch){
   const row=await requests.read(requestId);if(id!==epoch)return;
   if(!row){invite=null;stop();status('The host declined, disconnected, or the request expired. Press Access to retry.');return;}
   if(row.offer){connectionState('Connecting');status('Host responded. Establishing browser video connection…');await startViewer(id,row.offer,requestId);return;}
-  if(Date.now()>deadline){stop();status('No response from '+name+'. Ask them to open Confluence Settings → Enable browser access, then press Access again.');return;}
+  if(Date.now()>deadline){stop();status(''+name+' has no active browser capture. They can enable it once in Settings; no per-connection prompt or Windows fallback is used.');return;}
   await new Promise(r=>setTimeout(r,2000));
  }
 }
 window.addEventListener('confluence-access',e=>{const d=e.detail||{};if(!d.contactId){status('Choose an accepted friend.');return;}if(!account.signedIn){status('Sign in before connecting.');return;}if(pc){status('End the current session before connecting to another screen.');return;}run(id=>accessFriend(id,d.contactId,d.name||'your friend'));});
 const promptedRequests=new Set();let requestPoll=null;
-function showRequestPrompt(r){
- pendingHostRequest=r.id;
- $('screenRequestText').textContent=r.name+' wants to view your screen. Sharing always includes sound.';
- const d=$('browserScreenRequestDialog');
- $('screenRequestShare').onclick=()=>{d.close();run(async id=>{activeSignaling=requestService;cloud=true;await startHost(id,true);if(id===epoch)status('Sharing your screen. Waiting for the viewer to connect\u2026');});};
- $('screenRequestDecline').onclick=()=>{d.close();requests.cancel(r.id).catch(()=>{});};
- if(!d.open)d.showModal();
-}
 async function pollRequests(){
  if(!account.signedIn||pc||busy||browserCapturePending||browserRequestPollBusy)return;
  browserRequestPollBusy=true;const g=browserCaptureGeneration;
- try{const rows=await requests.list();for(const old of promptedRequests)if(!rows.some(r=>r.id===old))promptedRequests.delete(old);if(!account.signedIn||pc||busy||g!==browserCaptureGeneration)return;const dialog=$('browserScreenRequestDialog');if(dialog.open){if(!rows.some(r=>r.id===pendingHostRequest&&r.incoming&&!r.hasOffer))dialog.close();else return;}
- const incoming=rows.find(r=>r.incoming&&!r.hasOffer&&!promptedRequests.has(r.id)&&(captureLive()?r.contact_id===browserContact:true));if(!incoming)return;
+ try{const rows=await requests.list();for(const old of promptedRequests)if(!rows.some(r=>r.id===old))promptedRequests.delete(old);if(!account.signedIn||pc||busy||g!==browserCaptureGeneration)return;if(!captureLive())return;
+ const incoming=rows.find(r=>r.incoming&&!r.hasOffer&&!promptedRequests.has(r.id)&&r.contact_id===browserContact);if(!incoming)return;
  if(!await canShareWith(incoming.contact_id)||!account.signedIn||pc||busy||g!==browserCaptureGeneration)return;
  promptedRequests.add(incoming.id);
- if(captureLive()&&incoming.contact_id===browserContact){pendingHostRequest=incoming.id;browserSessionContact=incoming.contact_id;await run(async id=>{activeSignaling=requestService;cloud=true;invite=incoming.id;connectionState('Preparing');status('Preparing your authorized browser stream for '+incoming.name+'…');await startHost(id,true,browserCapture.clone());});}else showRequestPrompt(incoming);
+ if(captureLive()&&incoming.contact_id===browserContact){pendingHostRequest=incoming.id;browserSessionContact=incoming.contact_id;await run(async id=>{activeSignaling=requestService;cloud=true;invite=incoming.id;connectionState('Preparing');status('Preparing your authorized browser stream for '+incoming.name+'…');await startHost(id,true,browserCapture.clone());});}
  }catch(e){if(account.signedIn&&!pc&&!busy){$('browserAccessState').textContent='Screen request check failed: '+e.message;}}finally{browserRequestPollBusy=false;}
 }
 window.addEventListener('confluence-account-state',()=>{if(account.signedIn&&!requestPoll){requestPoll=setInterval(pollRequests,1500);pollRequests();}if(!account.signedIn&&requestPoll){clearInterval(requestPoll);requestPoll=null;}});

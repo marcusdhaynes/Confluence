@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Confluence Native Access",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Confluence browser access companion. Explicitly enabled screen access allows permitted friends to connect in the browser.",
   "content_scripts": [
     {

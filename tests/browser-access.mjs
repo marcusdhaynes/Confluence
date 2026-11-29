@@ -2,7 +2,7 @@ import {chromium} from 'playwright';
 import assert from 'node:assert/strict';
 const browser=await chromium.launch({headless:true,args:['--autoplay-policy=no-user-gesture-required']});
 const contact='12345678-1234-1234-1234-123456789abc';let request;
-let row=null,granted=false,created=0;
+let row=null,granted=false,created=0;let nativeCalls=0;
 const errors=[];
 async function setup(who){
  const context=await browser.newContext({viewport:{width:1500,height:1000}});
@@ -23,16 +23,17 @@ async function setup(who){
   if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
   const action=url.pathname.split('/').pop(),body=req.postDataJSON()||{};
   let data=[];
+  if(['confluence_screen_request_create','confluence_screen_request_list','confluence_screen_request_offer'].includes(action)){nativeCalls++;throw Error('Browser called native request route');}
   if(action==='settings')data={external:{google:true}};
   else if(action==='token')data={access_token:who+'-access',refresh_token:who+'-refresh',expires_in:3600};
   else if(action==='user')data={id:who,email:who+'@test.invalid'};
   else if(action==='confluence_profile')data=[{handle:who,display_name:who,discoverable:true}];
   else if(action==='confluence_contacts_v2')data=[{id:contact,state:'accepted',handle:who==='host'?'viewer':'host',display_name:who==='host'?'Viewer':'Host',keyboard:false,mouse:false,gamepad:false,screen_access:who==='host'&&granted,can_access:who==='viewer'&&granted}];
   else if(action==='confluence_save_screen_access'){assert.equal(who,'host');assert.equal(body.p_id,contact);granted=body.p_enabled;data=true;}
-  else if(action==='confluence_screen_request_create'){assert.equal(granted,true);assert.equal(who,'viewer');assert.equal(body.p_contact,contact);created++;request='22345678-1234-1234-1234-'+String(created).padStart(12,'0');row={offer:null,answer:null};data=request;}
-  else if(action==='confluence_screen_request_list')data=row&&!row.answer?[{id:request,contact_id:contact,incoming:who==='host',requester_name:'Viewer',has_offer:!!row.offer}]:[];
+  else if(action==='confluence_browser_request_create'){assert.equal(granted,true);assert.equal(who,'viewer');assert.equal(body.p_contact,contact);created++;request='22345678-1234-1234-1234-'+String(created).padStart(12,'0');row={offer:null,answer:null};data=request;}
+  else if(action==='confluence_browser_request_list')data=row&&!row.answer?[{id:request,contact_id:contact,incoming:who==='host',requester_name:'Viewer',has_offer:!!row.offer}]:[];
   else if(action==='confluence_screen_request_read')data=row?[row]:[];
-  else if(action==='confluence_screen_request_offer'){assert.equal(who,'host');if(row&&!row.offer){row.offer=body.p_offer;data=true;}else data=false;}
+  else if(action==='confluence_browser_request_offer'){assert.equal(who,'host');if(row&&!row.offer){row.offer=body.p_offer;data=true;}else data=false;}
   else if(action==='confluence_screen_request_answer'){assert.equal(who,'viewer');if(row?.offer&&!row.answer){row.answer=body.p_answer;data=true;}else data=false;}
   else if(action==='confluence_screen_request_cancel'){row=null;data=true;}
   await route.fulfill({status:200,headers,contentType:'application/json',body:JSON.stringify(data)});
@@ -49,7 +50,7 @@ try{
  await viewer.locator('#dashboardContacts button:has-text("Access")').click();
  await viewer.waitForFunction(()=>document.querySelector('#connection').textContent==='connected'&&document.querySelector('#video').videoWidth>0,{},{timeout:30000}).catch(async e=>{console.log('viewer state',await viewer.locator('#connection').textContent(),await viewer.locator('#status').textContent(),'host state',await host.locator('#connection').textContent(),await host.locator('#status').textContent(),'signaling',!!row?.offer,!!row?.answer);throw e;});
  console.log('PASS: first one-click connection with video');assert.equal(created,1);assert.equal(await host.evaluate(()=>window.captureCalls),1);assert.equal(await viewer.evaluate(()=>window.captureCalls),0);
- assert.equal(await host.locator('#browserScreenRequestDialog').evaluate(e=>e.open),false);
+ assert.equal(await host.locator('#browserScreenRequestDialog').count(),0);
  await viewer.locator('#stop').click();await host.waitForFunction(()=>document.querySelector('#connection').textContent==='Disconnected',{},{timeout:15000});
  // Second one-click session must reuse the same approved capture.
  await viewer.locator('#dashboardContacts button:has-text("Access")').click();
@@ -57,6 +58,6 @@ try{
  assert.equal(created,2);assert.equal(await host.evaluate(()=>window.captureCalls),1);
  granted=false;await host.waitForFunction(()=>document.querySelector('#browserAccessState').textContent.includes('Not sharing'),{},{timeout:15000});
  assert.equal(await host.locator('#connection').textContent(),'Disconnected');
- assert.deepEqual(errors,[]);
+ assert.equal(nativeCalls,0);assert.deepEqual(errors,[]);
  console.log('PASS: two one-click browser sessions, real WebRTC video, one host capture, no second prompt, permission revocation stops sharing.');
 }finally{await browser.close();}
