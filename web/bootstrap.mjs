@@ -5,7 +5,7 @@ try{
  if(['localhost','127.0.0.1'].includes(location.hostname))throw Error('Local regression test');
  panel=await import(LIVE+'?load='+Date.now());
  if(typeof panel.mountSomnielLogin!=='function'||Number(panel.VERSION?.split('.')[1]||0)<1)throw Error('Incompatible Somniel Login contract');
-}catch{source='recovery';panel=await import('./somniel-login-recovery.mjs?v=20261129-somniel2');}
+}catch{source='recovery';panel=await import('./somniel-login-recovery.mjs?v=20261129-somniel3');}
 const root=document.getElementById('somnielLoginMount');
 panel.mountSomnielLogin(root,{appName:'your Confluence workspace',stage:document.getElementById('authGuest')});root.dataset.source=source;
 await import('./app.mjs?v=20261129-somniel2');
