@@ -6,7 +6,7 @@ let busy=false,mode='login',pendingEmail='',pendingName='',booting=true;
 const KEY='confluence.signup.pkce.v1';
 function message(text){$('accountStatus').textContent=text;$('accountInlineStatus').textContent=text;}
 function controls(){for(const id of buttons)$(id).disabled=busy||booting;
-for(const b of document.querySelectorAll('#somnielLoginMount [data-provider-id]')){const p=b.dataset.provider,available=!!p&&providerStatus?.[p]===true;b.disabled=busy||booting||!available;b.dataset.available=String(available);b.title=available?b.getAttribute('aria-label'):b.dataset.providerId==='instagram'?'Instagram personal-account login is unavailable':b.dataset.providerId==='steam'?'Steam requires a verified OpenID identity broker':b.getAttribute('aria-label')+' — provider not configured yet';}
+for(const b of document.querySelectorAll('#somnielLoginMount [data-provider-id]')){const p=b.dataset.provider,available=!!p&&providerStatus?.[p]===true;b.disabled=busy||booting||!available;b.dataset.available=String(available);b.title=available?b.getAttribute('aria-label'):b.dataset.providerId==='instagram'?'Instagram personal-account login is unavailable':b.dataset.providerId==='steam'?'Steam requires a verified OpenID identity broker':b.dataset.providerId==='whatsapp'?'WhatsApp requires a separately verified phone authentication integration':b.getAttribute('aria-label')+' — provider not configured yet';}
 for(const id of ['accountLogout','deviceAdd','deviceRefresh','deviceCert'])$(id).disabled=busy||booting||!account.signedIn;
 for(const id of ['accountEmail','accountPassword','confirmEmail','confirmPassword','signupName'])$(id).disabled=busy||booting;
 $('authGuest').hidden=account.signedIn;$('authMember').hidden=!account.signedIn;

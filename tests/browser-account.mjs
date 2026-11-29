@@ -20,15 +20,15 @@ try{
  await page.goto('http://localhost:8000/');
  await page.locator('#oauth-google').waitFor({state:'visible'});
  await page.waitForFunction(()=>!document.querySelector('#oauth-google').disabled);
- assert.equal(await page.locator('#somnielLoginMount .social-circle').count(),17);
+ assert.equal(await page.locator('#somnielLoginMount .social-circle').count(),18);
  assert.equal(await page.locator('#oauth-meta').isEnabled(),true);
  assert.equal(await page.locator('#oauth-telegram').isEnabled(),true);
  assert.equal(await page.locator('#oauth-instagram').isDisabled(),true);
  assert.equal(await page.locator('#oauth-snapchat').isDisabled(),true);
  assert.equal(await page.locator('#oauth-discord').isDisabled(),true);
  await page.setViewportSize({width:1101,height:1376});
- assert.deepEqual(await page.locator('.sl-group').evaluateAll(groups=>groups.map(g=>[...g.querySelectorAll('[data-provider-id]')].map(b=>b.dataset.providerId))),[['google','apple','microsoft','github','amazon'],['meta','instagram','x','linkedin','tiktok','reddit','snapchat'],['telegram','line','discord'],['steam','twitch']]);
- assert.equal(await page.locator('#oauth-steam').isDisabled(),true);
+ assert.deepEqual(await page.locator('.sl-group').evaluateAll(groups=>groups.map(g=>[...g.querySelectorAll('[data-provider-id]')].map(b=>b.dataset.providerId))),[['google','apple','microsoft','amazon','github','linkedin'],['meta','x','instagram','snapchat','tiktok','reddit'],['whatsapp','telegram','line'],['discord','twitch','steam']]);
+ assert.equal(await page.locator('#oauth-steam').isDisabled(),true);assert.equal(await page.locator('#oauth-whatsapp').isDisabled(),true);
  assert.equal(await page.locator('.topbar').isVisible(),true,'original header restored');
  assert.equal(await page.locator('.sidebar').isVisible(),true,'original sidebar restored');
  assert.equal(await page.locator('#authGuest .auth-intro').isVisible(),true,'original account introduction restored');
