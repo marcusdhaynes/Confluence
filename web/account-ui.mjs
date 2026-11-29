@@ -1,4 +1,4 @@
-import {account,certificateFingerprint,oauthURL,SOCIAL_PROVIDERS} from './account.mjs?v=20261129-social1';
+import {account,certificateFingerprint,oauthURL,SOCIAL_PROVIDERS} from './account.mjs?v=20261129-somniel1';
 const $=id=>document.getElementById(id);
 const buttons=['accountLogin','accountSignup','accountLogout','deviceAdd','deviceRefresh','resendEmail','showLogin','showSignup','backToLogin'];
 let providerStatus=null;
@@ -6,7 +6,7 @@ let busy=false,mode='login',pendingEmail='',pendingName='',booting=true;
 const KEY='confluence.signup.pkce.v1';
 function message(text){$('accountStatus').textContent=text;$('accountInlineStatus').textContent=text;}
 function controls(){for(const id of buttons)$(id).disabled=busy||booting;
-for(const provider of SOCIAL_PROVIDERS){const b=$('oauth-'+provider);b.disabled=busy||booting||providerStatus?.[provider]===false;b.dataset.available=String(providerStatus?.[provider]!==false);b.title=providerStatus?.[provider]===false?'Provider not configured yet':b.getAttribute('aria-label');}
+for(const b of document.querySelectorAll('#somnielLoginMount [data-provider-id]')){const p=b.dataset.provider,available=!!p&&providerStatus?.[p]===true;b.disabled=busy||booting||!available;b.dataset.available=String(available);b.title=available?b.getAttribute('aria-label'):b.dataset.providerId==='instagram'?'Instagram personal-account login is unavailable':'Provider not configured yet';}
 for(const id of ['accountLogout','deviceAdd','deviceRefresh','deviceCert'])$(id).disabled=busy||booting||!account.signedIn;
 for(const id of ['accountEmail','accountPassword','confirmEmail','confirmPassword','signupName'])$(id).disabled=busy||booting;
 $('authGuest').hidden=account.signedIn;$('authMember').hidden=!account.signedIn;
@@ -21,7 +21,7 @@ function clearPending(){try{localStorage.removeItem(KEY);}catch{}}
 function base64url(bytes){return btoa(String.fromCharCode(...bytes)).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');}
 async function createChallenge(email,name){const verifier=base64url(crypto.getRandomValues(new Uint8Array(32)));const challenge=base64url(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier))));rememberPending({verifier,email,name,time:Date.now()});return challenge;}
 function redirectTo(){return location.origin+location.pathname;}
-for(const provider of SOCIAL_PROVIDERS){$('oauth-'+provider).onclick=()=>run(async()=>{if(providerStatus?.[provider]===false)throw Error('This provider is not configured yet.');message('Opening secure sign-in…');const challenge=await createChallenge('','');location.assign(oauthURL(provider,redirectTo(),challenge));});}
+for(const b of document.querySelectorAll('#somnielLoginMount [data-provider-id]')){b.onclick=()=>run(async()=>{const provider=b.dataset.provider;if(!provider||providerStatus?.[provider]!==true)throw Error('This provider is not configured yet.');message('Opening secure sign-in…');const challenge=await createChallenge('','');location.assign(oauthURL(provider,redirectTo(),challenge));});}
 account.providers().then(status=>{providerStatus=status;controls();}).catch(()=>{});
 async function enterWorkspace({navigate=true,name=''}={}){$('accountPassword').value='';$('confirmPassword').value='';$('memberMessage').textContent='You are signed in.';if(name)$('profileName').value=name;message('');controls();if(navigate)location.hash='workspace';try{await refresh();}catch(e){message('Signed in. Devices could not be loaded: '+e.message);}}
 $('showLogin').onclick=()=>screen('login');$('showSignup').onclick=()=>screen('signup');$('backToLogin').onclick=()=>{screen('login');$('accountEmail').value=pendingEmail;};
