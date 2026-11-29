@@ -28,7 +28,7 @@ async function setup(who){
   else if(action==='token')data={access_token:who+'-access',refresh_token:who+'-refresh',expires_in:3600};
   else if(action==='user')data={id:who,email:who+'@test.invalid'};
   else if(action==='confluence_profile')data=[{handle:who,display_name:who,discoverable:true}];
-  else if(action==='confluence_contacts_v2')data=[{id:contact,state:'accepted',handle:who==='host'?'viewer':'host',display_name:who==='host'?'Viewer':'Host',keyboard:false,mouse:false,gamepad:false,screen_access:who==='host'&&granted,can_access:who==='viewer'&&granted}];
+  else if(action==='confluence_contacts_v3')data=[{id:contact,state:'accepted',handle:who==='host'?'viewer':'host',display_name:who==='host'?'Viewer':'Host',keyboard:false,mouse:false,gamepad:false,screen_access:who==='host'&&granted,can_access:who==='viewer'&&granted,mic:true,camera:true,folder:who==='host'}];
   else if(action==='confluence_save_screen_access'){assert.equal(who,'host');assert.equal(body.p_id,contact);granted=body.p_enabled;data=true;}
   else if(action==='confluence_browser_request_create'){assert.equal(granted,true);assert.equal(who,'viewer');assert.equal(body.p_contact,contact);created++;request='22345678-1234-1234-1234-'+String(created).padStart(12,'0');row={offer:null,answer:null};data=request;}
   else if(action==='confluence_browser_request_list')data=row&&!row.answer?[{id:request,contact_id:contact,incoming:who==='host',requester_name:'Viewer',has_offer:!!row.offer}]:[];
@@ -61,17 +61,17 @@ try{
  await host.locator('#sessionMic').click();await viewer.waitForFunction(()=>!!document.querySelector('#remoteMic').srcObject);await host.locator('#sessionMic').click();await viewer.waitForFunction(()=>!document.querySelector('#remoteMic').srcObject);
  await host.locator('#sessionCamera').click();await viewer.waitForFunction(()=>document.querySelector('#remoteCamera').videoWidth>0);assert.ok(await viewer.locator('#video').evaluate(v=>v.videoWidth>0));await host.locator('#sessionCamera').click();await viewer.waitForFunction(()=>!document.querySelector('#remoteCamera').srcObject);
  await viewer.locator('#sessionFiles').click();await viewer.locator('#fileChoose').setInputFiles({name:'browser-check.txt',mimeType:'text/plain',buffer:Buffer.from('Confluence browser file transfer')});
- await host.locator('#fileAccept').click();await host.waitForFunction(()=>document.querySelector('#fileStatus').textContent.includes('SHA-256 verified'));
+ await host.waitForFunction(()=>document.querySelector('#fileStatus').textContent.includes('SHA-256 verified'));
  await viewer.waitForFunction(()=>document.querySelector('#fileStatus').textContent.includes('integrity verified'));
  const received=await host.locator('#fileDownloads a').evaluate(async a=>await (await fetch(a.href)).text());assert.equal(received,'Confluence browser file transfer');
- await host.locator('#fileChoose').setInputFiles({name:'decline-test.txt',mimeType:'text/plain',buffer:Buffer.from('decline')});await viewer.locator('#fileDecline').click();await host.waitForFunction(()=>document.querySelector('#fileStatus').textContent.includes('declined'));
+ await host.locator('#sessionFiles').click();await host.locator('#fileChoose').setInputFiles({name:'decline-test.txt',mimeType:'text/plain',buffer:Buffer.from('decline')});await host.waitForFunction(()=>document.querySelector('#fileStatus').textContent.includes('not authorized'));
  await host.locator('#fileClose').click();await viewer.locator('#fileClose').click();console.log('PASS: browser microphone, webcam and consented SHA-256 verified file transfer');
  await viewer.locator('#stop').click();await host.waitForFunction(()=>document.querySelector('#connection').textContent==='Disconnected',{},{timeout:15000});
  // Second one-click session must reuse the same approved capture.
  await viewer.locator('#dashboardContacts button:has-text("Access")').click();
  await viewer.waitForFunction(()=>document.querySelector('#connection').textContent==='connected'&&document.querySelector('#video').videoWidth>0,{},{timeout:30000});
  assert.equal(created,2);assert.equal(await host.evaluate(()=>window.captureCalls),1);
- granted=false;await host.waitForFunction(()=>document.querySelector('#browserAccessState').textContent.includes('Not sharing'),{},{timeout:15000});
+ granted=false;await host.waitForFunction(()=>document.querySelector('#browserAccessState').textContent.includes('Browser capture is off'),{},{timeout:15000});
  assert.equal(await host.locator('#connection').textContent(),'Disconnected');
  assert.equal(nativeCalls,0);assert.deepEqual(errors,[]);
  console.log('PASS: two one-click browser sessions, real WebRTC video, one host capture, no second prompt, permission revocation stops sharing.');

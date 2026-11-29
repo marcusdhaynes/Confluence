@@ -1,14 +1,14 @@
-import {BrowserCollaboration} from './browser-collaboration.mjs?v=2';
+import {BrowserCollaboration} from './browser-collaboration.mjs?v=3';
 import {FriendSignaling,RequestSignaling} from './friends.mjs?v=20261129-browser-only1';
 import {Adaptive} from './adaptive.mjs';
-import {account} from './account.mjs?v=20261129-browser-only1';
+import {account} from './account.mjs?v=20261129-standing1';
 import {Signaling,validId} from './signaling.mjs';
 const signaling=new Signaling(account), friends=new FriendSignaling(account);let activeSignaling=signaling;
 const requests=new RequestSignaling(account);let pendingHostRequest=null;
 let browserCapture=null, browserCapturePending=false, browserCaptureGeneration=0, browserContact=null, browserSessionContact=null, browserRequestPollBusy=false, browserMonitor=null;
 const captureLive=()=>!!browserCapture?.getVideoTracks().some(t=>t.readyState==='live');
 const grantedContact=(rows,id)=>Array.isArray(rows)&&rows.some(r=>r.id===id&&r.state==='accepted'&&r.screen_access===true);
-async function canShareWith(contact){return account.signedIn&&grantedContact(await account.rpc('confluence_contacts_v2'),contact);}
+async function canShareWith(contact){return account.signedIn&&grantedContact(await account.rpc('confluence_contacts_v3'),contact);}
 function renderBrowserAccess(){const ready=captureLive();$('browserAccessEnable').disabled=!account.signedIn||browserCapturePending||ready||busy||!!pc;$('browserAccessDisable').disabled=!ready&&!browserCapturePending;$('browserAccessContact').disabled=ready||browserCapturePending;$('browserAccessState').textContent=ready?'Ready for one-click access from your selected friend. Keep this tab and the approved capture open.':'Browser capture is off. Your friend authorization remains saved; enable capture once to receive browser connections.';}
 function disarmBrowserAccess(){browserCaptureGeneration++;browserCapturePending=false;const stream=browserCapture;browserCapture=null;browserContact=null;clearInterval(browserMonitor);browserMonitor=null;stream?.getTracks().forEach(t=>t.stop());if(browserSessionContact){browserSessionContact=null;stop();}renderBrowserAccess();}
 async function checkBrowserPermission(){if(!captureLive())return;const g=browserCaptureGeneration;try{const ok=await canShareWith(browserContact);if(g===browserCaptureGeneration&&!ok){disarmBrowserAccess();status('Browser access stopped: friend permission removed.');}}catch{if(g===browserCaptureGeneration){disarmBrowserAccess();status('Browser access stopped: permission could not be verified.');}}}
@@ -19,7 +19,9 @@ const requestService={create:async(label,sdp)=>{if(!pendingHostRequest)throw Err
 import {DEFAULT_ICE_SERVERS, parseIceServers} from './ice.mjs';
 const $=id=>document.getElementById(id);
 const video=$('video'), incoming=$('incoming'), outgoing=$('outgoing');
-let collaboration=null;
+let collaboration=null,sessionContact=null,permissionTimer=null,permissionChecking=false;
+async function refreshSessionPermissions(){const c=collaboration,id=sessionContact,g=epoch;if(!c||!id||permissionChecking)return;permissionChecking=true;try{const rows=await account.rpc('confluence_contacts_v3');if(g!==epoch||c!==collaboration)return;const r=rows.find(x=>x.id===id&&x.state==='accepted');if(!r||(role==='host'&&r.screen_access!==true)||(role==='viewer'&&r.can_access!==true)){stop();status('Screen authorization revoked.');return;}c.setPermissions(r);}catch{if(g===epoch&&c===collaboration)c.setPermissions({});}finally{permissionChecking=false;}}
+
 let pc=null, capture=null, timer=null, epoch=0, busy=false, role=null, policy=null, previous=null, applied=null, sampling=false;
 let cloud=false,invite=null,pollTimer=null,polling=false;
 const ICE_KEY='confluence.iceServers.v1';
@@ -30,7 +32,7 @@ function connectionState(s){$('connection').textContent=s;}
 function stop(){
  const cancelled=invite, service=activeSignaling;invite=null;if(cancelled)promptedRequests.delete(cancelled);cloud=false;clearInterval(pollTimer);pollTimer=null;polling=false;
  if(cancelled&&account.signedIn)service.cancel(cancelled).catch(()=>{});
- browserSessionContact=null;epoch++;clearInterval(timer);timer=null;capture?.getTracks().forEach(t=>t.stop());capture=null;
+ browserSessionContact=null;sessionContact=null;clearInterval(permissionTimer);permissionTimer=null;epoch++;clearInterval(timer);timer=null;capture?.getTracks().forEach(t=>t.stop());capture=null;
  collaboration?.close();collaboration=null;pc?.close();pc=null;role=null;video.srcObject=null;video.muted=false;window.dispatchEvent(new Event('confluence-media'));incoming.value='';outgoing.value='';
  $('connection').textContent='Disconnected';$('stats').textContent='No metrics yet';previous=null;applied=null;sampling=false;busy=false;controls();status('Disconnected.');
 }
@@ -44,7 +46,7 @@ function makePeer(myEpoch){
  const peer=new RTCPeerConnection({iceServers:currentIceServers(),iceCandidatePoolSize:4,bundlePolicy:'max-bundle'});
  peer.onconnectionstatechange=()=>{if(epoch!==myEpoch)return;collaboration?.render();$('connection').textContent=peer.connectionState; if(peer.connectionState==='failed'){if(browserSessionContact){stop();status('Browser connection failed; ready for a new request.');}else {stop();status('Connection failed. A TURN relay may be needed in Connection settings. Press Access to retry.');}}if(peer.connectionState==='closed'&&browserSessionContact)stop();};
  peer.oniceconnectionstatechange=()=>{if(epoch!==myEpoch)return;if(peer.iceConnectionState==='checking')status('Checking direct and relay routes…');if(peer.iceConnectionState==='connected'||peer.iceConnectionState==='completed')status('Network path established.');if(peer.iceConnectionState==='disconnected')status('Network path interrupted; attempting recovery.');};
- collaboration=new BrowserCollaboration(peer,status);collaboration.onScreen=e=>{if(epoch!==myEpoch||role==='host')return;const stream=e.streams[0]||new MediaStream([e.track]);if(video.srcObject!==stream){video.srcObject=stream;window.dispatchEvent(new Event('confluence-media'));video.play().catch(()=>status('Press play to start viewing.'));}};peer.ontrack=e=>{if(epoch===myEpoch)collaboration?.track(e);};peer.ondatachannel=e=>{if(epoch===myEpoch)collaboration?.attach(e.channel);else e.channel.close();};
+ collaboration=new BrowserCollaboration(peer,status);if(sessionContact){void refreshSessionPermissions();permissionTimer=setInterval(refreshSessionPermissions,2500);}collaboration.onScreen=e=>{if(epoch!==myEpoch||role==='host')return;const stream=e.streams[0]||new MediaStream([e.track]);if(video.srcObject!==stream){video.srcObject=stream;window.dispatchEvent(new Event('confluence-media'));video.play().catch(()=>status('Press play to start viewing.'));}};peer.ontrack=e=>{if(epoch===myEpoch)collaboration?.track(e);};peer.ondatachannel=e=>{if(epoch===myEpoch)collaboration?.attach(e.channel);else e.channel.close();};
  return peer;
 }
 function parse(type){if(incoming.value.length>200000)throw Error('Pairing message is too large');const d=JSON.parse(incoming.value);if(d?.type!==type||typeof d.sdp!=='string'||!d.sdp.startsWith('v=0'))throw Error('Expected a valid '+type);return {type,sdp:d.sdp};}
@@ -146,7 +148,7 @@ $('cloudJoin').onclick=()=>run(async id=>{
  if(!row||row.answer)throw Error('Invitation expired or already answered.');await startViewer(id,row.offer,code);
 });
 window.addEventListener('confluence-account-state',()=>{if(!account.signedIn){$('cloudInvites').replaceChildren();disarmBrowserAccess();if(cloud)stop();}else void loadBrowserContacts();controls();});
-window.addEventListener('confluence-contacts',()=>{void loadBrowserContacts();void checkBrowserPermission();});
+window.addEventListener('confluence-contacts',()=>{void loadBrowserContacts();void checkBrowserPermission();void refreshSessionPermissions();});
 window.addEventListener('confluence-account-signout',()=>{disarmBrowserAccess();if(cloud)stop();});
 $('answer').onclick=()=>run(async id=>{const peer=pc;if(!peer||role!=='host')throw Error('No active host session');await peer.setRemoteDescription(parse('answer'));if(id===epoch)status('Answer applied; establishing connection.');});
 $('copy').onclick=async()=>{try{await navigator.clipboard.writeText(outgoing.value);status('Copied. Exchange privately.');}catch{outgoing.select();status('Select and copy the message manually.');}};
@@ -160,7 +162,7 @@ async function accessFriend(id,contactId,name){
  connectionState('Requesting');status('Requesting access to '+name+'\u2019s screen\u2026');
  let requestId;try{requestId=await requests.createRequest(contactId);}catch(e){if(/HTTP 403|42501/.test(e.message))throw Error('Access denied. Ask your friend to open People, select you, and enable Always allow screen access.');throw e;}
  if(id!==epoch){requests.cancel(requestId).catch(()=>{});return;}
- activeSignaling=requestService;cloud=true;invite=requestId;
+ activeSignaling=requestService;cloud=true;invite=requestId;sessionContact=contactId;
  connectionState('Waiting for host');status('Request delivered to '+name+'. Waiting for their authorized browser stream. No Windows host or approval prompt will be opened.');
  const deadline=Date.now()+45000;
  while(id===epoch){
@@ -180,7 +182,7 @@ async function pollRequests(){
  const incoming=rows.find(r=>r.incoming&&!r.hasOffer&&!promptedRequests.has(r.id)&&r.contact_id===browserContact);if(!incoming)return;
  if(!await canShareWith(incoming.contact_id)||!account.signedIn||pc||busy||g!==browserCaptureGeneration)return;
  promptedRequests.add(incoming.id);
- if(captureLive()&&incoming.contact_id===browserContact){pendingHostRequest=incoming.id;browserSessionContact=incoming.contact_id;await run(async id=>{activeSignaling=requestService;cloud=true;invite=incoming.id;connectionState('Preparing');status('Preparing your authorized browser stream for '+incoming.name+'…');await startHost(id,true,browserCapture.clone());});}
+ if(captureLive()&&incoming.contact_id===browserContact){pendingHostRequest=incoming.id;browserSessionContact=incoming.contact_id;sessionContact=incoming.contact_id;await run(async id=>{activeSignaling=requestService;cloud=true;invite=incoming.id;connectionState('Preparing');status('Preparing your authorized browser stream for '+incoming.name+'…');await startHost(id,true,browserCapture.clone());});}
  }catch(e){if(account.signedIn&&!pc&&!busy){$('browserAccessState').textContent='Screen request check failed: '+e.message;}}finally{browserRequestPollBusy=false;}
 }
 window.addEventListener('confluence-account-state',()=>{if(account.signedIn&&!requestPoll){requestPoll=setInterval(pollRequests,1500);pollRequests();}if(!account.signedIn&&requestPoll){clearInterval(requestPoll);requestPoll=null;}});
