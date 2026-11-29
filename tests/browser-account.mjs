@@ -1,0 +1,47 @@
+import {chromium} from 'playwright';
+import assert from 'node:assert/strict';
+const browser=await chromium.launch({headless:true});
+try{
+ const page=await browser.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ const calls=[];const session={access_token:'test-access',refresh_token:'test-refresh',expires_in:3600};
+ await page.route('https://*.supabase.co/**',async route=>{
+  const req=route.request(),url=new URL(req.url()),headers={'access-control-allow-origin':'*','access-control-allow-headers':'apikey,authorization,content-type','access-control-allow-methods':'POST,OPTIONS'};
+  if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
+  const body=req.postDataJSON();calls.push({path:url.pathname,grant:url.searchParams.get('grant_type'),body});
+  let result=[];
+  if(url.pathname==='/auth/v1/signup')result={id:'test-user'};
+  else if(url.pathname==='/auth/v1/token')result=session;
+  else if(url.pathname==='/auth/v1/logout')result={};
+  await route.fulfill({status:200,headers,contentType:'application/json',body:JSON.stringify(result)});
+ });
+ await page.goto('http://localhost:8000/');
+ await page.locator('#showSignup').click();
+ await page.locator('#signupName').fill('Test Person');
+ await page.locator('#accountEmail').fill('test@example.com');
+ await page.locator('#confirmEmail').fill('wrong@example.com');
+ await page.locator('#accountPassword').fill('a-strong-password');
+ await page.locator('#confirmPassword').fill('a-strong-password');
+ await page.locator('#accountSignup').click();
+ await page.waitForFunction(()=>document.querySelector('#accountInlineStatus').textContent.includes('do not match'));
+ assert.equal(calls.filter(c=>c.path.endsWith('/signup')).length,0);
+ await page.locator('#confirmEmail').fill('test@example.com');
+ await page.locator('#accountSignup').click();
+ await page.locator('#verificationPanel').waitFor({state:'visible'});
+ const signup=calls.find(c=>c.path.endsWith('/signup'));assert.ok(signup.body.code_challenge);
+ await page.goto('http://localhost:8000/?code=verification-code');
+ await page.waitForURL('**/#workspace');await page.locator('#workspace').waitFor({state:'visible'});
+ assert.ok(calls.find(c=>c.grant==='pkce'&&c.body.auth_code==='verification-code'));
+ await page.reload();await page.waitForFunction(()=>document.querySelector('#identityLabel').textContent!=='Sign in ↗');
+ assert.ok(calls.find(c=>c.grant==='refresh_token'));
+ await page.locator('nav a[href="#account"]').click();
+ await page.locator('#accountLogout').click();
+ await page.locator('#authGuest').waitFor({state:'visible'});
+ await page.locator('#accountEmail').fill('test@example.com');
+ await page.locator('#accountPassword').fill('a-strong-password');
+ await page.locator('#accountLogin').click();
+ await page.waitForURL('**/#workspace');
+ await page.locator('#workspace').waitFor({state:'visible'});
+ assert.ok(calls.find(c=>c.grant==='password'));
+ assert.deepEqual(errors,[]);
+ console.log('PASS: mismatched email rejected, signup, one verification callback, workspace navigation, refresh, signout, sign-in.');
+}finally{await browser.close();}
