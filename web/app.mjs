@@ -1,6 +1,6 @@
 import {FriendSignaling} from './friends.mjs';
 import {Adaptive} from './adaptive.mjs';
-import {account} from './account.mjs?v=20261129-auth3';
+import {account} from './account.mjs?v=20261129-prism1';
 import {Signaling,validId} from './signaling.mjs';
 const signaling=new Signaling(account), friends=new FriendSignaling(account);let activeSignaling=signaling;
 import {DEFAULT_ICE_SERVERS, parseIceServers} from './ice.mjs';
@@ -16,7 +16,7 @@ function stop(){
  const cancelled=invite, service=activeSignaling;invite=null;cloud=false;clearInterval(pollTimer);pollTimer=null;polling=false;
  if(cancelled&&account.signedIn)service.cancel(cancelled).catch(()=>{});
  epoch++;clearInterval(timer);timer=null;capture?.getTracks().forEach(t=>t.stop());capture=null;
- pc?.close();pc=null;role=null;video.srcObject=null;video.muted=false;incoming.value='';outgoing.value='';
+ pc?.close();pc=null;role=null;video.srcObject=null;video.muted=false;window.dispatchEvent(new Event('confluence-media'));incoming.value='';outgoing.value='';
  $('connection').textContent='Disconnected';$('stats').textContent='No metrics yet';previous=null;applied=null;sampling=false;busy=false;controls();status('Disconnected.');
 }
 function controls(){
@@ -29,7 +29,7 @@ function makePeer(myEpoch){
  const peer=new RTCPeerConnection({iceServers:currentIceServers(),iceCandidatePoolSize:4,bundlePolicy:'max-bundle'});
  peer.onconnectionstatechange=()=>{if(epoch!==myEpoch)return;$('connection').textContent=peer.connectionState; if(peer.connectionState==='failed')status('Connection failed. Try a TURN relay in Connection settings, then reconnect.');};
  peer.oniceconnectionstatechange=()=>{if(epoch!==myEpoch)return;if(peer.iceConnectionState==='checking')status('Checking direct and relay routes…');if(peer.iceConnectionState==='connected'||peer.iceConnectionState==='completed')status('Network path established.');if(peer.iceConnectionState==='disconnected')status('Network path interrupted; attempting recovery.');};
- peer.ontrack=e=>{if(epoch!==myEpoch)return;const stream=e.streams[0]||new MediaStream([e.track]);if(video.srcObject!==stream){video.srcObject=stream;video.play().catch(()=>status('Press play to start viewing.'));}};
+ peer.ontrack=e=>{if(epoch!==myEpoch)return;const stream=e.streams[0]||new MediaStream([e.track]);if(video.srcObject!==stream){video.srcObject=stream;window.dispatchEvent(new Event('confluence-media'));video.play().catch(()=>status('Press play to start viewing.'));}};
  return peer;
 }
 function parse(type){if(incoming.value.length>200000)throw Error('Pairing message is too large');const d=JSON.parse(incoming.value);if(d?.type!==type||typeof d.sdp!=='string'||!d.sdp.startsWith('v=0'))throw Error('Expected a valid '+type);return {type,sdp:d.sdp};}
@@ -78,6 +78,7 @@ async function sample(peer,myEpoch){
    const sender=peer.getSenders().find(s=>s.track?.kind==='video');
    if(sender){const p=policy.update({availableKbps,loss,jitter:jitter*1000,rtt:rtt*1000});await apply(sender,p);target=' · target '+p.kbps+' kbps';}
   }
+  if(epoch===myEpoch)window.dispatchEvent(new CustomEvent('confluence-metrics',{detail:{rtt:rtt*1000,loss,jitter:jitter*1000,availableKbps}}));
   if(epoch===myEpoch)$('stats').textContent=route+' · RTT '+fmt(rtt*1000,' ms')+' · Loss '+fmt(loss,'%')+' · Jitter '+fmt(jitter*1000,' ms')+target;
  }catch(e){if(epoch===myEpoch)$('stats').textContent='Metrics/adaptation unavailable: '+e.message;}
  finally{if(epoch===myEpoch)sampling=false;}
@@ -88,7 +89,7 @@ async function startHost(id,useCloud=false){const service=activeSignaling, recip
  const stream=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:{ideal:60}},audio:true});
  if(id!==epoch){stream.getTracks().forEach(t=>t.stop());return;}
  capture=stream;role='host';policy=new Adaptive(Number($('mode').value));pc=makePeer(id);const peer=pc;
- video.muted=true;video.srcObject=stream;for(const track of stream.getTracks()){peer.addTrack(track,stream);if(track.kind==='video')track.onended=()=>{if(id===epoch)stop();};}
+ video.muted=true;video.srcObject=stream;window.dispatchEvent(new Event('confluence-media'));for(const track of stream.getTracks()){peer.addTrack(track,stream);if(track.kind==='video')track.onended=()=>{if(id===epoch)stop();};}
  await peer.setLocalDescription(await peer.createOffer());await gather(peer);if(id!==epoch)return;
  outgoing.value=JSON.stringify(peer.localDescription);timer=setInterval(()=>sample(peer,id),1000);
  if(!useCloud){status('Send offer privately to viewer, then paste their answer.');return;}
