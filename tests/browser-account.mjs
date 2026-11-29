@@ -1,8 +1,10 @@
 import {chromium} from 'playwright';
 import assert from 'node:assert/strict';
+import {mkdirSync} from 'node:fs';
+mkdirSync('screenshots',{recursive:true});
 const browser=await chromium.launch({headless:true});
 try{
- const page=await browser.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ const page=await browser.newPage({viewport:{width:1648,height:928},reducedMotion:'reduce'});const errors=[];page.on('pageerror',e=>errors.push(e.message));
  const calls=[];const session={access_token:'test-access',refresh_token:'test-refresh',expires_in:3600};
  await page.route('https://*.supabase.co/**',async route=>{
   const req=route.request(),url=new URL(req.url()),headers={'access-control-allow-origin':'*','access-control-allow-headers':'apikey,authorization,content-type','access-control-allow-methods':'POST,OPTIONS'};
@@ -30,6 +32,10 @@ try{
  const signup=calls.find(c=>c.path.endsWith('/signup'));assert.ok(signup.body.code_challenge);
  await page.goto('http://localhost:8000/?code=verification-code');
  await page.waitForURL('**/#workspace');await page.locator('#workspace').waitFor({state:'visible'});
+ await page.locator('#dashboardContacts').waitFor({state:'visible'});await page.screenshot({path:'screenshots/workspace-desktop.png',fullPage:true});
+ await page.locator('#quickConnect').click();await page.locator('#connectionDialog').waitFor({state:'visible'});await page.locator('#closeConnectionDialog').click();
+ await page.locator('#quickShare').click();await page.locator('#connectionDialog').waitFor({state:'visible'});await page.locator('#closeConnectionDialog').click();
+ await page.setViewportSize({width:390,height:844});await page.screenshot({path:'screenshots/workspace-mobile.png',fullPage:true});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true,'mobile overflow');await page.setViewportSize({width:1648,height:928});
  assert.ok(calls.find(c=>c.grant==='pkce'&&c.body.auth_code==='verification-code'));
  await page.reload();await page.waitForFunction(()=>document.querySelector('#identityLabel').textContent!=='Sign in ↗');
  assert.ok(calls.find(c=>c.grant==='refresh_token'));

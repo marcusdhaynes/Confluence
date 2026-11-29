@@ -1,6 +1,6 @@
 import {FriendSignaling} from './friends.mjs';
 import {Adaptive} from './adaptive.mjs';
-import {account} from './account.mjs?v=20261129-prism1';
+import {account} from './account.mjs?v=20261129-prism2';
 import {Signaling,validId} from './signaling.mjs';
 const signaling=new Signaling(account), friends=new FriendSignaling(account);let activeSignaling=signaling;
 import {DEFAULT_ICE_SERVERS, parseIceServers} from './ice.mjs';

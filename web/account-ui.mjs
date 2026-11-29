@@ -1,4 +1,4 @@
-import {account,certificateFingerprint} from './account.mjs?v=20261129-prism1';
+import {account,certificateFingerprint} from './account.mjs?v=20261129-prism2';
 const $=id=>document.getElementById(id);
 const buttons=['accountLogin','accountSignup','accountLogout','deviceAdd','deviceRefresh','resendEmail','showLogin','showSignup','backToLogin'];
 let busy=false,mode='login',pendingEmail='',pendingName='',booting=true;

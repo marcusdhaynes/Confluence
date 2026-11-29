@@ -1,4 +1,4 @@
-import {account} from './account.mjs?v=20261129-prism1';
+import {account} from './account.mjs?v=20261129-prism2';
 const $=id=>document.getElementById(id), rpc=(n,a)=>account.rpc('confluence_'+n,a);
 let contacts=[],devices=[],profile=null,history=[],current=null,latency=[],saving=false;
 const node=(tag,text,cls)=>{const n=document.createElement(tag);if(text)n.textContent=text;if(cls)n.className=cls;return n;};
@@ -7,6 +7,7 @@ function action(text,fn,cls='mini-button'){const b=node('button',text,cls);b.onc
 function go(id){location.hash=id;}
 function openDialog(kind){if(!account.signedIn){go('account');return;}const d=$('connectionDialog');$('connectionDialogTitle').textContent=kind==='connect'?'Quick Connect':'Share Screen';d.dataset.mode=kind;if(!d.open)d.showModal();if(kind==='connect'&&!$('cloudRefresh').disabled)$('cloudRefresh').click();(kind==='connect'?$('cloudInvites'):$('shareRecipient')).focus();}
 $('quickConnect').onclick=()=>openDialog('connect');$('quickShare').onclick=()=>openDialog('share');
+$('manualPairing').onclick=()=>{const d=$('connectionDialog');d.dataset.mode='manual';$('connectionDialogTitle').textContent='Manual pairing';if(!d.open)d.showModal();const details=d.querySelector('details');details.open=true;$('incoming').focus();};
 $('closeConnectionDialog').onclick=()=>$('connectionDialog').close();
 $('connectionDialog').addEventListener('click',e=>{if(e.target===$('connectionDialog'))$('connectionDialog').close();});
 $('dashboardPeopleSearch').onclick=()=>{go('people');$('findHandle').focus();};

@@ -8,7 +8,7 @@ permissions:
   contents: read
 jobs:
   account-journey:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -23,3 +23,8 @@ jobs:
           SERVER=$!
           trap 'kill "$SERVER" || true' EXIT
           node tests/browser-account.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: confluence-prism-screenshots
+          path: screenshots/
