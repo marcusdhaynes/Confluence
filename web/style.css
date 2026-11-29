@@ -83,3 +83,6 @@ main>#account{margin-left:auto;margin-right:0}
 #workspace[data-view=session] .dashboard-top{min-height:calc(100vh - 205px)}
 #workspace[data-view=session] .session-viewport{aspect-ratio:auto;min-height:460px}
 @media(max-width:720px){#workspace[data-view=session] .dashboard-top{min-height:0}#workspace[data-view=session] .session-viewport{min-height:300px}}
+
+/* Webcam overlay is separate from the screen and never replaces it. */
+.session-viewport #remoteCamera{display:block;position:absolute;inset:auto 12px 58px auto;width:min(30%,240px);height:auto;aspect-ratio:16/9;max-height:35%;object-fit:contain;z-index:4;border:1px solid #8a9abb;border-radius:12px;background:#050810;box-shadow:0 4px 15px #0008}.session-viewport #remoteCamera[hidden],#playRemoteMedia[hidden],#fileDialog [hidden]{display:none!important}#playRemoteMedia{position:absolute;top:54px;right:12px;z-index:5}#fileDownloads a{display:block;padding:8px;overflow-wrap:anywhere}#fileChoose{max-width:100%}
