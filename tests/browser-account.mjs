@@ -42,7 +42,7 @@ try{
  await page.screenshot({path:'screenshots/somniel-login-fit-1366x768.png',fullPage:false});
  await assertFits(1101,1376);
  await page.screenshot({path:'screenshots/somniel-login.png',fullPage:true});
- await page.setViewportSize({width:390,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'login mobile overflow');
+ await page.setViewportSize({width:390,height:844});await page.waitForFunction(()=>document.getElementById('somnielLoginMount').getBoundingClientRect().bottom<=innerHeight);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'login mobile overflow');
  await assertGeometry();await page.screenshot({path:'screenshots/somniel-login-mobile.png',fullPage:true});await page.setViewportSize({width:1648,height:928});
  await page.locator('#showSignup').click();
  await page.locator('#signupName').fill('Test Person');
@@ -75,6 +75,18 @@ try{
  await page.waitForURL('**/#workspace');
  await page.locator('#workspace').waitFor({state:'visible'});
  assert.ok(calls.find(c=>c.grant==='password'));
+ // Check all pages and mobile workspace panels without requiring document scrolling.
+ const fitVisible=async()=>{await page.waitForFunction(()=>{const p=document.querySelector('main>.page:not([hidden])');if(!p)return false;const r=p.getBoundingClientRect();return r.bottom<=innerHeight&&r.right<=innerWidth+1&&document.documentElement.scrollHeight<=innerHeight+2&&document.documentElement.scrollWidth<=innerWidth+1;},{},{timeout:6000});};
+ for(const size of [{width:1642,height:896},{width:1366,height:768},{width:390,height:844}]){
+  await page.setViewportSize(size);
+  for(const route of ['workspace','people','devices','permissions','sessions','settings','account']){await page.evaluate(route=>location.hash=route,route);await page.waitForFunction(route=>document.querySelector('nav a[aria-current=page]')?.hash==='#'+route,route);await fitVisible();}
+  if(size.width<851){await page.evaluate(()=>location.hash='workspace');await page.locator('#workspaceViews').waitFor({state:'visible'});for(const view of ['session','people','permissions','devices','profile']){await page.locator('#workspaceViews button[data-view="'+view+'"]').click();await fitVisible();}}
+ }
+ // Simulate a large list as rendered DOM, and verify every entry stays reachable through pagination.
+ await page.setViewportSize({width:1366,height:768});await page.evaluate(()=>{location.hash='devices';const list=document.getElementById('deviceList');list.replaceChildren(...Array.from({length:25},(_,i)=>{const row=document.createElement('li');row.textContent='Device '+(i+1);return row;}));});
+ await page.waitForFunction(()=>document.querySelector('#deviceList+.viewport-pager')?.textContent.includes('1 / 7'));
+ await fitVisible();for(let i=0;i<6;i++){await page.locator('#deviceList+.viewport-pager button').last().click();await page.waitForFunction(i=>document.querySelector('#deviceList+.viewport-pager span').textContent===(i+2)+' / 7',i);await fitVisible();}
+ assert.equal(await page.locator('#deviceList li').last().isVisible(),true);
  assert.deepEqual(errors,[]);
  console.log('PASS: mismatched email rejected, signup, one verification callback, workspace navigation, refresh, signout, sign-in.');
 }finally{await browser.close();}

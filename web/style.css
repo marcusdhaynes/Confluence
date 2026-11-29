@@ -44,3 +44,37 @@ dialog{color:var(--text);background:linear-gradient(145deg,#25324b,#171d35);bord
  #authGuest .auth-intro{justify-self:center;width:100%;max-width:550px;min-width:0}
  #somnielLoginMount[data-somniel-login]{justify-self:end;margin:0 0 0 auto}
 }
+
+/* Confluence viewport contract: every active page is sized within the window, with pagers instead of scrolling lists. */
+html,body{margin:0;max-width:100%;min-height:0}
+.shell{min-height:100dvh;grid-template-rows:auto minmax(0,1fr)}
+.body{min-height:0}
+main>.page{width:var(--viewport-page-width,100%);max-width:none;zoom:var(--viewport-page-scale,1);margin:0 auto;min-height:0;align-content:start;animation:none}
+main>#account{margin-left:auto;margin-right:0}
+#authGuest.auth-layout{min-height:0}
+#somnielLoginMount[data-somniel-login]{zoom:1}
+.viewport-pager{display:flex;justify-content:center;align-items:center;gap:8px;margin:6px 0 0;color:#b9c7e4;font-size:12px}
+.viewport-pager button{min-height:30px;width:34px;padding:2px 6px;font-size:18px}
+.people-panel .dashboard-list,.device-cards{max-height:none;overflow:visible}
+.device-cards{flex-wrap:wrap}
+.device-cards>*{min-width:0;max-width:100%}
+.viewport-views{display:none}
+#connectionDialog{width:var(--viewport-dialog-width,min(480px,94vw));max-width:none;max-height:none;zoom:var(--viewport-dialog-scale,1);overflow:visible;animation:none}
+@media(max-width:850px){
+ .viewport-views{display:flex;gap:4px;justify-content:space-between}
+ .viewport-views button{flex:1;min-width:0;padding:5px 3px;font-size:10px;min-height:32px;white-space:nowrap}
+ .viewport-views button[aria-pressed=true]{color:white;border-color:#ffb175;background:linear-gradient(110deg,#cc7654,#663c7c)}
+ #workspace .dashboard-top,#workspace .dashboard-bottom{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+ #workspace .right-stack{display:contents}
+ #workspace .dashboard-top:empty,#workspace .dashboard-bottom:empty{display:none}
+ #workspace[data-view=session] .people-panel,#workspace[data-view=session] .dashboard-bottom{display:none}
+ #workspace[data-view=people] .session-frame,#workspace[data-view=people] .dashboard-bottom{display:none}
+ #workspace[data-view=permissions] .dashboard-top,#workspace[data-view=permissions] .devices-panel,#workspace[data-view=permissions] .profile-panel{display:none}
+ #workspace[data-view=devices] .dashboard-top,#workspace[data-view=devices] .permission-panel,#workspace[data-view=devices] .profile-panel{display:none}
+ #workspace[data-view=profile] .dashboard-top,#workspace[data-view=profile] .permission-panel,#workspace[data-view=profile] .devices-panel{display:none}
+ #workspace:not([data-view=session]) .workspace-foot{display:none}
+ #workspace .session-viewport{min-height:200px}
+ .shell{grid-template-rows:auto auto minmax(0,1fr)}
+}
+@media(max-width:720px){.sidebar{height:auto;overflow:visible}}
+@media(max-height:650px) and (min-width:851px){.sidebar{padding-top:12px;padding-bottom:8px}.sidebar nav{gap:2px}.sidebar nav a{min-height:32px;padding:5px 10px;font-size:12px}.sidebar nav a .glyph{width:17px;height:17px}.sidebar .account-nav{margin-top:5px;padding-top:6px}.rail-foot{padding:6px}.session-viewport{min-height:180px}}
