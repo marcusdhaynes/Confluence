@@ -1,13 +1,9 @@
-import {PROJECT,PUBLIC_KEY} from './account.mjs';
-import {randomUUID} from 'node:crypto';
-const headers={apikey:PUBLIC_KEY,'Content-Type':'application/json'};
-const settings=await fetch(PROJECT+'/auth/v1/settings',{headers,signal:AbortSignal.timeout(15000)});
-const config=await settings.json();
-console.log('Auth settings:',JSON.stringify({status:settings.status,disable_signup:config.disable_signup,external_email_enabled:config.external?.email,mailer_autoconfirm:config.mailer_autoconfirm}));
-if(!settings.ok)throw Error('Auth settings unavailable');
-if(config.disable_signup===true||config.external?.email===false)throw Error('Email signup is disabled in Supabase Auth configuration.');
-const email='confluence-ci-'+randomUUID()+'@example.com';
-const response=await fetch(PROJECT+'/auth/v1/signup',{method:'POST',headers,body:JSON.stringify({email,password:randomUUID()+randomUUID()}),signal:AbortSignal.timeout(15000)});
-const data=await response.json();
-console.log('Signup result:',JSON.stringify({status:response.status,code:data.error_code||data.code,message:response.ok?undefined:data.msg||data.message,sessionIssued:!!data.access_token,testUserId:data.user?.id||data.id,email}));
-if(!response.ok)throw Error('Live signup did not succeed. Review server error above.');
+import {PROJECT,PUBLIC_KEY,SOCIAL_PROVIDERS,oauthURL} from './account.mjs';
+import {randomBytes,createHash} from 'node:crypto';
+const res=await fetch(PROJECT+'/auth/v1/settings',{headers:{apikey:PUBLIC_KEY},signal:AbortSignal.timeout(15000)});
+if(!res.ok)throw Error('Auth settings request failed: '+res.status);
+const settings=await res.json(),enabled=Object.fromEntries(SOCIAL_PROVIDERS.map(p=>[p,settings.external?.[p]===true]));
+console.log('Live OAuth provider availability:',JSON.stringify(enabled));
+const challenge=createHash('sha256').update(randomBytes(32)).digest('base64url');
+for(const provider of SOCIAL_PROVIDERS){if(!enabled[provider])continue;const response=await fetch(oauthURL(provider,'https://marcusdhaynes.github.io/Confluence/',challenge),{redirect:'manual',signal:AbortSignal.timeout(15000)});console.log(provider,'authorize HTTP',response.status);if(response.status<300||response.status>=400)throw Error(provider+' did not initiate OAuth');}
+if(Object.values(enabled).some(v=>!v))throw Error('One or more providers still require server-side configuration.');
