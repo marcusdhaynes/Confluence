@@ -1,9 +1,19 @@
 import {FriendSignaling,RequestSignaling} from './friends.mjs?v=20261129-access2';
 import {Adaptive} from './adaptive.mjs';
-import {account} from './account.mjs?v=20261129-somniel2';
+import {account} from './account.mjs?v=20261129-browser-access3';
 import {Signaling,validId} from './signaling.mjs';
 const signaling=new Signaling(account), friends=new FriendSignaling(account);let activeSignaling=signaling;
 const requests=new RequestSignaling(account);let pendingHostRequest=null;
+let browserCapture=null, browserCapturePending=false, browserCaptureGeneration=0, browserContact=null, browserSessionContact=null, browserRequestPollBusy=false, browserMonitor=null;
+const captureLive=()=>!!browserCapture?.getVideoTracks().some(t=>t.readyState==='live');
+const grantedContact=(rows,id)=>Array.isArray(rows)&&rows.some(r=>r.id===id&&r.state==='accepted'&&(r.keyboard===true||r.mouse===true||r.gamepad===true));
+async function canShareWith(contact){return account.signedIn&&grantedContact(await account.rpc('confluence_contacts'),contact);}
+function renderBrowserAccess(){const ready=captureLive();$('browserAccessEnable').disabled=!account.signedIn||browserCapturePending||ready||busy||!!pc;$('browserAccessDisable').disabled=!ready&&!browserCapturePending;$('browserAccessContact').disabled=ready||browserCapturePending;$('browserAccessState').textContent=ready?'Ready for one-click access from your selected friend. Keep this tab open.':'Not sharing. Choose a permitted friend and enable browser access.';}
+function disarmBrowserAccess(){browserCaptureGeneration++;browserCapturePending=false;const stream=browserCapture;browserCapture=null;browserContact=null;clearInterval(browserMonitor);browserMonitor=null;stream?.getTracks().forEach(t=>t.stop());if(browserSessionContact){browserSessionContact=null;stop();}renderBrowserAccess();}
+async function checkBrowserPermission(){if(!captureLive())return;const g=browserCaptureGeneration;try{const ok=await canShareWith(browserContact);if(g===browserCaptureGeneration&&!ok){disarmBrowserAccess();status('Browser access stopped: friend permission removed.');}}catch{if(g===browserCaptureGeneration){disarmBrowserAccess();status('Browser access stopped: permission could not be verified.');}}}
+async function loadBrowserContacts(){if(!account.signedIn)return;try{const rows=await account.rpc('confluence_contacts');if(!account.signedIn||captureLive()||browserCapturePending)return;const select=$('browserAccessContact'),old=select.value;select.replaceChildren(new Option('Choose a permitted friend',''));for(const r of rows)if(grantedContact(rows,r.id))select.add(new Option(String(r.display_name).slice(0,80),r.id));if([...select.options].some(o=>o.value===old))select.value=old;}catch{}}
+async function armBrowserAccess(){if(!account.signedIn||browserCapturePending||captureLive()||pc||busy)return;const contact=$('browserAccessContact').value;if(!contact){status('Choose a friend with access permissions in Settings.');return;}if(!navigator.mediaDevices?.getDisplayMedia){status('This browser cannot capture a screen.');return;}const g=++browserCaptureGeneration;browserCapturePending=true;renderBrowserAccess();let stream;try{stream=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:{ideal:60}},audio:true});if(g!==browserCaptureGeneration||!await canShareWith(contact)||g!==browserCaptureGeneration){stream.getTracks().forEach(t=>t.stop());return;}browserCapture=stream;browserContact=contact;for(const t of stream.getVideoTracks())t.addEventListener('ended',()=>{if(g===browserCaptureGeneration)disarmBrowserAccess();},{once:true});browserMonitor=setInterval(checkBrowserPermission,4000);status('Browser access ready. Your selected friend can now connect with one click.');void pollRequests();}catch(e){stream?.getTracks().forEach(t=>t.stop());if(g===browserCaptureGeneration)status('Browser access not enabled: '+e.message);}finally{if(g===browserCaptureGeneration){browserCapturePending=false;renderBrowserAccess();}}}
+
 const requestService={create:async(label,sdp)=>{if(!pendingHostRequest)throw Error('No screen request selected.');await requests.offer(pendingHostRequest,sdp);return pendingHostRequest;},read:id=>requests.read(id),answer:(id,sdp)=>requests.answer(id,sdp),cancel:id=>requests.cancel(id)};
 import {DEFAULT_ICE_SERVERS, parseIceServers} from './ice.mjs';
 const $=id=>document.getElementById(id);
@@ -17,7 +27,7 @@ const status=m=>{$('status').textContent=m;};
 function stop(){
  const cancelled=invite, service=activeSignaling;invite=null;cloud=false;clearInterval(pollTimer);pollTimer=null;polling=false;
  if(cancelled&&account.signedIn)service.cancel(cancelled).catch(()=>{});
- epoch++;clearInterval(timer);timer=null;capture?.getTracks().forEach(t=>t.stop());capture=null;
+ browserSessionContact=null;epoch++;clearInterval(timer);timer=null;capture?.getTracks().forEach(t=>t.stop());capture=null;
  pc?.close();pc=null;role=null;video.srcObject=null;video.muted=false;window.dispatchEvent(new Event('confluence-media'));incoming.value='';outgoing.value='';
  $('connection').textContent='Disconnected';$('stats').textContent='No metrics yet';previous=null;applied=null;sampling=false;busy=false;controls();status('Disconnected.');
 }
@@ -25,11 +35,11 @@ function controls(){
  $('host').disabled=busy||!!pc;$('viewer').disabled=busy||!!pc;$('answer').disabled=busy||cloud||role!=='host'||pc?.signalingState!=='have-local-offer';
  $('cloudHost').disabled=busy||!!pc||!account.signedIn;$('cloudJoin').disabled=busy||!!pc||!account.signedIn;
  $('cloudRefresh').disabled=busy||!!pc||!account.signedIn;
- $('mode').disabled=busy||!!pc;$('copy').disabled=!outgoing.value;$('iceConfig').disabled=busy||!!pc;$('saveIce').disabled=busy||!!pc;$('defaultIce').disabled=busy||!!pc;
+ renderBrowserAccess();$('mode').disabled=busy||!!pc;$('copy').disabled=!outgoing.value;$('iceConfig').disabled=busy||!!pc;$('saveIce').disabled=busy||!!pc;$('defaultIce').disabled=busy||!!pc;
 }
 function makePeer(myEpoch){
  const peer=new RTCPeerConnection({iceServers:currentIceServers(),iceCandidatePoolSize:4,bundlePolicy:'max-bundle'});
- peer.onconnectionstatechange=()=>{if(epoch!==myEpoch)return;$('connection').textContent=peer.connectionState; if(peer.connectionState==='failed')status('Connection failed. Try a TURN relay in Connection settings, then reconnect.');};
+ peer.onconnectionstatechange=()=>{if(epoch!==myEpoch)return;$('connection').textContent=peer.connectionState; if(peer.connectionState==='failed'){if(browserSessionContact){stop();status('Browser connection failed; ready for a new request.');}else status('Connection failed. Try a TURN relay in Connection settings, then reconnect.');}if(peer.connectionState==='closed'&&browserSessionContact)stop();};
  peer.oniceconnectionstatechange=()=>{if(epoch!==myEpoch)return;if(peer.iceConnectionState==='checking')status('Checking direct and relay routes…');if(peer.iceConnectionState==='connected'||peer.iceConnectionState==='completed')status('Network path established.');if(peer.iceConnectionState==='disconnected')status('Network path interrupted; attempting recovery.');};
  peer.ontrack=e=>{if(epoch!==myEpoch)return;const stream=e.streams[0]||new MediaStream([e.track]);if(video.srcObject!==stream){video.srcObject=stream;window.dispatchEvent(new Event('confluence-media'));video.play().catch(()=>status('Press play to start viewing.'));}};
  return peer;
@@ -86,9 +96,9 @@ async function sample(peer,myEpoch){
  finally{if(epoch===myEpoch)sampling=false;}
 }
 async function run(fn){if(busy)return;busy=true;controls();const id=epoch;try{await fn(id);}catch(e){if(id===epoch){stop();status(e.message);}}finally{if(id===epoch){busy=false;controls();}}}
-async function startHost(id,useCloud=false){const service=activeSignaling, recipient=$('shareRecipient').value;
- if(!navigator.mediaDevices?.getDisplayMedia)throw Error('Screen capture requires HTTPS or localhost and a supported browser.');
- const stream=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:{ideal:60}},audio:true});
+async function startHost(id,useCloud=false,prepared=null){const service=activeSignaling, recipient=$('shareRecipient').value;
+ if(!prepared&&!navigator.mediaDevices?.getDisplayMedia)throw Error('Screen capture requires HTTPS or localhost and a supported browser.');
+ const stream=prepared||await navigator.mediaDevices.getDisplayMedia({video:{frameRate:{ideal:60}},audio:true});
  if(id!==epoch){stream.getTracks().forEach(t=>t.stop());return;}
  capture=stream;role='host';policy=new Adaptive(Number($('mode').value));pc=makePeer(id);const peer=pc;
  video.muted=true;video.srcObject=stream;window.dispatchEvent(new Event('confluence-media'));for(const track of stream.getTracks()){peer.addTrack(track,stream);if(track.kind==='video')track.onended=()=>{if(id===epoch)stop();};}
@@ -115,7 +125,7 @@ async function pollAnswer(peer,id,code,service){
   if(row.answer){
    clearInterval(pollTimer);pollTimer=null;
    await peer.setRemoteDescription(row.answer);if(id!==epoch)return;
-   invite=null;await service.cancel(code).catch(()=>{});if(id===epoch)status('Answer applied; establishing connection.');
+   if(!browserSessionContact){invite=null;await service.cancel(code).catch(()=>{});}else{pollTimer=setInterval(async()=>{if(id!==epoch||polling)return;polling=true;try{if(!await service.read(code)&&id===epoch){stop();status('Viewer disconnected. Browser access is ready again.');}}catch{if(id===epoch){stop();status('Browser session stopped: signaling unavailable.');}}finally{if(id===epoch)polling=false;}},4000);}if(id===epoch)status('Answer applied; establishing connection.');
   }
  }catch(e){if(id===epoch){stop();status('Signaling stopped: '+e.message);}}
  finally{if(id===epoch)polling=false;}
@@ -132,13 +142,13 @@ $('cloudJoin').onclick=()=>run(async id=>{
  const [kind,raw]=$('cloudInvites').value.split(':');const code=validId(raw);activeSignaling=kind==='friend'?friends:signaling;cloud=true;const row=await activeSignaling.read(code);if(id!==epoch)return;
  if(!row||row.answer)throw Error('Invitation expired or already answered.');await startViewer(id,row.offer,code);
 });
-window.addEventListener('confluence-account-state',()=>{if(!account.signedIn){$('cloudInvites').replaceChildren();if(cloud)stop();}controls();});
-window.addEventListener('confluence-account-signout',()=>{if(cloud)stop();});
+window.addEventListener('confluence-account-state',()=>{if(!account.signedIn){$('cloudInvites').replaceChildren();disarmBrowserAccess();if(cloud)stop();}else void loadBrowserContacts();controls();});
+window.addEventListener('confluence-account-signout',()=>{disarmBrowserAccess();if(cloud)stop();});
 $('answer').onclick=()=>run(async id=>{const peer=pc;if(!peer||role!=='host')throw Error('No active host session');await peer.setRemoteDescription(parse('answer'));if(id===epoch)status('Answer applied; establishing connection.');});
 $('copy').onclick=async()=>{try{await navigator.clipboard.writeText(outgoing.value);status('Copied. Exchange privately.');}catch{outgoing.select();status('Select and copy the message manually.');}};
 $('saveIce').onclick=()=>{try{const servers=parseIceServers($('iceConfig').value);sessionStorage.setItem(ICE_KEY,JSON.stringify(servers));status('Connection settings saved. Disconnect and reconnect to apply them.');}catch(e){status('Invalid connection settings: '+e.message);}};
 $('defaultIce').onclick=()=>{sessionStorage.removeItem(ICE_KEY);loadIceSettings();status('Default STUN servers restored. Add a TURN server for relay fallback.');};
-$('stop').onclick=stop;window.addEventListener('pagehide',stop);loadIceSettings();controls();
+$('stop').onclick=stop;$('browserAccessEnable').onclick=armBrowserAccess;$('browserAccessDisable').onclick=()=>{disarmBrowserAccess();status('Browser access disabled.');};$('browserAccessRefresh').onclick=loadBrowserContacts;window.addEventListener('pagehide',()=>{disarmBrowserAccess();stop();});loadIceSettings();controls();
 
 // Permission-based direct access: the viewer sends a screen request; the
 // host's open tab prompts once and a single Share click publishes the offer.
@@ -148,12 +158,12 @@ async function accessFriend(id,contactId,name){
  if(id!==epoch){requests.cancel(requestId).catch(()=>{});return;}
  activeSignaling=requestService;cloud=true;invite=requestId;
  status('Request sent to '+name+'. Waiting for them to share their screen\u2026');
- const deadline=Date.now()+5*60*1000;
+ const deadline=Date.now()+30*60*1000;
  while(id===epoch){
   const row=await requests.read(requestId);if(id!==epoch)return;
   if(!row){invite=null;status('Screen request expired.');return;}
   if(row.offer){await startViewer(id,row.offer,requestId);return;}
-  if(Date.now()>deadline){status('No answer yet. The request stays open for 30 minutes and connects as soon as '+name+' shares.');return;}
+  if(Date.now()>deadline){stop();status('Screen request timed out. Confirm your friend has enabled browser access.');return;}
   await new Promise(r=>setTimeout(r,2000));
  }
 }
@@ -162,13 +172,19 @@ const promptedRequests=new Set();let requestPoll=null;
 function showRequestPrompt(r){
  pendingHostRequest=r.id;
  $('screenRequestText').textContent=r.name+' wants to view your screen. Sharing always includes sound.';
- const d=$('screenRequestDialog');
+ const d=$('browserScreenRequestDialog');
  $('screenRequestShare').onclick=()=>{d.close();run(async id=>{activeSignaling=requestService;cloud=true;await startHost(id,true);if(id===epoch)status('Sharing your screen. Waiting for the viewer to connect\u2026');});};
  $('screenRequestDecline').onclick=()=>{d.close();requests.cancel(r.id).catch(()=>{});};
  if(!d.open)d.showModal();
 }
 async function pollRequests(){
- if(!account.signedIn||pc||busy||$('screenRequestDialog').open)return;
- try{const rows=await requests.list();const incoming=rows.find(r=>r.incoming&&!r.hasOffer&&!promptedRequests.has(r.id));if(incoming){promptedRequests.add(incoming.id);showRequestPrompt(incoming);}}catch{}
+ if(!account.signedIn||pc||busy||browserCapturePending||browserRequestPollBusy)return;
+ browserRequestPollBusy=true;const g=browserCaptureGeneration;
+ try{const rows=await requests.list();if(!account.signedIn||pc||busy||g!==browserCaptureGeneration)return;const dialog=$('browserScreenRequestDialog');if(dialog.open){if(!rows.some(r=>r.id===pendingHostRequest&&r.incoming&&!r.hasOffer))dialog.close();else return;}
+ const incoming=rows.find(r=>r.incoming&&!r.hasOffer&&!promptedRequests.has(r.id)&&(captureLive()?r.contact_id===browserContact:true));if(!incoming)return;
+ if(!await canShareWith(incoming.contact_id)||!account.signedIn||pc||busy||g!==browserCaptureGeneration)return;
+ promptedRequests.add(incoming.id);
+ if(captureLive()&&incoming.contact_id===browserContact){pendingHostRequest=incoming.id;browserSessionContact=incoming.contact_id;await run(async id=>{activeSignaling=requestService;cloud=true;await startHost(id,true,browserCapture.clone());});}else showRequestPrompt(incoming);
+ }catch{}finally{browserRequestPollBusy=false;}
 }
-window.addEventListener('confluence-account-state',()=>{if(account.signedIn&&!requestPoll){requestPoll=setInterval(pollRequests,4000);pollRequests();}if(!account.signedIn&&requestPoll){clearInterval(requestPoll);requestPoll=null;}});
+window.addEventListener('confluence-account-state',()=>{if(account.signedIn&&!requestPoll){requestPoll=setInterval(pollRequests,1500);pollRequests();}if(!account.signedIn&&requestPoll){clearInterval(requestPoll);requestPoll=null;}});

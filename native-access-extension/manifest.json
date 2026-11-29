@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Confluence Native Access",
-  "version": "1.0.0",
-  "description": "Companion for Minternet's native Confluence screen access: permitted friends connect with one click and no per-session prompt on this PC.",
+  "version": "1.1.0",
+  "description": "Confluence browser access companion. Explicitly enabled screen access allows permitted friends to connect in the browser.",
   "content_scripts": [
     {
       "matches": ["https://marcusdhaynes.github.io/Confluence/*"],
