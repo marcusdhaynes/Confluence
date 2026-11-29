@@ -37,3 +37,10 @@ dialog{color:var(--text);background:linear-gradient(145deg,#25324b,#171d35);bord
  #authGuest.auth-layout{min-height:var(--confluence-login-space,70vh)}
  #somnielLoginMount[data-somniel-login]{width:480px;max-width:100%;zoom:var(--confluence-login-scale,1)}
 }
+
+/* Keep the fitted login at the right edge of Confluence's visible workspace. */
+@media(min-width:851px){
+ #authGuest.auth-layout{width:100%;max-width:none;grid-template-columns:minmax(0,1fr) minmax(300px,480px);margin:0;column-gap:clamp(20px,4vw,64px)}
+ #authGuest .auth-intro{justify-self:center;width:100%;max-width:550px;min-width:0}
+ #somnielLoginMount[data-somniel-login]{justify-self:end;margin:0 0 0 auto}
+}
