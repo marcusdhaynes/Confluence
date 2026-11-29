@@ -1,4 +1,4 @@
-import {BrowserCollaboration} from './browser-collaboration.mjs?v=1';
+import {BrowserCollaboration} from './browser-collaboration.mjs?v=2';
 import {FriendSignaling,RequestSignaling} from './friends.mjs?v=20261129-browser-only1';
 import {Adaptive} from './adaptive.mjs';
 import {account} from './account.mjs?v=20261129-browser-only1';

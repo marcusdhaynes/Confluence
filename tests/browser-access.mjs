@@ -51,16 +51,20 @@ try{
  await viewer.waitForFunction(()=>document.querySelector('#connection').textContent==='connected'&&document.querySelector('#video').videoWidth>0,{},{timeout:30000}).catch(async e=>{console.log('viewer state',await viewer.locator('#connection').textContent(),await viewer.locator('#status').textContent(),'host state',await host.locator('#connection').textContent(),await host.locator('#status').textContent(),'signaling',!!row?.offer,!!row?.answer);throw e;});
  console.log('PASS: first one-click connection with video');assert.equal(created,1);assert.equal(await host.evaluate(()=>window.captureCalls),1);assert.equal(await viewer.evaluate(()=>window.captureCalls),0);
  assert.equal(await host.locator('#browserScreenRequestDialog').count(),0);
+ await host.evaluate(()=>location.hash='workspace');await host.locator('#sessionMic').waitFor({state:'visible'});
  await viewer.locator('#sessionMic').click();await viewer.waitForFunction(()=>document.querySelector('#sessionMic').getAttribute('aria-pressed')==='true');
  await host.waitForFunction(()=>!!document.querySelector('#remoteMic').srcObject);
  await viewer.locator('#sessionCamera').click();await viewer.waitForFunction(()=>document.querySelector('#sessionCamera').getAttribute('aria-pressed')==='true');
  await host.waitForFunction(()=>document.querySelector('#remoteCamera').videoWidth>0);
  await viewer.locator('#sessionCamera').click();await host.waitForFunction(()=>!document.querySelector('#remoteCamera').srcObject);
  await viewer.locator('#sessionMic').click();await host.waitForFunction(()=>!document.querySelector('#remoteMic').srcObject);
+ await host.locator('#sessionMic').click();await viewer.waitForFunction(()=>!!document.querySelector('#remoteMic').srcObject);await host.locator('#sessionMic').click();await viewer.waitForFunction(()=>!document.querySelector('#remoteMic').srcObject);
+ await host.locator('#sessionCamera').click();await viewer.waitForFunction(()=>document.querySelector('#remoteCamera').videoWidth>0);assert.ok(await viewer.locator('#video').evaluate(v=>v.videoWidth>0));await host.locator('#sessionCamera').click();await viewer.waitForFunction(()=>!document.querySelector('#remoteCamera').srcObject);
  await viewer.locator('#sessionFiles').click();await viewer.locator('#fileChoose').setInputFiles({name:'browser-check.txt',mimeType:'text/plain',buffer:Buffer.from('Confluence browser file transfer')});
  await host.locator('#fileAccept').click();await host.waitForFunction(()=>document.querySelector('#fileStatus').textContent.includes('SHA-256 verified'));
  await viewer.waitForFunction(()=>document.querySelector('#fileStatus').textContent.includes('integrity verified'));
  const received=await host.locator('#fileDownloads a').evaluate(async a=>await (await fetch(a.href)).text());assert.equal(received,'Confluence browser file transfer');
+ await host.locator('#fileChoose').setInputFiles({name:'decline-test.txt',mimeType:'text/plain',buffer:Buffer.from('decline')});await viewer.locator('#fileDecline').click();await host.waitForFunction(()=>document.querySelector('#fileStatus').textContent.includes('declined'));
  await host.locator('#fileClose').click();await viewer.locator('#fileClose').click();console.log('PASS: browser microphone, webcam and consented SHA-256 verified file transfer');
  await viewer.locator('#stop').click();await host.waitForFunction(()=>document.querySelector('#connection').textContent==='Disconnected',{},{timeout:15000});
  // Second one-click session must reuse the same approved capture.

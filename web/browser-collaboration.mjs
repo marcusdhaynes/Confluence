@@ -17,7 +17,7 @@ export class BrowserCollaboration{
  viewer(offer){
   // Old/native peers without the collaboration m-line remain view-only.
   this.legacy=!/(?:^|\r?\n)m=application\s/.test(offer.sdp)||!/^m=audio\s/m.test(offer.sdp)||!/^m=video\s/m.test(offer.sdp);
-  if(!this.legacy){const ts=this.peer.getTransceivers();if(ts[0]?.receiver.track.kind==='audio'&&ts[1]?.receiver.track.kind==='video'){this.slots.mic=ts[0];this.slots.camera=ts[1];}else this.legacy=true;}
+  if(!this.legacy){const ts=this.peer.getTransceivers();if(ts[0]?.receiver.track.kind==='audio'&&ts[1]?.receiver.track.kind==='video'){this.slots.mic=ts[0];this.slots.camera=ts[1];ts[0].direction='sendrecv';ts[1].direction='sendrecv';}else this.legacy=true;}
   for(const e of this.events.splice(0))this.track(e);
  }
  track(e){
