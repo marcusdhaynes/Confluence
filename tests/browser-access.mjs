@@ -1,7 +1,7 @@
 import {chromium} from 'playwright';
 import assert from 'node:assert/strict';
 const browser=await chromium.launch({headless:true,args:['--autoplay-policy=no-user-gesture-required']});
-const contact='12345678-1234-1234-1234-123456789abc',request='22345678-1234-1234-1234-123456789abc';
+const contact='12345678-1234-1234-1234-123456789abc';let request;
 let row=null,granted=true,created=0;
 const errors=[];
 async function setup(who){
@@ -28,7 +28,7 @@ async function setup(who){
   else if(action==='user')data={id:who,email:who+'@test.invalid'};
   else if(action==='confluence_profile')data=[{handle:who,display_name:who,discoverable:true}];
   else if(action==='confluence_contacts')data=[{id:contact,state:'accepted',handle:who==='host'?'viewer':'host',display_name:who==='host'?'Viewer':'Host',keyboard:who==='host'&&granted,mouse:false,gamepad:false}];
-  else if(action==='confluence_screen_request_create'){assert.equal(who,'viewer');assert.equal(body.p_contact,contact);created++;row={offer:null,answer:null};data=request;}
+  else if(action==='confluence_screen_request_create'){assert.equal(who,'viewer');assert.equal(body.p_contact,contact);created++;request='22345678-1234-1234-1234-'+String(created).padStart(12,'0');row={offer:null,answer:null};data=request;}
   else if(action==='confluence_screen_request_list')data=row&&!row.answer?[{id:request,contact_id:contact,incoming:who==='host',requester_name:'Viewer',has_offer:!!row.offer}]:[];
   else if(action==='confluence_screen_request_read')data=row?[row]:[];
   else if(action==='confluence_screen_request_offer'){assert.equal(who,'host');if(row&&!row.offer){row.offer=body.p_offer;data=true;}else data=false;}
@@ -46,8 +46,8 @@ try{
  await host.locator('#browserAccessEnable').click();
  await host.waitForFunction(()=>document.querySelector('#browserAccessState').textContent.includes('Ready for one-click'));
  await viewer.locator('#dashboardContacts button:has-text("Access")').click();
- await viewer.waitForFunction(()=>document.querySelector('#connection').textContent==='connected'&&document.querySelector('#video').videoWidth>0,{},{timeout:30000});
- assert.equal(created,1);assert.equal(await host.evaluate(()=>window.captureCalls),1);assert.equal(await viewer.evaluate(()=>window.captureCalls),0);
+ await viewer.waitForFunction(()=>document.querySelector('#connection').textContent==='connected'&&document.querySelector('#video').videoWidth>0,{},{timeout:30000}).catch(async e=>{console.log('viewer state',await viewer.locator('#connection').textContent(),await viewer.locator('#status').textContent(),'host state',await host.locator('#connection').textContent(),await host.locator('#status').textContent(),'signaling',!!row?.offer,!!row?.answer);throw e;});
+ console.log('PASS: first one-click connection with video');assert.equal(created,1);assert.equal(await host.evaluate(()=>window.captureCalls),1);assert.equal(await viewer.evaluate(()=>window.captureCalls),0);
  assert.equal(await host.locator('#browserScreenRequestDialog').evaluate(e=>e.open),false);
  await viewer.locator('#stop').click();await host.waitForFunction(()=>document.querySelector('#connection').textContent==='Disconnected',{},{timeout:15000});
  // Second one-click session must reuse the same approved capture.
