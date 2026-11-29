@@ -2,7 +2,7 @@ import {chromium} from 'playwright';
 import assert from 'node:assert/strict';
 const browser=await chromium.launch({headless:true,args:['--autoplay-policy=no-user-gesture-required','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']});
 const contact='12345678-1234-1234-1234-123456789abc';let request;
-let row=null,granted=false,created=0;let nativeCalls=0;
+let row=null,granted=false,created=0;let nativeCalls=0;const grants={host:{mic:false,camera:false,folder:false},viewer:{mic:false,camera:false,folder:false}};
 const errors=[];
 async function setup(who){
  const context=await browser.newContext({viewport:{width:1500,height:1000}});
@@ -28,7 +28,8 @@ async function setup(who){
   else if(action==='token')data={access_token:who+'-access',refresh_token:who+'-refresh',expires_in:3600};
   else if(action==='user')data={id:who,email:who+'@test.invalid'};
   else if(action==='confluence_profile')data=[{handle:who,display_name:who,discoverable:true}];
-  else if(action==='confluence_contacts_v3')data=[{id:contact,state:'accepted',handle:who==='host'?'viewer':'host',display_name:who==='host'?'Viewer':'Host',keyboard:false,mouse:false,gamepad:false,screen_access:who==='host'&&granted,can_access:who==='viewer'&&granted,mic:true,camera:true,folder:who==='host'}];
+  else if(action==='confluence_contacts_v3')data=[{id:contact,state:'accepted',handle:who==='host'?'viewer':'host',display_name:who==='host'?'Viewer':'Host',keyboard:false,mouse:false,gamepad:false,screen_access:who==='host'&&granted,can_access:who==='viewer'&&granted,...grants[who]}];
+  else if(action==='confluence_save_permissions_v3'){assert.equal(body.p_id,contact);if(who==='host')granted=body.p_screen;grants[who]={mic:body.p_mic,camera:body.p_camera,folder:body.p_folder};data=true;}
   else if(action==='confluence_save_screen_access'){assert.equal(who,'host');assert.equal(body.p_id,contact);granted=body.p_enabled;data=true;}
   else if(action==='confluence_browser_request_create'){assert.equal(granted,true);assert.equal(who,'viewer');assert.equal(body.p_contact,contact);created++;request='22345678-1234-1234-1234-'+String(created).padStart(12,'0');row={offer:null,answer:null};data=request;}
   else if(action==='confluence_browser_request_list')data=row&&!row.answer?[{id:request,contact_id:contact,incoming:who==='host',requester_name:'Viewer',has_offer:!!row.offer}]:[];
@@ -43,11 +44,20 @@ async function setup(who){
 }
 try{
  const host=await setup('host'),viewer=await setup('viewer');
- await host.evaluate(()=>location.hash='people');await host.getByRole('checkbox',{name:'Always allow screen access for Viewer'}).check();await host.waitForFunction(()=>document.querySelector('#socialStatus').textContent.includes('Permanent screen access granted'));assert.equal(granted,true);await host.goto('http://localhost:8000/#settings');await host.locator('#browserAccessContact option').nth(1).waitFor({state:'attached',timeout:15000});
+ // Save real standing permissions using the browser UI, once for each friend.
+ for(const [p,who] of [[host,'host'],[viewer,'viewer']]){
+  await p.locator('#dashboardContacts button:has-text("Permissions")').click();
+  await p.locator('#dashContact').selectOption(contact);
+  for(const k of (who==='host'?['screen_access','mic','camera','folder']:['mic','camera']))await p.locator('#dashPerm-'+k).check();
+  await p.locator('#dashSavePermissions').click();
+  await p.waitForFunction(()=>document.querySelector('#status').textContent.includes('Permissions saved until revoked'));
+ }
+ assert.equal(granted,true);assert.deepEqual(grants.host,{mic:true,camera:true,folder:true});assert.deepEqual(grants.viewer,{mic:true,camera:true,folder:false});
+ await host.goto('http://localhost:8000/#settings');await host.locator('#browserAccessContact option').nth(1).waitFor({state:'attached',timeout:15000});
  await host.locator('#browserAccessContact').selectOption(contact);
  await host.locator('#browserAccessEnable').click();
  await host.waitForFunction(()=>document.querySelector('#browserAccessState').textContent.includes('Ready for one-click'));
- await viewer.locator('#dashboardContacts button:has-text("Access")').click();
+ await viewer.evaluate(()=>location.hash='workspace');await viewer.locator('#dashboardContacts button:has-text("Access")').click();
  await viewer.waitForFunction(()=>document.querySelector('#connection').textContent==='connected'&&document.querySelector('#video').videoWidth>0,{},{timeout:30000}).catch(async e=>{console.log('viewer state',await viewer.locator('#connection').textContent(),await viewer.locator('#status').textContent(),'host state',await host.locator('#connection').textContent(),await host.locator('#status').textContent(),'signaling',!!row?.offer,!!row?.answer);throw e;});
  console.log('PASS: first one-click connection with video');assert.equal(created,1);assert.equal(await host.evaluate(()=>window.captureCalls),1);assert.equal(await viewer.evaluate(()=>window.captureCalls),0);
  assert.equal(await host.locator('#browserScreenRequestDialog').count(),0);
@@ -63,6 +73,7 @@ try{
  await viewer.locator('#sessionFiles').click();await viewer.locator('#fileChoose').setInputFiles({name:'browser-check.txt',mimeType:'text/plain',buffer:Buffer.from('Confluence browser file transfer')});
  await host.waitForFunction(()=>document.querySelector('#fileStatus').textContent.includes('SHA-256 verified'));
  await viewer.waitForFunction(()=>document.querySelector('#fileStatus').textContent.includes('integrity verified'));
+ assert.equal(await host.locator('#fileDialog').evaluate(e=>e.open),false,'authorized transfer never opens approval modal');
  const received=await host.locator('#fileDownloads a').evaluate(async a=>await (await fetch(a.href)).text());assert.equal(received,'Confluence browser file transfer');
  await host.locator('#sessionFiles').click();await host.locator('#fileChoose').setInputFiles({name:'decline-test.txt',mimeType:'text/plain',buffer:Buffer.from('decline')});await host.waitForFunction(()=>document.querySelector('#fileStatus').textContent.includes('not authorized'));
  await host.locator('#fileClose').click();await viewer.locator('#fileClose').click();console.log('PASS: browser microphone, webcam and consented SHA-256 verified file transfer');
@@ -71,6 +82,7 @@ try{
  await viewer.locator('#dashboardContacts button:has-text("Access")').click();
  await viewer.waitForFunction(()=>document.querySelector('#connection').textContent==='connected'&&document.querySelector('#video').videoWidth>0,{},{timeout:30000});
  assert.equal(created,2);assert.equal(await host.evaluate(()=>window.captureCalls),1);
+ await host.locator('#sessionCamera').click();await viewer.waitForFunction(()=>document.querySelector('#remoteCamera').videoWidth>0);grants.host.camera=false;await viewer.waitForFunction(()=>!document.querySelector('#remoteCamera').srcObject);assert.equal(await host.locator('#sessionCamera').isDisabled(),true);
  granted=false;await host.waitForFunction(()=>document.querySelector('#browserAccessState').textContent.includes('Browser capture is off'),{},{timeout:15000});
  assert.equal(await host.locator('#connection').textContent(),'Disconnected');
  assert.equal(nativeCalls,0);assert.deepEqual(errors,[]);

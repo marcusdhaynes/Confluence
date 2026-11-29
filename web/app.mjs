@@ -1,4 +1,4 @@
-import {BrowserCollaboration} from './browser-collaboration.mjs?v=3';
+import {BrowserCollaboration} from './browser-collaboration.mjs?v=4';
 import {FriendSignaling,RequestSignaling} from './friends.mjs?v=20261129-browser-only1';
 import {Adaptive} from './adaptive.mjs';
 import {account} from './account.mjs?v=20261129-standing1';
@@ -106,7 +106,7 @@ async function startHost(id,useCloud=false,prepared=null){const service=activeSi
  const stream=prepared||await navigator.mediaDevices.getDisplayMedia({video:{frameRate:{ideal:60}},audio:true});
  if(id!==epoch){stream.getTracks().forEach(t=>t.stop());return;}
  capture=stream;role='host';policy=new Adaptive(Number($('mode').value));pc=makePeer(id);const peer=pc;collaboration.host();
- video.muted=true;video.srcObject=stream;window.dispatchEvent(new Event('confluence-media'));for(const track of stream.getTracks()){peer.addTrack(track,stream);if(track.kind==='video')track.onended=()=>{if(id===epoch)stop();};}
+ video.muted=true;video.srcObject=stream;window.dispatchEvent(new Event('confluence-media'));for(const track of stream.getTracks()){peer.addTransceiver(track,{direction:'sendonly',streams:[stream]});if(track.kind==='video')track.onended=()=>{if(id===epoch)stop();};}
  await peer.setLocalDescription(await peer.createOffer());await gather(peer);if(id!==epoch)return;
  outgoing.value=JSON.stringify(peer.localDescription);timer=setInterval(()=>sample(peer,id),1000);
  if(!useCloud){status('Send offer privately to viewer, then paste their answer.');return;}
