@@ -1,0 +1,19 @@
+name: Live authentication diagnostic
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/auth-diagnostic.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  signup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check real auth settings and signup endpoint
+        run: node web/auth-diagnostic.mjs

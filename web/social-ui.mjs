@@ -1,4 +1,4 @@
-import {account} from './account.mjs';
+import {account} from './account.mjs?v=20261128-auth2';
 const $=id=>document.getElementById(id),rpc=(n,a)=>account.rpc('confluence_'+n,a);
 let busy=false,signed=false,generation=0;
 const controls=['findFriend','contactsRefresh','profileSave','findHandle','profileName','profileHandle','profileDiscoverable'];

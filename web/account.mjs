@@ -9,13 +9,13 @@ export class Account {
   async request(path,body,token=null){
     const headers={apikey:PUBLIC_KEY,'Content-Type':'application/json'};
     if(token)headers.Authorization='Bearer '+token;
-    const response=await this.fetcher(PROJECT+path,{method:'POST',headers,body:JSON.stringify(body),cache:'no-store',redirect:'error',credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(15000)});
+    let response;try{response=await this.fetcher(PROJECT+path,{method:'POST',headers,body:JSON.stringify(body),cache:'no-store',redirect:'error',credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(15000)});}catch(e){throw Error(e.name==='TimeoutError'?'Authentication server timed out. Try again.':'Cannot reach the authentication server. Check your connection and retry.');}
     let data=null;
     try{data=await response.json();}catch{}
     if(!response.ok){
-      const messages={invalid_credentials:'Incorrect email or password.',email_not_confirmed:'Confirm your email before signing in.',weak_password:'Choose a stronger password.',user_already_exists:'Account already exists. Try signing in.',email_exists:'Account already exists. Try signing in.',signup_disabled:'Account creation is currently disabled.',email_address_invalid:'Enter a valid email address.',over_email_send_rate_limit:'Too many confirmation emails. Try again later.'};
+      const messages={invalid_credentials:'Incorrect email or password.',email_not_confirmed:'Confirm your email before signing in.',weak_password:'Choose a stronger password.',user_already_exists:'Account already exists. Try signing in.',email_exists:'Account already exists. Try signing in.',signup_disabled:'Account creation is currently disabled.',email_address_invalid:'Enter a valid email address.',email_address_not_authorized:'The authentication server does not permit confirmation emails to this address. The administrator must configure public signup email delivery.',email_provider_disabled:'Email signup is disabled on the authentication server.',over_request_rate_limit:'Too many attempts. Try again later.',captcha_failed:'The authentication server requires a CAPTCHA. Contact the administrator.',unexpected_failure:'Authentication service failed. Contact the administrator.',over_email_send_rate_limit:'Too many confirmation emails. Try again later.'};
       const code=data?.error_code??data?.code;
-      throw Error(Object.hasOwn(messages,code)?messages[code]:response.status===401?'Sign in again.':response.status===409?'This record already exists.':response.status===429?'Too many requests. Try again later.':'Account request failed ('+response.status+').');
+      throw Error(Object.hasOwn(messages,code)?messages[code]:response.status===401?'Sign in again.':response.status===409?'This record already exists.':response.status===429?'Too many requests. Try again later.':'Account request failed (HTTP '+response.status+(typeof code==='string'&&/^[a-z_]{1,60}$/.test(code)?', '+code:'')+').');
     }
     return data;
   }
@@ -31,7 +31,7 @@ export class Account {
     this.#set(data);
   }
   async signUp(email,password){
-    if(!email||password.length<12)throw Error('Use an email and a password of at least 12 characters.');
+    if(!email||password.length<8)throw Error('Enter a valid email and a password of at least 8 characters.');
     this.clear();const gen=this.#generation;
     const data=await this.request('/auth/v1/signup',{email,password});
     if(gen!==this.#generation)throw Error('Registration cancelled.');

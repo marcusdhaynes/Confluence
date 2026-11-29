@@ -1,0 +1,13 @@
+import {PROJECT,PUBLIC_KEY} from './account.mjs';
+import {randomUUID} from 'node:crypto';
+const headers={apikey:PUBLIC_KEY,'Content-Type':'application/json'};
+const settings=await fetch(PROJECT+'/auth/v1/settings',{headers,signal:AbortSignal.timeout(15000)});
+const config=await settings.json();
+console.log('Auth settings:',JSON.stringify({status:settings.status,disable_signup:config.disable_signup,external_email_enabled:config.external?.email,mailer_autoconfirm:config.mailer_autoconfirm}));
+if(!settings.ok)throw Error('Auth settings unavailable');
+if(config.disable_signup===true||config.external?.email===false)throw Error('Email signup is disabled in Supabase Auth configuration.');
+const email='confluence-ci-'+randomUUID()+'@example.com';
+const response=await fetch(PROJECT+'/auth/v1/signup',{method:'POST',headers,body:JSON.stringify({email,password:randomUUID()+randomUUID()}),signal:AbortSignal.timeout(15000)});
+const data=await response.json();
+console.log('Signup result:',JSON.stringify({status:response.status,code:data.error_code||data.code,message:response.ok?undefined:data.msg||data.message,sessionIssued:!!data.access_token,testUserId:data.user?.id||data.id,email}));
+if(!response.ok)throw Error('Live signup did not succeed. Review server error above.');

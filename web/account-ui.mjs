@@ -1,4 +1,4 @@
-import {account,certificateFingerprint} from './account.mjs';
+import {account,certificateFingerprint} from './account.mjs?v=20261128-auth2';
 const $=id=>document.getElementById(id);
 const buttons=['accountLogin','accountSignup','accountLogout','deviceAdd','deviceRefresh'];
 let busy=false;
@@ -11,9 +11,9 @@ function controls(){
   window.dispatchEvent(new Event('confluence-account-state'));
   $('deviceList').querySelectorAll('button').forEach(b=>{b.disabled=busy||!account.signedIn;});
 }
-function message(text){$('accountStatus').textContent=text;}
+function message(text){$('accountStatus').textContent=text;$('accountInlineStatus').textContent=text;}
 async function run(action){
-  if(busy)return;busy=true;controls();
+  if(busy)return;busy=true;message('Contacting account server…');controls();
   try{await action();}catch(e){message(e.message);}
   finally{busy=false;if(!account.signedIn)$('deviceList').replaceChildren();controls();}
 }
@@ -35,7 +35,7 @@ async function refresh(){
   if(!rows.length){const item=document.createElement('li');item.textContent='No registered devices.';list.append(item);}
 }
 $('accountLogin').onclick=()=>run(async()=>{const password=$('accountPassword').value;await account.signIn($('accountEmail').value.trim(),password);$('accountPassword').value='';await refresh();message('Signed in.');});
-$('accountSignup').onclick=()=>run(async()=>{const password=$('accountPassword').value;const signed=await account.signUp($('accountEmail').value.trim(),password);$('accountPassword').value='';if(signed){await refresh();message('Signed in.');}else message('Check your email for confirmation, then return here to sign in.');});
+$('accountSignup').onclick=()=>run(async()=>{if(!$('accountEmail').checkValidity()||!$('accountEmail').value.trim())throw Error('Enter a valid email address.');const password=$('accountPassword').value;const signed=await account.signUp($('accountEmail').value.trim(),password);$('accountPassword').value='';if(signed){await refresh();message('Signed in.');}else message('Registration submitted. Check your email (including spam) for confirmation, then sign in.');});
 $('accountLogout').onclick=()=>run(async()=>{window.dispatchEvent(new Event('confluence-account-signout'));try{await account.signOut();message('Signed out.');}finally{$('deviceList').replaceChildren();$('accountPassword').value='';$('deviceFingerprint').value='';$('deviceName').value='';$('deviceCert').value='';}});
 $('deviceAdd').onclick=()=>run(async()=>{await account.register($('deviceName').value,$('deviceFingerprint').value);$('deviceFingerprint').value='';$('deviceName').value='';$('deviceCert').value='';await refresh();message('Device registered. Private-key verification is not enabled yet.');});
 $('deviceRefresh').onclick=()=>run(async()=>{await refresh();message('Device list updated.');});
