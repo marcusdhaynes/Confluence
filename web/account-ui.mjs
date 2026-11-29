@@ -1,4 +1,4 @@
-import {account,certificateFingerprint,oauthURL,SOCIAL_PROVIDERS} from './account.mjs?v=20261129-browser-access3';
+import {account,certificateFingerprint,oauthURL,SOCIAL_PROVIDERS} from './account.mjs?v=20261129-permanent-access1';
 const $=id=>document.getElementById(id);
 const buttons=['accountLogin','accountSignup','accountLogout','deviceAdd','deviceRefresh','resendEmail','showLogin','showSignup','backToLogin'];
 let providerStatus=null;

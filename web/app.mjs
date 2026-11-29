@@ -1,17 +1,17 @@
 import {FriendSignaling,RequestSignaling} from './friends.mjs?v=20261129-access2';
 import {Adaptive} from './adaptive.mjs';
-import {account} from './account.mjs?v=20261129-browser-access3';
+import {account} from './account.mjs?v=20261129-permanent-access1';
 import {Signaling,validId} from './signaling.mjs';
 const signaling=new Signaling(account), friends=new FriendSignaling(account);let activeSignaling=signaling;
 const requests=new RequestSignaling(account);let pendingHostRequest=null;
 let browserCapture=null, browserCapturePending=false, browserCaptureGeneration=0, browserContact=null, browserSessionContact=null, browserRequestPollBusy=false, browserMonitor=null;
 const captureLive=()=>!!browserCapture?.getVideoTracks().some(t=>t.readyState==='live');
-const grantedContact=(rows,id)=>Array.isArray(rows)&&rows.some(r=>r.id===id&&r.state==='accepted'&&(r.keyboard===true||r.mouse===true||r.gamepad===true));
-async function canShareWith(contact){return account.signedIn&&grantedContact(await account.rpc('confluence_contacts'),contact);}
+const grantedContact=(rows,id)=>Array.isArray(rows)&&rows.some(r=>r.id===id&&r.state==='accepted'&&r.screen_access===true);
+async function canShareWith(contact){return account.signedIn&&grantedContact(await account.rpc('confluence_contacts_v2'),contact);}
 function renderBrowserAccess(){const ready=captureLive();$('browserAccessEnable').disabled=!account.signedIn||browserCapturePending||ready||busy||!!pc;$('browserAccessDisable').disabled=!ready&&!browserCapturePending;$('browserAccessContact').disabled=ready||browserCapturePending;$('browserAccessState').textContent=ready?'Ready for one-click access from your selected friend. Keep this tab open.':'Not sharing. Choose a permitted friend and enable browser access.';}
 function disarmBrowserAccess(){browserCaptureGeneration++;browserCapturePending=false;const stream=browserCapture;browserCapture=null;browserContact=null;clearInterval(browserMonitor);browserMonitor=null;stream?.getTracks().forEach(t=>t.stop());if(browserSessionContact){browserSessionContact=null;stop();}renderBrowserAccess();}
 async function checkBrowserPermission(){if(!captureLive())return;const g=browserCaptureGeneration;try{const ok=await canShareWith(browserContact);if(g===browserCaptureGeneration&&!ok){disarmBrowserAccess();status('Browser access stopped: friend permission removed.');}}catch{if(g===browserCaptureGeneration){disarmBrowserAccess();status('Browser access stopped: permission could not be verified.');}}}
-async function loadBrowserContacts(){if(!account.signedIn)return;try{const rows=await account.rpc('confluence_contacts');if(!account.signedIn||captureLive()||browserCapturePending)return;const select=$('browserAccessContact'),old=select.value;select.replaceChildren(new Option('Choose a permitted friend',''));for(const r of rows)if(grantedContact(rows,r.id))select.add(new Option(String(r.display_name).slice(0,80),r.id));if([...select.options].some(o=>o.value===old))select.value=old;}catch{}}
+async function loadBrowserContacts(){if(!account.signedIn)return;try{const rows=await account.rpc('confluence_contacts_v2');if(!account.signedIn||captureLive()||browserCapturePending)return;const select=$('browserAccessContact'),old=select.value;select.replaceChildren(new Option('Choose a permitted friend',''));for(const r of rows)if(grantedContact(rows,r.id))select.add(new Option(String(r.display_name).slice(0,80),r.id));if([...select.options].some(o=>o.value===old))select.value=old;}catch{}}
 async function armBrowserAccess(){if(!account.signedIn||browserCapturePending||captureLive()||pc||busy)return;const contact=$('browserAccessContact').value;if(!contact){status('Choose a friend with access permissions in Settings.');return;}if(!navigator.mediaDevices?.getDisplayMedia){status('This browser cannot capture a screen.');return;}const g=++browserCaptureGeneration;browserCapturePending=true;renderBrowserAccess();let stream;try{stream=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:{ideal:60}},audio:true});if(g!==browserCaptureGeneration||!await canShareWith(contact)||g!==browserCaptureGeneration){stream.getTracks().forEach(t=>t.stop());return;}browserCapture=stream;browserContact=contact;for(const t of stream.getVideoTracks())t.addEventListener('ended',()=>{if(g===browserCaptureGeneration)disarmBrowserAccess();},{once:true});browserMonitor=setInterval(checkBrowserPermission,4000);status('Browser access ready. Your selected friend can now connect with one click.');void pollRequests();}catch(e){stream?.getTracks().forEach(t=>t.stop());if(g===browserCaptureGeneration)status('Browser access not enabled: '+e.message);}finally{if(g===browserCaptureGeneration){browserCapturePending=false;renderBrowserAccess();}}}
 
 const requestService={create:async(label,sdp)=>{if(!pendingHostRequest)throw Error('No screen request selected.');await requests.offer(pendingHostRequest,sdp);return pendingHostRequest;},read:id=>requests.read(id),answer:(id,sdp)=>requests.answer(id,sdp),cancel:id=>requests.cancel(id)};
@@ -144,6 +144,7 @@ $('cloudJoin').onclick=()=>run(async id=>{
  if(!row||row.answer)throw Error('Invitation expired or already answered.');await startViewer(id,row.offer,code);
 });
 window.addEventListener('confluence-account-state',()=>{if(!account.signedIn){$('cloudInvites').replaceChildren();disarmBrowserAccess();if(cloud)stop();}else void loadBrowserContacts();controls();});
+window.addEventListener('confluence-contacts',()=>{void loadBrowserContacts();void checkBrowserPermission();});
 window.addEventListener('confluence-account-signout',()=>{disarmBrowserAccess();if(cloud)stop();});
 $('answer').onclick=()=>run(async id=>{const peer=pc;if(!peer||role!=='host')throw Error('No active host session');await peer.setRemoteDescription(parse('answer'));if(id===epoch)status('Answer applied; establishing connection.');});
 $('copy').onclick=async()=>{try{await navigator.clipboard.writeText(outgoing.value);status('Copied. Exchange privately.');}catch{outgoing.select();status('Select and copy the message manually.');}};
@@ -155,7 +156,7 @@ $('stop').onclick=stop;$('browserAccessEnable').onclick=armBrowserAccess;$('brow
 // host's open tab prompts once and a single Share click publishes the offer.
 async function accessFriend(id,contactId,name){
  connectionState('Requesting');status('Requesting access to '+name+'\u2019s screen\u2026');
- let requestId;try{requestId=await requests.createRequest(contactId);}catch(e){if(/HTTP 403|42501/.test(e.message))throw Error('Access denied. Your friend must grant you access in Confluence Permissions.');throw e;}
+ let requestId;try{requestId=await requests.createRequest(contactId);}catch(e){if(/HTTP 403|42501/.test(e.message))throw Error('Access denied. Ask your friend to open People, select you, and enable Always allow screen access.');throw e;}
  if(id!==epoch){requests.cancel(requestId).catch(()=>{});return;}
  activeSignaling=requestService;cloud=true;invite=requestId;
  connectionState('Waiting for host');status('Request delivered to '+name+'. Waiting for their browser to share. They must have enabled browser access or accept the request.');

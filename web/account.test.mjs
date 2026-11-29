@@ -85,3 +85,5 @@ test('Confluence uses the central identity authority and app-local session names
 
 
 test('all six permission-based screen request RPCs are available through canonical account',async()=>{const names=['create','list','read','offer','answer','cancel'];const m=mock([token,...names.map(()=>true)]),a=new Account(m.fetcher);await a.signIn('x','y');for(const n of names)await a.rpc('confluence_screen_request_'+n,{});assert.deepEqual(m.calls.slice(1).map(c=>c.url.split('/').pop()),names.map(n=>'confluence_screen_request_'+n));await assert.rejects(a.rpc('unrelated'),/Unsupported/);});
+
+test('persistent access uses scoped RPCs independently of input permissions',async()=>{const m=mock([token,[],true]),a=new Account(m.fetcher);await a.signIn('x','y');await a.rpc('confluence_contacts_v2');await a.rpc('confluence_save_screen_access',{p_id:'12345678-1234-1234-1234-123456789abc',p_enabled:true});assert.equal(m.calls[2].body.p_enabled,true);});

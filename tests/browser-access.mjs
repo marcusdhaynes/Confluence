@@ -2,7 +2,7 @@ import {chromium} from 'playwright';
 import assert from 'node:assert/strict';
 const browser=await chromium.launch({headless:true,args:['--autoplay-policy=no-user-gesture-required']});
 const contact='12345678-1234-1234-1234-123456789abc';let request;
-let row=null,granted=true,created=0;
+let row=null,granted=false,created=0;
 const errors=[];
 async function setup(who){
  const context=await browser.newContext({viewport:{width:1500,height:1000}});
@@ -27,8 +27,9 @@ async function setup(who){
   else if(action==='token')data={access_token:who+'-access',refresh_token:who+'-refresh',expires_in:3600};
   else if(action==='user')data={id:who,email:who+'@test.invalid'};
   else if(action==='confluence_profile')data=[{handle:who,display_name:who,discoverable:true}];
-  else if(action==='confluence_contacts')data=[{id:contact,state:'accepted',handle:who==='host'?'viewer':'host',display_name:who==='host'?'Viewer':'Host',keyboard:who==='host'&&granted,mouse:false,gamepad:false}];
-  else if(action==='confluence_screen_request_create'){assert.equal(who,'viewer');assert.equal(body.p_contact,contact);created++;request='22345678-1234-1234-1234-'+String(created).padStart(12,'0');row={offer:null,answer:null};data=request;}
+  else if(action==='confluence_contacts_v2')data=[{id:contact,state:'accepted',handle:who==='host'?'viewer':'host',display_name:who==='host'?'Viewer':'Host',keyboard:false,mouse:false,gamepad:false,screen_access:who==='host'&&granted,can_access:who==='viewer'&&granted}];
+  else if(action==='confluence_save_screen_access'){assert.equal(who,'host');assert.equal(body.p_id,contact);granted=body.p_enabled;data=true;}
+  else if(action==='confluence_screen_request_create'){assert.equal(granted,true);assert.equal(who,'viewer');assert.equal(body.p_contact,contact);created++;request='22345678-1234-1234-1234-'+String(created).padStart(12,'0');row={offer:null,answer:null};data=request;}
   else if(action==='confluence_screen_request_list')data=row&&!row.answer?[{id:request,contact_id:contact,incoming:who==='host',requester_name:'Viewer',has_offer:!!row.offer}]:[];
   else if(action==='confluence_screen_request_read')data=row?[row]:[];
   else if(action==='confluence_screen_request_offer'){assert.equal(who,'host');if(row&&!row.offer){row.offer=body.p_offer;data=true;}else data=false;}
@@ -41,7 +42,7 @@ async function setup(who){
 }
 try{
  const host=await setup('host'),viewer=await setup('viewer');
- await host.goto('http://localhost:8000/#settings');await host.locator('#browserAccessContact option').nth(1).waitFor({state:'attached',timeout:15000});
+ await host.evaluate(()=>location.hash='people');await host.getByRole('checkbox',{name:'Always allow screen access for Viewer'}).check();await host.waitForFunction(()=>document.querySelector('#socialStatus').textContent.includes('Permanent screen access granted'));assert.equal(granted,true);await host.goto('http://localhost:8000/#settings');await host.locator('#browserAccessContact option').nth(1).waitFor({state:'attached',timeout:15000});
  await host.locator('#browserAccessContact').selectOption(contact);
  await host.locator('#browserAccessEnable').click();
  await host.waitForFunction(()=>document.querySelector('#browserAccessState').textContent.includes('Ready for one-click'));
