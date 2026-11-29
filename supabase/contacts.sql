@@ -30,7 +30,7 @@ create table app_confluence.friend_invites (
  label text not null check(length(btrim(label)) between 1 and 80),
  offer text not null check(octet_length(offer) between 3 and 200000 and left(offer,3)='v=0'),
  answer text check(answer is null or (octet_length(answer) between 3 and 200000 and left(answer,3)='v=0')),
- expires_at timestamptz not null default (now()+interval '5 minutes'),
+ expires_at timestamptz not null default (now()+interval '30 minutes'),
  check(host_id<>guest_id)
 );
 create index confluence_friend_invites_contact on app_confluence.friend_invites(contact_id);

@@ -95,7 +95,7 @@ async function startHost(id,useCloud=false){const service=activeSignaling, recip
  if(!useCloud){status('Send offer privately to viewer, then paste their answer.');return;}
  const created=await service.create($('cloudLabel').value,peer.localDescription.sdp,recipient);
  if(id!==epoch){if(account.signedIn)service.cancel(created).catch(()=>{});return;}
- invite=created;outgoing.value='';status('Private invitation published. Expires in five minutes.');
+ invite=created;outgoing.value='';status('Private invitation published. Expires in thirty minutes.');
  pollTimer=setInterval(()=>pollAnswer(peer,id,created,service),1500);
 }
 async function startViewer(id,offer,inviteId=null){

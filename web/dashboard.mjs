@@ -5,7 +5,7 @@ const node=(tag,text,cls)=>{const n=document.createElement(tag);if(text)n.textCo
 function initials(name){return String(name||'C').trim().split(/\s+/).slice(0,2).map(x=>x[0]?.toUpperCase()||'').join('')||'C';}
 function action(text,fn,cls='mini-button'){const b=node('button',text,cls);b.onclick=fn;return b;}
 function go(id){location.hash=id;}
-function openDialog(kind){if(!account.signedIn){go('account');return;}const d=$('connectionDialog');$('connectionDialogTitle').textContent=kind==='connect'?'Quick Connect':'Share Screen';d.dataset.mode=kind;if(!d.open)d.showModal();if(kind==='connect'&&!$('cloudRefresh').disabled)$('cloudRefresh').click();(kind==='connect'?$('cloudInvites'):$('shareRecipient')).focus();}
+function openDialog(kind){if(!account.signedIn){go('account');return;}const d=$('connectionDialog');$('connectionDialogTitle').textContent=kind==='connect'?'Quick Connect':'Share Screen';d.dataset.mode=kind;if(kind==='share'){const rec=$('shareRecipient');if(!rec.value&&rec.options.length===2)rec.selectedIndex=1;}if(!d.open)d.showModal();if(kind==='connect'&&!$('cloudRefresh').disabled)$('cloudRefresh').click();(kind==='connect'?$('cloudInvites'):$('shareRecipient')).focus();}
 $('quickConnect').onclick=()=>openDialog('connect');$('quickShare').onclick=()=>openDialog('share');
 $('manualPairing').onclick=()=>{const d=$('connectionDialog');d.dataset.mode='manual';$('connectionDialogTitle').textContent='Manual pairing';if(!d.open)d.showModal();const details=d.querySelector('details');details.open=true;$('incoming').focus();};
 $('closeConnectionDialog').onclick=()=>$('connectionDialog').close();
