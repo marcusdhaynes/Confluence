@@ -1,44 +1,32 @@
-import {account,certificateFingerprint} from './account.mjs?v=20261128-auth2';
+import {account,certificateFingerprint} from './account.mjs?v=20261129-auth3';
 const $=id=>document.getElementById(id);
-const buttons=['accountLogin','accountSignup','accountLogout','deviceAdd','deviceRefresh'];
-let busy=false;
-function controls(){
-  for(const id of buttons)$(id).disabled=busy;
-  $('accountLogin').disabled=busy||account.signedIn;
-  $('accountSignup').disabled=busy||account.signedIn;
-  for(const id of ['accountLogout','deviceAdd','deviceRefresh','deviceCert'])$(id).disabled=busy||!account.signedIn;
-  $('accountEmail').disabled=busy||account.signedIn;$('accountPassword').disabled=busy||account.signedIn;
-  window.dispatchEvent(new Event('confluence-account-state'));
-  $('deviceList').querySelectorAll('button').forEach(b=>{b.disabled=busy||!account.signedIn;});
-}
+const buttons=['accountLogin','accountSignup','accountLogout','deviceAdd','deviceRefresh','resendEmail','showLogin','showSignup','backToLogin'];
+let busy=false,mode='login',pendingEmail='',pendingName='',booting=true;
+const KEY='confluence.signup.pkce.v1';
 function message(text){$('accountStatus').textContent=text;$('accountInlineStatus').textContent=text;}
-async function run(action){
-  if(busy)return;busy=true;message('Contacting account server…');controls();
-  try{await action();}catch(e){message(e.message);}
-  finally{busy=false;if(!account.signedIn)$('deviceList').replaceChildren();controls();}
-}
-async function refresh(){
-  const rows=await account.list();
-  if(!Array.isArray(rows))throw Error('Invalid device list.');
-  const list=$('deviceList');list.replaceChildren();$('deviceCount').textContent=String(rows.filter(r=>!r.revoked_at).length);
-  for(const row of rows){
-    const item=document.createElement('li'),name=document.createElement('strong'),meta=document.createElement('p');
-    name.textContent=row.display_name;meta.textContent=row.public_key_fingerprint+' · '+(row.revoked_at?'Revoked':'Registered (unverified)');
-    meta.style.overflowWrap='anywhere';item.append(name,meta);
-    if(!row.revoked_at){
-      const revoke=document.createElement('button');revoke.textContent='Revoke';
-      revoke.onclick=()=>run(async()=>{if(!confirm('Revoke this device registration?'))return;const changed=await account.revoke(row.id);await refresh();message(changed?'Device revoked.':'Device already revoked or unavailable.');});
-      item.append(revoke);
-    }
-    list.append(item);
-  }
-  if(!rows.length){const item=document.createElement('li');item.textContent='No registered devices.';list.append(item);}
-}
-$('accountLogin').onclick=()=>run(async()=>{const password=$('accountPassword').value;await account.signIn($('accountEmail').value.trim(),password);$('accountPassword').value='';await refresh();message('Signed in.');});
-$('accountSignup').onclick=()=>run(async()=>{if(!$('accountEmail').checkValidity()||!$('accountEmail').value.trim())throw Error('Enter a valid email address.');const password=$('accountPassword').value;const signed=await account.signUp($('accountEmail').value.trim(),password);$('accountPassword').value='';if(signed){await refresh();message('Signed in.');}else message('Registration submitted. Check your email (including spam) for confirmation, then sign in.');});
-$('accountLogout').onclick=()=>run(async()=>{window.dispatchEvent(new Event('confluence-account-signout'));try{await account.signOut();message('Signed out.');}finally{$('deviceList').replaceChildren();$('accountPassword').value='';$('deviceFingerprint').value='';$('deviceName').value='';$('deviceCert').value='';}});
+function controls(){for(const id of buttons)$(id).disabled=busy||booting;
+for(const id of ['accountLogout','deviceAdd','deviceRefresh','deviceCert'])$(id).disabled=busy||booting||!account.signedIn;
+for(const id of ['accountEmail','accountPassword','confirmEmail','confirmPassword','signupName'])$(id).disabled=busy||booting;
+$('authGuest').hidden=account.signedIn;$('authMember').hidden=!account.signedIn;
+$('deviceList').querySelectorAll('button').forEach(b=>{b.disabled=busy||!account.signedIn;});
+window.dispatchEvent(new Event('confluence-account-state'));}
+function screen(next){mode=next;const signup=next==='signup',verify=next==='verify';$('authForm').hidden=verify;$('verificationPanel').hidden=!verify;for(const id of ['signupNameRow','signupEmailRow','signupPasswordRow','accountSignup'])$(id).hidden=!signup;$('accountLogin').hidden=signup;$('confirmEmail').required=signup;$('confirmPassword').required=signup;$('signupName').required=signup;$('accountPassword').autocomplete=signup?'new-password':'current-password';$('authTitle').textContent=verify?'Verify your email':signup?'Create your account':'Welcome back';$('authSubtitle').textContent=verify?'One quick step to get started.':signup?'Join Confluence in seconds.':'Sign in to your Confluence workspace.';$('showLogin').setAttribute('aria-pressed',String(!signup&&!verify));$('showSignup').setAttribute('aria-pressed',String(signup||verify));$('accountPassword').value='';$('confirmPassword').value='';message('');}
+async function run(fn){if(busy||booting)return;busy=true;controls();try{await fn();}catch(e){message(e.message);}finally{busy=false;if(!account.signedIn)$('deviceList').replaceChildren();controls();}}
+async function refresh(){const rows=await account.list();if(!Array.isArray(rows))throw Error('Invalid device list.');const list=$('deviceList');list.replaceChildren();$('deviceCount').textContent=String(rows.filter(r=>!r.revoked_at).length);for(const row of rows){const li=document.createElement('li'),name=document.createElement('strong'),meta=document.createElement('p');name.textContent=row.display_name;meta.textContent=row.public_key_fingerprint+' · '+(row.revoked_at?'Revoked':'Registered (unverified)');li.append(name,meta);if(!row.revoked_at){const b=document.createElement('button');b.textContent='Revoke';b.onclick=()=>run(async()=>{if(!confirm('Revoke this device registration?'))return;await account.revoke(row.id);await refresh();message('Device revoked.');});li.append(b);}list.append(li);}if(!rows.length){const li=document.createElement('li');li.textContent='No registered devices.';list.append(li);}}
+function rememberPending(p){try{localStorage.setItem(KEY,JSON.stringify(p));}catch{}}
+function getPending(){try{const p=JSON.parse(localStorage.getItem(KEY));return p&&Date.now()-p.time<86400000?p:null;}catch{return null;}}
+function clearPending(){try{localStorage.removeItem(KEY);}catch{}}
+function base64url(bytes){return btoa(String.fromCharCode(...bytes)).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');}
+async function createChallenge(email,name){const verifier=base64url(crypto.getRandomValues(new Uint8Array(32)));const challenge=base64url(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier))));rememberPending({verifier,email,name,time:Date.now()});return challenge;}
+function redirectTo(){return location.origin+location.pathname;}
+async function enterWorkspace({navigate=true,name=''}={}){$('accountPassword').value='';$('confirmPassword').value='';$('memberMessage').textContent='You are signed in.';if(name)$('profileName').value=name;message('');controls();if(navigate)location.hash='workspace';try{await refresh();}catch(e){message('Signed in. Devices could not be loaded: '+e.message);}}
+$('showLogin').onclick=()=>screen('login');$('showSignup').onclick=()=>screen('signup');$('backToLogin').onclick=()=>{screen('login');$('accountEmail').value=pendingEmail;};
+$('togglePassword').onclick=()=>{const p=$('accountPassword'),show=p.type==='password';p.type=show?'text':'password';$('togglePassword').textContent=show?'Hide':'Show';$('togglePassword').setAttribute('aria-label',show?'Hide password':'Show password');};
+$('authForm').onsubmit=e=>{e.preventDefault();if(mode==='verify')return;run(async()=>{const email=$('accountEmail').value.trim().toLowerCase(),password=$('accountPassword').value;if(mode==='signup'){const name=$('signupName').value.trim();if(email!==$('confirmEmail').value.trim().toLowerCase())throw Error('Email addresses do not match.');if(password!==$('confirmPassword').value)throw Error('Passwords do not match.');if(password.length<8)throw Error('Use at least 8 characters.');if(!name)throw Error('Enter your display name.');pendingEmail=email;pendingName=name;message('Creating your account…');const challenge=await createChallenge(email,name);const signed=await account.signUp(email,password,{redirectTo:redirectTo(),challenge,name});if(signed){clearPending();await enterWorkspace({name});}else{screen('verify');$('verificationText').textContent='We sent a verification link to '+email+'. Open it to finish registration.';}}else{message('Signing in…');await account.signIn(email,password);const p=getPending();clearPending();await enterWorkspace({name:p?.email===email?p.name:''});}});};
+$('resendEmail').onclick=()=>run(async()=>{const p=getPending();if(!pendingEmail&&!p?.email)throw Error('Return to registration and enter your email.');const email=pendingEmail||p.email;await account.request('/auth/v1/resend?redirect_to='+encodeURIComponent(redirectTo()),{type:'signup',email});message('Verification email requested. Check your inbox and spam folder.');});
+$('accountLogout').onclick=()=>run(async()=>{window.dispatchEvent(new Event('confluence-account-signout'));try{await account.signOut();}finally{clearPending();screen('login');$('deviceList').replaceChildren();$('deviceCount').textContent='—';location.hash='account';message('Signed out.');}});
 $('deviceAdd').onclick=()=>run(async()=>{await account.register($('deviceName').value,$('deviceFingerprint').value);$('deviceFingerprint').value='';$('deviceName').value='';$('deviceCert').value='';await refresh();message('Device registered. Private-key verification is not enabled yet.');});
-$('deviceRefresh').onclick=()=>run(async()=>{await refresh();message('Device list updated.');});
+$('deviceRefresh').onclick=()=>run(refresh);
 $('deviceCert').onchange=()=>run(async()=>{$('deviceFingerprint').value=await certificateFingerprint($('deviceCert').files[0]);$('deviceCert').value='';});
-window.addEventListener('pagehide',()=>{account.clear();$('accountPassword').value='';$('deviceList').replaceChildren();});
-window.addEventListener('pageshow',controls);controls();
+async function boot(){controls();let notice='';const url=new URL(location.href),code=url.searchParams.get('code'),fragment=new URLSearchParams(url.hash.slice(1)),callback=!!code||url.searchParams.has('error')||fragment.has('access_token')||fragment.has('error');try{if(callback){history.replaceState(null,'',url.pathname+'#account');const p=getPending();if(code&&p?.verifier){await account.exchangeCode(code,p.verifier);clearPending();booting=false;await enterWorkspace({name:p.name});return;}notice='Email confirmation link opened. Sign in with your email and password to continue.';}if(await account.restore()){booting=false;await enterWorkspace({navigate:callback||!location.hash});return;}}catch(e){notice=callback?'Your confirmation link could not sign you in automatically. Please sign in.': 'Your session expired. Please sign in again.';}finally{booting=false;controls();}screen('login');const p=getPending();if(p?.email)$('accountEmail').value=p.email;if(callback||!location.hash)location.hash='account';if(notice)message(notice);}
+boot();

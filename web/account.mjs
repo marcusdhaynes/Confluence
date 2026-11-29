@@ -1,10 +1,14 @@
-// Public client configuration. No privileged service key or persistent credentials.
+// Public client configuration. Session refresh tokens are scoped to browser-tab storage.
 export const PROJECT='https://tbrqqjrzknhdnwcpkqro.supabase.co';
 export const PUBLIC_KEY="sb_publishable_BlALANbrrBPf_0IHiuL7HQ_55P6XiTS";
 const RPC=new Set(['confluence_profile','confluence_save_profile','confluence_find_contact','confluence_contacts','confluence_request_contact','confluence_accept_contact','confluence_remove_contact','confluence_save_permissions','confluence_friend_invite_create','confluence_friend_invite_list','confluence_friend_invite_read','confluence_friend_invite_answer','confluence_friend_invite_cancel','confluence_list_devices','confluence_register_device','confluence_revoke_device','confluence_create_invite','confluence_list_invites','confluence_read_invite','confluence_answer_invite','confluence_cancel_invite']);
 export class Account {
   #token=null; #refresh=null; #expires=0; #generation=0; #refreshing=null;
-  constructor(fetcher=(...args)=>globalThis.fetch(...args),clock=Date.now){this.fetcher=fetcher;this.clock=clock;}
+  constructor(fetcher=(...args)=>globalThis.fetch(...args),clock=Date.now,storage=null){this.fetcher=fetcher;this.clock=clock;this.storage=storage;}
+  store(){try{if(this.#refresh)this.storage?.setItem('confluence.session.v1',this.#refresh);}catch{}}
+  async restore(){let refresh;try{refresh=this.storage?.getItem('confluence.session.v1');}catch{}if(!refresh)return false;return this.restoreWith(refresh);}
+  async restoreWith(refresh){const gen=this.#generation;try{const data=await this.request('/auth/v1/token?grant_type=refresh_token',{refresh_token:refresh});if(gen!==this.#generation)return false;this.#set(data);return true;}catch(e){if(gen===this.#generation)this.clear();throw e;}}
+  async exchangeCode(code,verifier){this.clear();const gen=this.#generation;const data=await this.request('/auth/v1/token?grant_type=pkce',{auth_code:code,code_verifier:verifier});if(gen!==this.#generation)throw Error('Sign-in cancelled.');this.#set(data);}
   get signedIn(){return !!this.#token;}
   async request(path,body,token=null){
     const headers={apikey:PUBLIC_KEY,'Content-Type':'application/json'};
@@ -21,7 +25,7 @@ export class Account {
   }
   #set(data){
     if(!data?.access_token||!data?.refresh_token||!Number.isFinite(data.expires_in)||data.expires_in<=0)throw Error('Invalid authentication response.');
-    this.#token=data.access_token;this.#refresh=data.refresh_token;this.#expires=this.clock()+data.expires_in*1000;
+    this.#token=data.access_token;this.#refresh=data.refresh_token;this.#expires=this.clock()+data.expires_in*1000;this.store();
   }
   async signIn(email,password){
     if(!email||!password)throw Error('Email and password required.');
@@ -30,14 +34,16 @@ export class Account {
     if(gen!==this.#generation)throw Error('Sign-in cancelled.');
     this.#set(data);
   }
-  async signUp(email,password){
+  async signUp(email,password,options={}){
     if(!email||password.length<8)throw Error('Enter a valid email and a password of at least 8 characters.');
     this.clear();const gen=this.#generation;
-    const data=await this.request('/auth/v1/signup',{email,password});
+    const redirect=options.redirectTo?'?redirect_to='+encodeURIComponent(options.redirectTo):'';
+    const body={email,password};if(options.challenge){body.code_challenge=options.challenge;body.code_challenge_method='s256';}if(options.name)body.data={display_name:options.name};
+    const data=await this.request('/auth/v1/signup'+redirect,body);
     if(gen!==this.#generation)throw Error('Registration cancelled.');
     if(data?.access_token){this.#set(data);return true;}return false;
   }
-  clear(){this.#generation++;this.#token=null;this.#refresh=null;this.#expires=0;this.#refreshing=null;}
+  clear(){try{this.storage?.removeItem('confluence.session.v1');}catch{}this.#generation++;this.#token=null;this.#refresh=null;this.#expires=0;this.#refreshing=null;}
   async signOut(){
     const token=this.#token;this.clear();
     if(token)await this.request('/auth/v1/logout?scope=local',{},token);
@@ -85,4 +91,5 @@ export async function certificateFingerprint(file,crypto=globalThis.crypto){
   return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',data)),x=>x.toString(16).padStart(2,'0')).join('');
 }
 
-export const account=new Account();
+let storage=null;try{storage=globalThis.sessionStorage;}catch{}
+export const account=new Account(undefined,undefined,storage);
