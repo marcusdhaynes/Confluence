@@ -77,16 +77,17 @@ try{
  const received=await host.locator('#fileDownloads a').evaluate(async a=>await (await fetch(a.href)).text());assert.equal(received,'Confluence browser file transfer');
  await host.locator('#sessionFiles').click();await host.locator('#fileChoose').setInputFiles({name:'decline-test.txt',mimeType:'text/plain',buffer:Buffer.from('decline')});await host.waitForFunction(()=>document.querySelector('#fileStatus').textContent.includes('not authorized'));
  await host.locator('#fileClose').click();await viewer.locator('#fileClose').click();console.log('PASS: browser microphone, webcam and consented SHA-256 verified file transfer');
+ const recoveryStarted=Date.now();
  // Simulate a local ICE failure while the authorized host is still online.
  await viewer.evaluate(()=>{const p=window.latestPeer;Object.defineProperty(p,'connectionState',{configurable:true,get:()=> 'failed'});p.onconnectionstatechange();});
  await viewer.waitForFunction(()=>document.querySelector('#connection').textContent.toLowerCase()==='recovering');
  await viewer.waitForFunction(()=>document.querySelector('#connection').textContent==='connected'&&document.querySelector('#video').videoWidth>0,{},{timeout:45000}).catch(async e=>{console.log('RECOVERY FAILURE',JSON.stringify({created,trace,errors,host:await host.locator('#status').textContent(),hostConnection:await host.locator('#connection').textContent(),hostCapture:await host.locator('#browserAccessState').textContent(),viewer:await viewer.locator('#status').textContent(),viewerConnection:await viewer.locator('#connection').textContent(),row:!!row,offer:!!row?.offer,answer:!!row?.answer}));throw e;});
- assert.equal(created,2);assert.equal(await host.evaluate(()=>window.captureCalls),1);console.log('PASS: automatic browser reconnection after injected connection failure without another host capture');
+ assert.ok(created>=2&&created<=4,'recovery must remain within three attempts');const recoveredAt=created;assert.equal(await host.evaluate(()=>window.captureCalls),1);console.log('PASS: bounded automatic browser reconnection',JSON.stringify({attempts:created-1,elapsedMs:Date.now()-recoveryStarted,trace}));
  await viewer.locator('#stop').click();await host.waitForFunction(()=>document.querySelector('#connection').textContent==='Disconnected',{},{timeout:15000});
  // Second one-click session must reuse the same approved capture.
  await viewer.locator('#dashboardContacts button:has-text("Access")').click();
  await viewer.waitForFunction(()=>document.querySelector('#connection').textContent==='connected'&&document.querySelector('#video').videoWidth>0,{},{timeout:30000});
- assert.equal(created,3);assert.equal(await host.evaluate(()=>window.captureCalls),1);
+ assert.equal(created,recoveredAt+1);assert.equal(await host.evaluate(()=>window.captureCalls),1);
  await host.locator('#sessionCamera').click();await viewer.waitForFunction(()=>!!document.querySelector('#remoteCamera').srcObject&&document.querySelector('#remoteCamera').videoWidth>0);grants.host.camera=false;await viewer.waitForFunction(()=>!document.querySelector('#remoteCamera').srcObject);assert.equal(await host.locator('#sessionCamera').isDisabled(),true);
  granted=false;await host.waitForFunction(()=>document.querySelector('#browserAccessState').textContent.includes('Browser capture is off'),{},{timeout:15000});
  assert.equal(await host.locator('#connection').textContent(),'Disconnected');

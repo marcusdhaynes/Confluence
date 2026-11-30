@@ -1,7 +1,8 @@
+import {screenReport,receiveLoss,screenCapacity} from './screen-metrics.mjs?v=1';
 import {RecoveryBudget,DISCONNECT_GRACE} from './browser-recovery.mjs?v=2';
 import {BrowserCollaboration} from './browser-collaboration.mjs?v=5';
 import {FriendSignaling,RequestSignaling} from './friends.mjs?v=20261129-browser-only1';
-import {Adaptive} from './adaptive.mjs';
+import {Adaptive} from './adaptive.mjs?v=2';
 import {account} from './account.mjs?v=20261129-standing1';
 import {Signaling,validId} from './signaling.mjs';
 const signaling=new Signaling(account), friends=new FriendSignaling(account);let activeSignaling=signaling;
@@ -70,21 +71,22 @@ async function gather(peer){
  });
 }
 async function apply(sender,p){
- if(applied===p.kbps)return;
- const params=sender.getParameters();if(!params.encodings?.length)return;
  const base=sender.track?.getSettings().height||p.height;
+ const key=p.kbps+':'+p.fps+':'+base;
+ if(applied===key)return;
+ const params=sender.getParameters();if(!params.encodings?.length)return;
  params.encodings[0].maxBitrate=p.kbps*1000;params.encodings[0].maxFramerate=p.fps;
  params.encodings[0].scaleResolutionDownBy=Math.max(1,base/p.height);
- await sender.setParameters(params);applied=p.kbps;
+ await sender.setParameters(params);applied=key;
 }
 async function sample(peer,myEpoch){
  if(sampling||epoch!==myEpoch||peer.connectionState!=='connected')return;sampling=true;
  try{
   const report=await peer.getStats();if(epoch!==myEpoch)return;
-  const values=[...report.values()];
-  const pair=values.find(x=>x.type==='candidate-pair'&&x.state==='succeeded'&&x.nominated);
-  const remote=values.find(x=>x.type==='remote-inbound-rtp'&&(x.kind==='video'||x.mediaType==='video'));
-  const local=values.find(x=>x.type==='inbound-rtp'&&(x.kind==='video'||x.mediaType==='video'));
+  const track=role==='host'?capture?.getVideoTracks()[0]:video.srcObject?.getVideoTracks()[0];
+  const tr=peer.getTransceivers().find(t=>role==='host'?t.sender.track===track:t.receiver.track===track);
+  const {stream,remote,pair}=screenReport(report,role==='host'?'send':'receive',track?.id,tr?.mid);
+  const local=role==='viewer'?stream:null;
   const stat=role==='host'?remote:local;
   const localCandidate=pair?.localCandidateId?report.get(pair.localCandidateId):null;
   const remoteCandidate=pair?.remoteCandidateId?report.get(pair.remoteCandidateId):null;
@@ -93,12 +95,10 @@ async function sample(peer,myEpoch){
   const jitter=stat?.jitter;
   let loss=NaN;
   if(role==='host'&&Number.isFinite(remote?.fractionLost))loss=Math.max(0,remote.fractionLost*100);
-  else if(local&&previous&&previous.id===local.id){
-   const lost=local.packetsLost-previous.packetsLost, received=local.packetsReceived-previous.packetsReceived;
-   if(lost+received>0)loss=Math.max(0,lost/(lost+received)*100);
-  }
+  else if(local)loss=receiveLoss(local,previous);
   previous=local||null;
-  const availableKbps=Number.isFinite(pair?.availableOutgoingBitrate)?pair.availableOutgoingBitrate/1000:undefined;
+  const extraKbps=role==='host'?peer.getSenders().filter(s=>s.track?.readyState==='live'&&s.track!==track).reduce((n,s)=>n+(s.track.kind==='video'?800:96),0):0;
+  const availableKbps=role==='host'?screenCapacity(pair,extraKbps):undefined;
   const fmt=(v,suffix)=>Number.isFinite(v)?v.toFixed(1)+suffix:'—';
   let target='';
   if(role==='host'){
@@ -116,7 +116,7 @@ async function startHost(id,useCloud=false,prepared=null){const service=activeSi
  const stream=prepared||await navigator.mediaDevices.getDisplayMedia({video:{frameRate:{ideal:60}},audio:true});
  if(id!==epoch){stream.getTracks().forEach(t=>t.stop());return;}
  capture=stream;role='host';policy=new Adaptive(Number($('mode').value));pc=makePeer(id);const peer=pc;collaboration.host();
- video.muted=true;video.srcObject=stream;window.dispatchEvent(new Event('confluence-media'));for(const track of stream.getTracks()){peer.addTransceiver(track,{direction:'sendonly',streams:[stream]});if(track.kind==='video')track.onended=()=>{if(id===epoch)stop();};}
+ video.muted=true;video.srcObject=stream;window.dispatchEvent(new Event('confluence-media'));for(const track of stream.getTracks()){if(track.kind==='video')try{track.contentHint='detail';}catch{}peer.addTransceiver(track,{direction:'sendonly',streams:[stream]});if(track.kind==='video')track.onended=()=>{if(id===epoch)stop();};}
  await peer.setLocalDescription(await peer.createOffer());await gather(peer);if(id!==epoch)return;
  outgoing.value=JSON.stringify(peer.localDescription);timer=setInterval(()=>sample(peer,id),1000);
  if(!useCloud){status('Send offer privately to viewer, then paste their answer.');return;}
