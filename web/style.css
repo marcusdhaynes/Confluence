@@ -91,3 +91,5 @@ main>#account{margin-left:auto;margin-right:0}
 #account #authGuest.auth-layout{width:100%;max-width:none;min-height:0;margin:0;align-items:center;min-width:0}
 #account #somnielLoginMount[data-somniel-login]{zoom:var(--confluence-fit-login-scale,1);justify-self:end;margin:0 0 0 auto}
 @media(max-width:850px){#account #authGuest.auth-layout{grid-template-columns:minmax(0,1fr)}#account #somnielLoginMount[data-somniel-login]{justify-self:center;margin:0 auto}}
+
+#diagnosticsSummary{max-height:35vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--muted);font:12px/1.6 ui-monospace,monospace}

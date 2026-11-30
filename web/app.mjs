@@ -99,7 +99,9 @@ async function sample(peer,myEpoch){
   if(role==='host'&&Number.isFinite(remote?.fractionLost))loss=Math.max(0,remote.fractionLost*100);
   else if(local)loss=receiveLoss(local,previous);
   const playback=role==='viewer'?playoutMetrics(local,previous):{};
-  previous=local||null;
+  const priorScreen=previous;previous=stream||null;
+  const byteKey=role==='host'?'bytesSent':'bytesReceived',elapsed=stream&&priorScreen&&stream.id===priorScreen.id?stream.timestamp-priorScreen.timestamp:0;
+  const screenKbps=elapsed>0&&Number.isFinite(stream[byteKey])&&Number.isFinite(priorScreen[byteKey])&&stream[byteKey]>=priorScreen[byteKey]?8*(stream[byteKey]-priorScreen[byteKey])/elapsed:undefined;
   let playoutText='';if(role==='viewer'){const target=playout.update({jitterMs:jitter*1000,loss,freezes:playback.freezes,dropPct:playback.dropPct});const supported=applyPlayout(tr?.receiver,target);const metric=(v,s)=>Number.isFinite(v)?v.toFixed(1)+s:'—';playoutText=' · FPS '+metric(playback.fps,'')+' · Buffer '+metric(playback.bufferMs,' ms')+' · Decode '+metric(playback.decodeMs,' ms')+' · Playout '+(supported?target+' ms target':'browser-managed');}
   const extraKbps=role==='host'?peer.getSenders().filter(s=>s.track?.readyState==='live'&&s.track!==track).reduce((n,s)=>n+(s.track.kind==='video'?800:96),0):0;
   const availableKbps=role==='host'?screenCapacity(pair,extraKbps):undefined;
@@ -117,7 +119,7 @@ async function sample(peer,myEpoch){
    const reserve=role==='host'?Math.max(measured,(policy?.profile.kbps||0)*.8+extraKbps):Math.max(measured,peer.getSenders().filter(s=>s.track?.readyState==='live').reduce((n,s)=>n+(s.track.kind==='video'?800:96),0));
    collaboration?.updateNetwork({availableKbps:screenCapacity(pair),mediaKbps:reserve,rtt:rtt*1000,loss,jitter:jitter*1000});
   }
-  if(epoch===myEpoch)window.dispatchEvent(new CustomEvent('confluence-metrics',{detail:{rtt:rtt*1000,loss,jitter:jitter*1000,availableKbps,...playback}}));
+  if(epoch===myEpoch)window.dispatchEvent(new CustomEvent('confluence-metrics',{detail:{rtt:rtt*1000,loss,jitter:jitter*1000,availableKbps,...playback,role,screenKbps,width:stream?.frameWidth,height:stream?.frameHeight,localRoute:localCandidate?.candidateType,remoteRoute:remoteCandidate?.candidateType,playoutTargetMs:role==='viewer'?playout.target:undefined,fileRateKbps:collaboration?.pacer?.rate}}));
   if(epoch===myEpoch)$('stats').textContent=route+' · RTT '+fmt(rtt*1000,' ms')+' · Loss '+fmt(loss,'%')+' · Jitter '+fmt(jitter*1000,' ms')+target+playoutText;
  }catch(e){if(epoch===myEpoch)$('stats').textContent='Metrics/adaptation unavailable: '+e.message;}
  finally{if(epoch===myEpoch)sampling=false;}
