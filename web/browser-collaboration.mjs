@@ -7,7 +7,7 @@ const digest=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('
 const $=id=>document.getElementById(id);
 export class BrowserCollaboration{
  constructor(peer,notify){this.peer=peer;this.notify=notify;this.live=true;this.slots={};this.local={};this.pending=new Set();this.remote={};this.remoteEnabled={};this.events=[];this.urls=[];this.tx=null;this.rx=null;this.channel=null;this.screenTracks=[];this.legacy=false;this.permissions={mic:false,camera:false,folder:false};}
- setPermissions(p){const next={mic:p.mic===true,camera:p.camera===true,folder:p.folder===true};this.permissions=next;for(const k of ['mic','camera'])if(!next[k]&&this.local[k])void this.disable(k);if(!next.folder&&this.rx){try{this.send({type:'cancel',id:this.rx.id});}catch{}this.rx=null;$('fileCancel').hidden=true;$('fileStatus').textContent='Incoming file authorization revoked.';}this.render();}
+ setPermissions(p){const next={mic:p.mic===true,camera:p.camera===true,folder:p.folder===true};this.permissions=next;for(const k of ['mic','camera'])if(!next[k]&&this.local[k])void this.disable(k);if(!next.folder&&this.rx){try{this.send({type:'cancel',id:this.rx.id});}catch{}this.rx=null;$('fileCancel').hidden=true;$('fileStatus').textContent='Incoming file authorization revoked.';this.notify('Incoming file authorization revoked.');}this.render();}
  host(){
   // Reserve separate, stable sendrecv slots before adding the desktop stream.
   // The first two m-lines are microphone and camera; no renegotiation needed.

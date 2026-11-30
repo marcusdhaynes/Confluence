@@ -53,7 +53,7 @@ try{
   await p.waitForFunction(()=>document.querySelector('#status').textContent.includes('Permissions saved until revoked'));
  }
  assert.equal(granted,true);assert.deepEqual(grants.host,{mic:true,camera:true,folder:true});assert.deepEqual(grants.viewer,{mic:true,camera:true,folder:false});
- await host.goto('http://localhost:8000/#settings');await host.locator('#browserAccessContact option').nth(1).waitFor({state:'attached',timeout:15000});
+ await host.evaluate(()=>location.hash='settings');await host.locator('#browserAccessContact option').nth(1).waitFor({state:'attached',timeout:15000});
  await host.locator('#browserAccessContact').selectOption(contact);
  await host.locator('#browserAccessEnable').click();
  await host.waitForFunction(()=>document.querySelector('#browserAccessState').textContent.includes('Ready for one-click'));
@@ -82,7 +82,7 @@ try{
  await viewer.locator('#dashboardContacts button:has-text("Access")').click();
  await viewer.waitForFunction(()=>document.querySelector('#connection').textContent==='connected'&&document.querySelector('#video').videoWidth>0,{},{timeout:30000});
  assert.equal(created,2);assert.equal(await host.evaluate(()=>window.captureCalls),1);
- await host.locator('#sessionCamera').click();await viewer.waitForFunction(()=>document.querySelector('#remoteCamera').videoWidth>0);grants.host.camera=false;await viewer.waitForFunction(()=>!document.querySelector('#remoteCamera').srcObject);assert.equal(await host.locator('#sessionCamera').isDisabled(),true);
+ await host.locator('#sessionCamera').click();await viewer.waitForFunction(()=>!!document.querySelector('#remoteCamera').srcObject&&document.querySelector('#remoteCamera').videoWidth>0);grants.host.camera=false;await viewer.waitForFunction(()=>!document.querySelector('#remoteCamera').srcObject);assert.equal(await host.locator('#sessionCamera').isDisabled(),true);
  granted=false;await host.waitForFunction(()=>document.querySelector('#browserAccessState').textContent.includes('Browser capture is off'),{},{timeout:15000});
  assert.equal(await host.locator('#connection').textContent(),'Disconnected');
  assert.equal(nativeCalls,0);assert.deepEqual(errors,[]);

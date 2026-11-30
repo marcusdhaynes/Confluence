@@ -8,7 +8,7 @@ try{
 }catch{source='recovery';panel=await import('./somniel-login-recovery.mjs?v=20261129-somniel5');}
 const root=document.getElementById('somnielLoginMount');
 panel.mountSomnielLogin(root,{appName:'your Confluence workspace'});root.dataset.source=source;
-await import('./app.mjs?v=20261129-standing2');
+await import('./app.mjs?v=20261129-stabilize3');
 await import('./social-ui.mjs?v=20261129-standing1');
 await import('./dashboard.mjs?v=20261129-standing1');
 await import('./account-ui.mjs?v=20261129-standing1');
