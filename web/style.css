@@ -86,3 +86,8 @@ main>#account{margin-left:auto;margin-right:0}
 
 /* Webcam overlay is separate from the screen and never replaces it. */
 .session-viewport #remoteCamera{display:block;position:absolute;inset:auto 12px 58px auto;width:min(30%,240px);height:auto;aspect-ratio:16/9;max-height:35%;object-fit:contain;z-index:4;border:1px solid #8a9abb;border-radius:12px;background:#050810;box-shadow:0 4px 15px #0008}.session-viewport #remoteCamera[hidden],#playRemoteMedia[hidden],#fileDialog [hidden]{display:none!important}#playRemoteMedia{position:absolute;top:54px;right:12px;z-index:5}#fileDownloads a{display:block;padding:8px;overflow-wrap:anywhere}#fileChoose{max-width:100%}
+
+/* Scale only the embedded login; preserve the central design and outer page width. */
+#account #authGuest.auth-layout{width:100%;max-width:none;min-height:0;margin:0;align-items:center;min-width:0}
+#account #somnielLoginMount[data-somniel-login]{zoom:var(--confluence-fit-login-scale,1);justify-self:end;margin:0 0 0 auto}
+@media(max-width:850px){#account #authGuest.auth-layout{grid-template-columns:minmax(0,1fr)}#account #somnielLoginMount[data-somniel-login]{justify-self:center;margin:0 auto}}

@@ -22,10 +22,20 @@ function fitPage(){
  const c=getComputedStyle(main),width=Math.floor(main.clientWidth-(parseFloat(c.paddingLeft)||0)-(parseFloat(c.paddingRight)||0));
  const available=Math.max(1,Math.floor(document.documentElement.clientHeight-main.getBoundingClientRect().top-(parseFloat(c.paddingTop)||0)-(parseFloat(c.paddingBottom)||0)-outer($('accountStatus'))-outer(main.querySelector('footer'))-12));
  if(width<=0)return;
+ // Fit the embedded login independently of the outer account page. Keep the
+ // right edge anchored at the workspace padding even when the panel is scaled.
+ const guest=$('authGuest'),mount=$('somnielLoginMount');
+ if(page.id==='account'&&!guest.hidden&&mount.getClientRects().length){
+  set(page,'--viewport-page-width',width+'px');set(page,'--viewport-page-scale','1');
+  const natural=mount.offsetHeight;
+  const naturalWidth=mount.offsetWidth;
+  if(natural&&naturalWidth){const scale=Math.min(1,Math.max(.05,Math.floor(Math.min(available/natural,width/naturalWidth)*1000)/1000));set(mount,'--confluence-fit-login-scale',String(scale));}
+  return;
+ }
  // Fixed natural width prevents zoom-induced reflow oscillation. Zoom affects layout, not just pixels.
  set(page,'--viewport-page-width',width+'px');
  const height=page.offsetHeight;if(!height)return;
- const scale=Math.min(1,Math.max(innerWidth<=850?.01:.9,Math.floor(available/height*1000)/1000));
+ const scale=Math.min(1,Math.max(.05,Math.floor(available/height*1000)/1000));
  set(page,'--viewport-page-scale',String(Math.max(.01,scale)));
 }
 function fitDialog(){
