@@ -71,7 +71,7 @@ export class BrowserCollaboration{
  async offer(file){
   if(!file||!this.ready()||this.tx)return;
   if(file.size>MAX_FILE_BYTES){$('fileStatus').textContent='Maximum file size is 64 MiB.';return;}
-  const tx={id:crypto.randomUUID(),file,phase:'hashing'};this.tx=tx;this.render();$('fileCancel').hidden=false;
+  const tx={id:crypto.randomUUID(),file,phase:'hashing'};this.tx=tx;this.render();$('fileCancel').hidden=false;$('fileStatus').textContent='Preparing '+safeFileName(file.name)+'…';
   try{const sha=await digest(await file.arrayBuffer());if(this.tx!==tx||!this.ready())return;tx.phase='offered';this.send({type:'offer',id:tx.id,name:safeFileName(file.name),size:file.size,sha});$('fileStatus').textContent='Checking saved recipient authorization for '+safeFileName(file.name)+'…';}
   catch(e){if(this.tx===tx)this.clearTransfers('Could not offer file: '+e.message);}
  }
@@ -109,7 +109,7 @@ export class BrowserCollaboration{
   if(m.type==='complete'&&this.tx?.id===m.id&&this.tx.phase==='verifying'){this.clearTransfers(m.ok===true?'File delivered and integrity verified.':'Recipient reported an integrity failure.');return;}
  }
  async finish(r){
-  r.phase='verifying';try{const blob=new Blob(r.parts);const ok=r.received===r.size&&await digest(await blob.arrayBuffer())===r.sha;if(this.rx!==r||!this.ready()||!this.permissions.folder)return;this.send({type:'complete',id:r.id,ok});if(ok){for(const url of this.urls)URL.revokeObjectURL(url);this.urls=[];$('fileDownloads').replaceChildren();const url=URL.createObjectURL(blob);this.urls.push(url);const a=document.createElement('a');a.href=url;a.download=r.name;a.textContent='Download '+r.name;$('fileDownloads').append(a);this.clearTransfers('File received. SHA-256 verified.');this.notify('File received and verified: '+r.name+'. Open File Transfer to download.');}else this.clearTransfers('File failed integrity check; nothing saved.');}
+  r.phase='verifying';try{const blob=new Blob(r.parts);const ok=r.received===r.size&&await digest(await blob.arrayBuffer())===r.sha;if(this.rx!==r||!this.ready()||!this.permissions.folder)return;if(ok){for(const url of this.urls)URL.revokeObjectURL(url);this.urls=[];$('fileDownloads').replaceChildren();const url=URL.createObjectURL(blob);this.urls.push(url);const a=document.createElement('a');a.href=url;a.download=r.name;a.textContent='Download '+r.name;$('fileDownloads').append(a);this.clearTransfers('File received. SHA-256 verified.');this.send({type:'complete',id:r.id,ok:true});this.notify('File received and verified: '+r.name+'. Open File Transfer to download.');}else{this.clearTransfers('File failed integrity check; nothing saved.');this.send({type:'complete',id:r.id,ok:false});}}
   catch{if(this.rx===r){this.clearTransfers('File verification failed.');this.channel.close();}}
  }
  close(){this.live=false;for(const t of Object.values(this.local))t.stop();this.local={};this.tx=this.rx=null;try{this.channel?.close();}catch{}for(const url of this.urls)URL.revokeObjectURL(url);this.urls=[];for(const id of ['remoteMic','remoteCamera']){const el=$(id);el.srcObject=null;el.hidden=true;}$('playRemoteMedia').hidden=true;$('fileDownloads').replaceChildren();$('fileAccept').hidden=$('fileDecline').hidden=$('fileCancel').hidden=true;$('fileStatus').textContent='No active transfer.';if($('fileDialog').open)$('fileDialog').close();for(const id of ['sessionMic','sessionCamera','sessionFiles']){$(id).disabled=true;$(id).setAttribute('aria-pressed','false');}}

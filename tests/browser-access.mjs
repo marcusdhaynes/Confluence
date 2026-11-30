@@ -80,9 +80,10 @@ try{
  const beforeFrames=await viewer.locator('#video').evaluate(v=>v.getVideoPlaybackQuality().totalVideoFrames);
  await viewer.locator('#fileChoose').setInputFiles({name:'paced.bin',mimeType:'application/octet-stream',buffer:payload});
  await viewer.waitForFunction(()=>document.querySelector('#fileStatus').textContent.includes('integrity verified'),{},{timeout:45000});
- const verified=await host.locator('#fileDownloads a').evaluate(async a=>{const b=new Uint8Array(await (await fetch(a.href)).arrayBuffer());return b.length===524288&&b.every(x=>x===0x5a);});
- assert.ok(verified);assert.ok(await viewer.locator('#video').evaluate(v=>v.getVideoPlaybackQuality().totalVideoFrames)>beforeFrames);
- console.log('PASS: paced multi-chunk file transfer with ongoing screen playback');
+ await host.locator('#fileDownloads a[download="paced.bin"]').waitFor({state:'attached',timeout:45000});
+ const verified=await host.locator('#fileDownloads a[download="paced.bin"]').evaluate(async a=>{const b=new Uint8Array(await (await fetch(a.href)).arrayBuffer());return b.length===524288&&b.every(x=>x===0x5a);});
+ assert.ok(verified);await viewer.waitForFunction(n=>document.querySelector('#video').getVideoPlaybackQuality().totalVideoFrames>n,beforeFrames);
+ await viewer.waitForFunction(()=>document.querySelector('#stats').textContent.includes('Playout '));console.log('PASS: paced multi-chunk file transfer with ongoing screen playback and playout telemetry',await viewer.locator('#stats').textContent());
  await host.locator('#sessionFiles').click();await host.locator('#fileChoose').setInputFiles({name:'decline-test.txt',mimeType:'text/plain',buffer:Buffer.from('decline')});await host.waitForFunction(()=>document.querySelector('#fileStatus').textContent.includes('not authorized'));
  await host.locator('#fileClose').click();await viewer.locator('#fileClose').click();console.log('PASS: browser microphone, webcam and consented SHA-256 verified file transfer');
  const recoveryStarted=Date.now();
