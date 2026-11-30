@@ -16,4 +16,4 @@ await import('./account-ui.mjs?v=20261129-standing1');
 
 const {startViewportLayout}=await import('./viewport-layout.mjs?v=20261129-fit4');startViewportLayout();
 
-const {mountDiagnostics}=await import('./diagnostics-ui.mjs?v=2');mountDiagnostics();
+const {mountDiagnostics}=await import('./diagnostics-ui.mjs?v=3');mountDiagnostics();

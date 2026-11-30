@@ -26,8 +26,14 @@ export class SessionDiagnostics{
   this.check(now);const metrics={};
   // Separate sender and receiver statistics so unlike quantities never mix.
   for(const role of ['host','viewer']){metrics[role]={};const rows=this.samples.filter(s=>s.role===role);for(const k of FIELDS){const values=rows.map(s=>s[k]).filter(finite);if(values.length)metrics[role][k]={n:values.length,p50:percentile(values,.5),p95:percentile(values,.95),p99:percentile(values,.99),min:Math.min(...values),max:Math.max(...values)};}}
-  const recovery=[];let lost=null;
-  for(const e of this.events){if(['failed','disconnected','recovering'].includes(e.state)&&lost===null)lost=e.tMs;if(e.state==='connected'&&lost!==null){recovery.push(e.tMs-lost);lost=null;}}
-  return {schema:'confluence-browser-diagnostics-v1',durationMs:this.started===null?0:Math.max(0,Math.round((this.ended??now)-this.started)),sampleCount:this.samples.length,active:this.active,metrics,recoveryMs:recovery,events:this.events.map(e=>({...e})),samples:this.samples.map(s=>({...s})),limitations:'Browser RTP and receiver metrics; not glass-to-glass or input-to-display latency. Recovery is state-transition duration. Missing metrics are omitted.'};
+  const recovery=[];let lost=null,connected=false,automatic=false;
+  for(const e of this.events){
+   if(e.state==='recovering'){if(lost===null)lost=e.tMs;automatic=true;}
+   else if(connected&&['failed','disconnected'].includes(e.state)&&lost===null)lost=e.tMs;
+   else if(e.state==='requesting'&&!automatic){lost=null;connected=false;}
+   else if(e.state==='connected'){if(automatic&&lost!==null)recovery.push(e.tMs-lost);lost=null;automatic=false;connected=true;}
+   else if(e.state==='closed'){lost=null;automatic=false;connected=false;}
+  }
+  return {schema:'confluence-browser-diagnostics-v1',durationMs:this.started===null?0:Math.max(0,Math.round((this.ended??now)-this.started)),sampleCount:this.samples.length,active:this.active,metrics,recoveryMs:recovery,events:this.events.map(e=>({...e})),samples:this.samples.map(s=>({...s})),limitations:'Browser RTP and receiver metrics; not glass-to-glass or input-to-display latency. Recovery is an explicit automatic recovery state-transition duration; excludes initial connection and manual reconnection. Missing metrics are omitted.'};
  }
 }

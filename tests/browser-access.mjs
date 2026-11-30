@@ -6,18 +6,18 @@ let row=null,granted=false,created=0;let nativeCalls=0;const grants={host:{mic:f
 const errors=[];const trace=[];
 async function setup(who){
  const context=await browser.newContext({viewport:{width:1500,height:1000}});
- await context.addInitScript(who=>{
+ await context.addInitScript(({who,benchmark})=>{
   sessionStorage.setItem('confluence.session.v1',who+'-refresh');
   // Real local WebRTC with deterministic local ICE, synthetic video instead of a physical display.
   const Native=window.RTCPeerConnection;
   window.RTCPeerConnection=class extends Native{constructor(config){super({...config,iceServers:[]});window.latestPeer=this;}};
   window.captureCalls=0;
   Object.defineProperty(navigator.mediaDevices,'getDisplayMedia',{configurable:true,value:async()=>{
-   window.captureCalls++;const canvas=document.createElement('canvas');canvas.width=320;canvas.height=180;const ctx=canvas.getContext('2d');let i=0;
-   const tick=()=>{ctx.fillStyle=i++%2?'#62aaee':'#ddaacc';ctx.fillRect(0,0,320,180);};tick();setInterval(tick,100);
-   return canvas.captureStream(15);
+   window.captureCalls++;const canvas=document.createElement('canvas');canvas.width=benchmark?1280:320;canvas.height=benchmark?720:180;const ctx=canvas.getContext('2d');let i=0;
+   const tick=()=>{if(benchmark){ctx.fillStyle='#18284b';ctx.fillRect(0,0,canvas.width,canvas.height);for(let j=0;j<48;j++){ctx.fillStyle='hsl('+((j*31+i*3)%360)+' 75% 55%)';ctx.fillRect((j*83+i*11)%canvas.width,(j*37+i*5)%canvas.height,96,72);}ctx.fillStyle='white';ctx.font='30px monospace';ctx.fillText('Confluence synthetic benchmark frame '+i,20,40);i++;}else{ctx.fillStyle=i++%2?'#62aaee':'#ddaacc';ctx.fillRect(0,0,320,180);}};tick();setInterval(tick,benchmark?33:100);
+   return canvas.captureStream(benchmark?30:15);
   }});
- },who);
+ },{who,benchmark:process.env.CONFLUENCE_NETEM==='1'});
  await context.route('https://*.supabase.co/**',async route=>{
   const req=route.request(),url=new URL(req.url()),headers={'access-control-allow-origin':'*','access-control-allow-headers':'apikey,authorization,content-type','access-control-allow-methods':'GET,POST,OPTIONS'};
   if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
