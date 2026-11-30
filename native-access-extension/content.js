@@ -1,3 +1,3 @@
 'use strict';
-// Origin-scoped companion. Never launch an external app or dismiss a permission dialog.
-(()=>{document.documentElement.dataset.confluenceBrowserAccessExtension='3';})();
+// Origin-scoped UI hint only. No credentials, native commands, capture, or approval overrides.
+(()=>{if(location.origin==='https://marcusdhaynes.github.io'&&location.pathname.startsWith('/Confluence/'))document.documentElement.dataset.confluenceBrowserAccessExtension='4';})();

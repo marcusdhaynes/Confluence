@@ -6,7 +6,8 @@ let row=null,granted=false,created=0;let nativeCalls=0;const grants={host:{mic:f
 const errors=[];const trace=[];
 async function setup(who){
  const context=await browser.newContext({viewport:{width:1500,height:1000}});
- await context.addInitScript(({who,benchmark})=>{
+ await context.addInitScript(({who,benchmark,persistentHost})=>{
+  if(who==='host'&&persistentHost)document.documentElement?.setAttribute('data-confluence-browser-access-extension','4');
   sessionStorage.setItem('confluence.session.v1',who+'-refresh');
   // Real local WebRTC with deterministic local ICE, synthetic video instead of a physical display.
   const Native=window.RTCPeerConnection;
@@ -17,7 +18,7 @@ async function setup(who){
    const tick=()=>{if(benchmark){ctx.fillStyle='#18284b';ctx.fillRect(0,0,canvas.width,canvas.height);for(let j=0;j<48;j++){ctx.fillStyle='hsl('+((j*31+i*3)%360)+' 75% 55%)';ctx.fillRect((j*83+i*11)%canvas.width,(j*37+i*5)%canvas.height,96,72);}ctx.fillStyle='white';ctx.font='30px monospace';ctx.fillText('Confluence synthetic benchmark frame '+i,20,40);i++;}else{ctx.fillStyle=i++%2?'#62aaee':'#ddaacc';ctx.fillRect(0,0,320,180);}};tick();setInterval(tick,benchmark?33:100);
    return canvas.captureStream(benchmark?30:15);
   }});
- },{who,benchmark:process.env.CONFLUENCE_NETEM==='1'});
+ },{who,benchmark:process.env.CONFLUENCE_NETEM==='1',persistentHost:process.env.CONFLUENCE_PERSISTENT_UI==='1'});
  await context.route('https://*.supabase.co/**',async route=>{
   const req=route.request(),url=new URL(req.url()),headers={'access-control-allow-origin':'*','access-control-allow-headers':'apikey,authorization,content-type','access-control-allow-methods':'GET,POST,OPTIONS'};
   if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
@@ -44,6 +45,7 @@ async function setup(who){
 }
 try{
  const host=await setup('host'),viewer=await setup('viewer');
+ if(process.env.CONFLUENCE_PERSISTENT_UI==='1')await host.evaluate(()=>document.documentElement.dataset.confluenceBrowserAccessExtension='4');
  await viewer.locator('#dashboardContacts button:has-text("Access")').click();await viewer.waitForFunction(()=>document.querySelector('#status').textContent.includes('has not granted you Access'));assert.equal(created,0);assert.equal(await host.evaluate(()=>window.captureCalls),0);console.log('PASS: unapproved friend cannot initiate connection');
  // Save real standing permissions using the browser UI, once for each friend.
  for(const [p,who] of [[host,'host'],[viewer,'viewer']]){
@@ -54,6 +56,7 @@ try{
   await p.waitForFunction(()=>document.querySelector('#status').textContent.includes('Permissions saved until revoked'));
  }
  assert.equal(granted,true);assert.deepEqual(grants.host,{mic:true,camera:true,folder:true});assert.deepEqual(grants.viewer,{mic:true,camera:true,folder:false});
+ if(process.env.CONFLUENCE_PERSISTENT_UI==='1'){assert.equal(await host.evaluate(()=>window.captureCalls),0);await host.waitForFunction(()=>document.querySelector('#privilegeCaptureState').textContent.includes('Persistent Minternet hosting'));assert.equal(granted,true);console.log('PASS: persistent host companion saves privilege without invoking browser capture');}else{
  await host.waitForFunction(()=>document.querySelector('#browserAccessState').textContent.includes('Ready for one-click'));
  assert.equal(await host.evaluate(()=>window.captureCalls),1,'saving host privilege starts capture directly without Settings');
  assert.equal(await host.locator('#browserAccessContact').count(),0);
@@ -101,10 +104,11 @@ try{
  await viewer.waitForFunction(()=>document.querySelector('#connection').textContent==='connected'&&document.querySelector('#video').videoWidth>0,{},{timeout:30000});
  assert.equal(created,recoveredAt+1);assert.equal(await host.evaluate(()=>window.captureCalls),1);
  await host.locator('#sessionCamera').click();await viewer.waitForFunction(()=>!!document.querySelector('#remoteCamera').srcObject&&document.querySelector('#remoteCamera').videoWidth>0);grants.host.camera=false;await viewer.waitForFunction(()=>!document.querySelector('#remoteCamera').srcObject);assert.equal(await host.locator('#sessionCamera').isDisabled(),true);
- await host.locator('#dashboardContacts button:has-text("Permissions")').click();await host.locator('#dashContact').selectOption(contact);await host.locator('#dashPerm-screen_access').uncheck();await host.locator('#dashSavePermissions').click();await host.waitForFunction(()=>document.querySelector('#browserAccessState').textContent.includes('Browser capture is off'),{},{timeout:15000});
+ await host.locator('#dashboardContacts button:has-text("Permissions")').click();await host.locator('#dashContact').selectOption(contact);await host.locator('label.switch:has(#dashPerm-screen_access) span').click();assert.equal(await host.locator('#dashPerm-screen_access').isChecked(),false);await host.locator('#dashSavePermissions').click();await host.waitForFunction(()=>document.querySelector('#browserAccessState').textContent.includes('Browser capture is off'),{},{timeout:15000});
  assert.equal(await host.locator('#connection').textContent(),'Disconnected');assert.equal(granted,false);
  await viewer.evaluate(()=>location.hash='settings');await viewer.locator('#diagnosticsOpen[data-ready="true"]').click();await viewer.locator('#diagnosticsStop').click();const [download]=await Promise.all([viewer.waitForEvent('download'),viewer.locator('#diagnosticsExport').click()]);const {readFile}=await import('node:fs/promises');const diagnostic=JSON.parse(await readFile(await download.path(),'utf8'));assert.ok(diagnostic.sampleCount>0);assert.ok(diagnostic.metrics.viewer.fps.n>0);assert.ok(diagnostic.recoveryMs.length>0);assert.equal(diagnostic.schema,'confluence-browser-diagnostics-v1');assert.ok(!JSON.stringify(diagnostic).includes('viewer-access'));console.log('PASS: local diagnostics export',JSON.stringify({samples:diagnostic.sampleCount,recoveries:diagnostic.recoveryMs}));await viewer.locator('#diagnosticsClear').click();assert.equal(await viewer.locator('#diagnosticsExport').isDisabled(),true);await viewer.locator('#diagnosticsClose').click();
  assert.equal(nativeCalls,0);assert.deepEqual(errors,[]);
  console.log('PASS: two one-click browser sessions, real WebRTC video, one host capture, no second prompt, permission revocation stops sharing.');
+ }
  }
 }finally{await browser.close();}

@@ -1,12 +1,16 @@
 {
   "manifest_version": 3,
   "name": "Confluence Native Access",
-  "version": "1.2.0",
-  "description": "Confluence browser access companion. Explicitly enabled screen access allows permitted friends to connect in the browser.",
+  "version": "1.3.0",
+  "description": "Selects Confluence persistent Minternet host presentation. Local browser chrome controls hosting; saved friend privileges control access.",
   "content_scripts": [
     {
-      "matches": ["https://marcusdhaynes.github.io/Confluence/*"],
-      "js": ["content.js"],
+      "matches": [
+        "https://marcusdhaynes.github.io/Confluence/*"
+      ],
+      "js": [
+        "content.js"
+      ],
       "run_at": "document_idle"
     }
   ],

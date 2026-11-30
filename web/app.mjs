@@ -9,15 +9,17 @@ import {Signaling,validId} from './signaling.mjs';
 const signaling=new Signaling(account), friends=new FriendSignaling(account);let activeSignaling=signaling;
 const requests=new RequestSignaling(account);let pendingHostRequest=null;
 let browserCapture=null,browserCapturePending=false,browserCaptureGeneration=0,browserSessionContact=null,browserRequestPollBusy=false,browserMonitor=null,approvedCount=0;
+// This marker selects presentation only. It never grants native privileges or invokes browser chrome.
+const persistentHostMode=()=>document.documentElement.dataset.confluenceBrowserAccessExtension==='4';
 const captureLive=()=>!!browserCapture?.getVideoTracks().some(t=>t.readyState==='live');
 const grantedContact=(rows,id)=>Array.isArray(rows)&&rows.some(r=>r.id===id&&r.state==='accepted'&&r.screen_access===true);
 const grantedCount=rows=>Array.isArray(rows)?rows.filter(r=>r.state==='accepted'&&r.screen_access===true).length:0;
 async function canShareWith(contact){return account.signedIn&&grantedContact(await account.rpc('confluence_contacts_v3'),contact);}
-function renderBrowserAccess(){const ready=captureLive();$('browserAccessEnable').disabled=!account.signedIn||browserCapturePending||ready||busy||!!pc||!approvedCount;$('browserAccessDisable').disabled=!ready&&!browserCapturePending;const message=ready?'Ready for one-click access · '+approvedCount+' approved friend(s). No connection approval needed.':browserCapturePending?'Waiting for the browser screen picker…':approvedCount?'Privileges saved. Browser capture is offline. Select a screen once to bring this device online.':'Browser capture is off. Grant Access in Privileges to a friend.';$('browserAccessState').textContent=message;$('privilegeCaptureState').textContent=message;$('privilegeCaptureResume').hidden=ready||!approvedCount;$('privilegeCaptureResume').disabled=$('browserAccessEnable').disabled;}
+function renderBrowserAccess(){const ready=captureLive();if(persistentHostMode()&&!ready){$('browserAccessEnable').disabled=true;$('browserAccessDisable').disabled=true;$('privilegeCaptureResume').hidden=true;const message=approvedCount?'Access privileges saved. Persistent Minternet hosting is managed in the browser toolbar.':'Grant Access in Privileges. Minternet manages host availability.';$('browserAccessState').textContent=message;$('privilegeCaptureState').textContent=message;return;}$('browserAccessEnable').disabled=!account.signedIn||browserCapturePending||ready||busy||!!pc||!approvedCount;$('browserAccessDisable').disabled=!ready&&!browserCapturePending;const message=ready?'Ready for one-click access · '+approvedCount+' approved friend(s). No connection approval needed.':browserCapturePending?'Waiting for the browser screen picker…':approvedCount?'Privileges saved. Browser capture is offline. Select a screen once to bring this device online.':'Browser capture is off. Grant Access in Privileges to a friend.';$('browserAccessState').textContent=message;$('privilegeCaptureState').textContent=message;$('privilegeCaptureResume').hidden=ready||!approvedCount;$('privilegeCaptureResume').disabled=$('browserAccessEnable').disabled;}
 function disarmBrowserAccess(){browserCaptureGeneration++;browserCapturePending=false;const stream=browserCapture;browserCapture=null;clearInterval(browserMonitor);browserMonitor=null;stream?.getTracks().forEach(t=>t.stop());if(browserSessionContact){browserSessionContact=null;stop();}renderBrowserAccess();}
 async function checkBrowserPermission(){const g=browserCaptureGeneration;try{const rows=await account.rpc('confluence_contacts_v3');if(g!==browserCaptureGeneration||!account.signedIn)return;approvedCount=grantedCount(rows);if(captureLive()&&!approvedCount){disarmBrowserAccess();status('Browser access stopped: no approved friends.');}else if(browserSessionContact&&!grantedContact(rows,browserSessionContact)){stop();status('Access revoked for this friend. Other saved privileges remain active.');}renderBrowserAccess();}catch{if(g===browserCaptureGeneration&&captureLive()){disarmBrowserAccess();status('Browser access stopped: permissions could not be verified.');}}}
 async function loadBrowserContacts(){if(!account.signedIn)return;const g=browserCaptureGeneration;try{const rows=await account.rpc('confluence_contacts_v3');if(account.signedIn&&g===browserCaptureGeneration){approvedCount=grantedCount(rows);renderBrowserAccess();}}catch{}}
-async function armBrowserAccess(save=null){if(!account.signedIn||browserCapturePending||pc||busy)return false;if(captureLive()){if(save)await save();await checkBrowserPermission();return true;}if(!save&&!approvedCount)return false;
+async function armBrowserAccess(save=null){if(persistentHostMode()){if(save)await save();return false;}if(!account.signedIn||browserCapturePending||pc||busy)return false;if(captureLive()){if(save)await save();await checkBrowserPermission();return true;}if(!save&&!approvedCount)return false;
  if(!navigator.mediaDevices?.getDisplayMedia){if(save)await save();status('Privileges saved. This browser cannot capture a screen.');return false;}
  const g=++browserCaptureGeneration;browserCapturePending=true;renderBrowserAccess();let stream=null;
  try{
@@ -37,7 +39,8 @@ async function armBrowserAccess(save=null){if(!account.signedIn||browserCaptureP
 }
 // Privilege UI calls this only in its local trusted user gesture. Capture is
 // reused for all approved contacts, never granted by an incoming request.
-window.addEventListener('confluence-save-access',e=>{const d=e.detail;if(typeof d?.save!=='function'||typeof d?.complete!=='function')return;if(!navigator.userActivation?.isActive||captureLive()||browserCapturePending||pc||busy){d.complete(Promise.resolve().then(d.save));return;}d.complete(armBrowserAccess(d.save));});
+new MutationObserver(()=>{if(persistentHostMode()&&captureLive())disarmBrowserAccess();renderBrowserAccess();}).observe(document.documentElement,{attributes:true,attributeFilter:['data-confluence-browser-access-extension']});
+window.addEventListener('confluence-save-access',e=>{const d=e.detail;if(typeof d?.save!=='function'||typeof d?.complete!=='function')return;if(persistentHostMode()||!navigator.userActivation?.isActive||captureLive()||browserCapturePending||pc||busy){d.complete(Promise.resolve().then(d.save));return;}d.complete(armBrowserAccess(d.save));});
 
 const requestService={create:async(label,sdp)=>{if(!pendingHostRequest)throw Error('No screen request selected.');await requests.offer(pendingHostRequest,sdp);return pendingHostRequest;},read:id=>requests.read(id),answer:(id,sdp)=>requests.answer(id,sdp),cancel:id=>requests.cancel(id)};
 import {DEFAULT_ICE_SERVERS, parseIceServers} from './ice.mjs';
@@ -228,13 +231,13 @@ async function accessFriend(id,contactId,name){
  let requestId;try{requestId=await requests.createRequest(contactId);}catch(e){if(/HTTP 403|42501/.test(e.message))throw Error('Access denied. Ask your friend to open People, select you, and enable Always allow screen access.');throw e;}
  if(id!==epoch){requests.cancel(requestId).catch(()=>{});return;}
  activeSignaling=requestService;cloud=true;invite=requestId;sessionContact=contactId;
- connectionState('Waiting for host');status('Connecting to '+name+'. Waiting for their online host. No approval is required.');
+ connectionState('Waiting for host');status('Connecting to '+name+'. Waiting for their online host. No additional approval is required.');
  const deadline=Date.now()+45000;
  while(id===epoch){
   const row=await requests.read(requestId);if(id!==epoch)return;
   if(!row){invite=null;stop();status('The host declined, disconnected, or the request expired. Press Access to retry.');return;}
   if(row.offer){connectionState('Connecting');status('Host responded. Establishing browser video connection…');await startViewer(id,row.offer,requestId);if(id===epoch){viewerHealthTimer=setInterval(()=>void checkViewerSession(id,requestId),4000);}return;}
-  if(Date.now()>deadline){stop();status(''+name+' is offline or their browser capture has stopped. Their saved Access privilege remains active.');return;}
+  if(Date.now()>deadline){stop();status(''+name+' is offline or not currently available. Their saved Access privilege remains active.');return;}
   await new Promise(r=>setTimeout(r,2000));
  }
 }
