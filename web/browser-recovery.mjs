@@ -1,5 +1,5 @@
 // Only an explicitly started browser-friend session may be recovered.
-export const RECOVERY_DELAYS=Object.freeze([1500,4000,9000]);
+export const RECOVERY_DELAYS=Object.freeze([5000,8000,12000]);
 export const DISCONNECT_GRACE=8000;
 export const STABLE_RESET=30000;
 export class RecoveryBudget{

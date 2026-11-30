@@ -1,4 +1,4 @@
-import {RecoveryBudget,DISCONNECT_GRACE} from './browser-recovery.mjs?v=1';
+import {RecoveryBudget,DISCONNECT_GRACE} from './browser-recovery.mjs?v=2';
 import {BrowserCollaboration} from './browser-collaboration.mjs?v=5';
 import {FriendSignaling,RequestSignaling} from './friends.mjs?v=20261129-browser-only1';
 import {Adaptive} from './adaptive.mjs';
@@ -35,10 +35,10 @@ const status=m=>{$('status').textContent=m;$('accessProgress').textContent=m;};
 function connectionState(s){$('connection').textContent=s;}
 function stop(keepRecovery=false){
  if(keepRecovery!==true)clearRecovery();clearTimeout(disconnectTimer);disconnectTimer=null;clearInterval(viewerHealthTimer);viewerHealthTimer=null;viewerHealthBusy=false;
- const cancelled=invite, service=activeSignaling;invite=null;if(cancelled)promptedRequests.delete(cancelled);cloud=false;clearInterval(pollTimer);pollTimer=null;polling=false;
- const cancellation=cancelled&&account.signedIn?service.cancel(cancelled).catch(()=>{}):Promise.resolve();
- browserSessionContact=null;sessionContact=null;clearInterval(permissionTimer);permissionTimer=null;epoch++;clearInterval(timer);timer=null;capture?.getTracks().forEach(t=>t.stop());capture=null;
- collaboration?.close();collaboration=null;pc?.close();pc=null;role=null;video.srcObject=null;video.muted=false;window.dispatchEvent(new Event('confluence-media'));incoming.value='';outgoing.value='';
+ const cancelled=invite, service=activeSignaling;invite=null;epoch++;if(cancelled)promptedRequests.delete(cancelled);cloud=false;clearInterval(pollTimer);pollTimer=null;polling=false;
+ const cancellation=cancelled&&account.signedIn?service.cancel(cancelled).catch(()=>false):Promise.resolve(true);
+ browserSessionContact=null;sessionContact=null;clearInterval(permissionTimer);permissionTimer=null;clearInterval(timer);timer=null;capture?.getTracks().forEach(t=>t.stop());capture=null;
+ const oldCollaboration=collaboration,oldPeer=pc;collaboration=null;pc=null;role=null;oldCollaboration?.close();oldPeer?.close();video.srcObject=null;video.muted=false;window.dispatchEvent(new Event('confluence-media'));incoming.value='';outgoing.value='';
  $('connection').textContent='Disconnected';$('stats').textContent='No metrics yet';previous=null;applied=null;sampling=false;busy=false;controls();status('Disconnected.');return cancellation;
 }
 function controls(){
@@ -140,7 +140,7 @@ async function pollAnswer(peer,id,code,service){
   if(row.answer){
    clearInterval(pollTimer);pollTimer=null;
    await peer.setRemoteDescription(row.answer);if(id!==epoch)return;
-   if(!browserSessionContact){invite=null;await service.cancel(code).catch(()=>{});}else{pollTimer=setInterval(async()=>{if(id!==epoch||polling)return;polling=true;try{if(!await service.read(code)&&id===epoch){stop();status('Viewer disconnected. Browser access is ready again.');}}catch{if(id===epoch){stop();status('Browser session stopped: signaling unavailable.');}}finally{if(id===epoch)polling=false;}},4000);}if(id===epoch)status('Answer applied; establishing connection.');
+   if(!browserSessionContact){invite=null;await service.cancel(code).catch(()=>{});}else{pollTimer=setInterval(async()=>{if(id!==epoch||polling)return;polling=true;try{if(!await service.read(code)&&id===epoch){stop();status('Viewer disconnected. Browser access is ready again.');void pollRequests();}}catch{if(id===epoch){stop();status('Browser session stopped: signaling unavailable.');}}finally{if(id===epoch)polling=false;}},4000);}if(id===epoch)status('Answer applied; establishing connection.');
   }
  }catch(e){if(id===epoch){stop();status('Signaling stopped: '+e.message);}}
  finally{if(id===epoch)polling=false;}
@@ -182,9 +182,9 @@ async function connectionLost(id){
   const [row,contacts]=await Promise.all([requests.read(code),account.rpc('confluence_contacts_v3')]);
   if(id!==epoch||recovery!==target)return;
   if(!row||!contacts.some(r=>r.id===target.contactId&&r.state==='accepted'&&r.can_access===true)){stop();status('Host ended the session or permission was revoked. No automatic reconnect.');return;}
-  await stop(true);if(recovery!==target||!account.signedIn)return;
+  const cancellation=stop(true);const retryEpoch=epoch;busy=true;controls();connectionState('Recovering');status('Closing the interrupted browser session…');const cancelled=await cancellation;if(recovery!==target||!account.signedIn||epoch!==retryEpoch)return;if(cancelled===false){stop();status('Recovery stopped: old session cancellation could not be confirmed. Press Access when online.');return;}
   busy=true;controls();connectionState('Recovering');status('Automatically reconnecting to '+target.name+' in '+Math.ceil(delay/1000)+'s…');
-  recoveryTimer=setTimeout(()=>{recoveryTimer=null;if(recovery!==target||!account.signedIn)return;busy=false;recovering=false;void run(g=>accessFriend(g,target.contactId,target.name));},delay);
+  recoveryTimer=setTimeout(()=>{recoveryTimer=null;if(recovery!==target||!account.signedIn||epoch!==retryEpoch)return;busy=false;recovering=false;void run(async g=>{const contacts=await account.rpc('confluence_contacts_v3');if(g!==epoch||recovery!==target)return;if(!contacts.some(r=>r.id===target.contactId&&r.state==='accepted'&&r.can_access===true))throw Error('Authorization revoked.');await accessFriend(g,target.contactId,target.name);});},delay);
  }catch{if(id===epoch&&recovery===target){stop();status('Recovery stopped: authorization or signaling could not be verified. Press Access when online.');}}
 }
 

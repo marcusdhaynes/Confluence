@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 const browser=await chromium.launch({headless:true,args:['--autoplay-policy=no-user-gesture-required','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']});
 const contact='12345678-1234-1234-1234-123456789abc';let request;
 let row=null,granted=false,created=0;let nativeCalls=0;const grants={host:{mic:false,camera:false,folder:false},viewer:{mic:false,camera:false,folder:false}};
-const errors=[];
+const errors=[];const trace=[];
 async function setup(who){
  const context=await browser.newContext({viewport:{width:1500,height:1000}});
  await context.addInitScript(who=>{
@@ -37,7 +37,7 @@ async function setup(who){
   else if(action==='confluence_browser_request_offer'){assert.equal(who,'host');if(row&&body.p_id===request&&!row.offer){row.offer=body.p_offer;data=true;}else data=false;}
   else if(action==='confluence_screen_request_answer'){assert.equal(who,'viewer');if(row?.offer&&body.p_id===request&&!row.answer){row.answer=body.p_answer;data=true;}else data=false;}
   else if(action==='confluence_screen_request_cancel'){data=!!row&&body.p_id===request;if(data)row=null;}
-  await route.fulfill({status:200,headers,contentType:'application/json',body:JSON.stringify(data)});
+  if(/request_(create|offer|answer|cancel)$/.test(action))trace.push({who,action,id:body.p_id||data,ok:typeof data==='boolean'?data:undefined});await route.fulfill({status:200,headers,contentType:'application/json',body:JSON.stringify(data)});
  });
  const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));
  await page.goto('http://localhost:8000/#workspace');await page.locator('#dashboardContacts button:has-text("Access")').waitFor({timeout:15000});return page;
@@ -78,9 +78,9 @@ try{
  await host.locator('#sessionFiles').click();await host.locator('#fileChoose').setInputFiles({name:'decline-test.txt',mimeType:'text/plain',buffer:Buffer.from('decline')});await host.waitForFunction(()=>document.querySelector('#fileStatus').textContent.includes('not authorized'));
  await host.locator('#fileClose').click();await viewer.locator('#fileClose').click();console.log('PASS: browser microphone, webcam and consented SHA-256 verified file transfer');
  // Simulate a local ICE failure while the authorized host is still online.
- await viewer.evaluate(()=>{const p=window.latestPeer;Object.defineProperty(p,'connectionState',{configurable:true,get:()=> 'failed'});p.dispatchEvent(new Event('connectionstatechange'));});
+ await viewer.evaluate(()=>{const p=window.latestPeer;Object.defineProperty(p,'connectionState',{configurable:true,get:()=> 'failed'});p.onconnectionstatechange();});
  await viewer.waitForFunction(()=>document.querySelector('#connection').textContent.toLowerCase()==='recovering');
- await viewer.waitForFunction(()=>document.querySelector('#connection').textContent==='connected'&&document.querySelector('#video').videoWidth>0,{},{timeout:30000});
+ await viewer.waitForFunction(()=>document.querySelector('#connection').textContent==='connected'&&document.querySelector('#video').videoWidth>0,{},{timeout:45000}).catch(async e=>{console.log('RECOVERY FAILURE',JSON.stringify({created,trace,errors,host:await host.locator('#status').textContent(),hostConnection:await host.locator('#connection').textContent(),hostCapture:await host.locator('#browserAccessState').textContent(),viewer:await viewer.locator('#status').textContent(),viewerConnection:await viewer.locator('#connection').textContent(),row:!!row,offer:!!row?.offer,answer:!!row?.answer}));throw e;});
  assert.equal(created,2);assert.equal(await host.evaluate(()=>window.captureCalls),1);console.log('PASS: automatic browser reconnection after injected connection failure without another host capture');
  await viewer.locator('#stop').click();await host.waitForFunction(()=>document.querySelector('#connection').textContent==='Disconnected',{},{timeout:15000});
  // Second one-click session must reuse the same approved capture.
