@@ -1,12 +1,14 @@
+import {FilePacer,FILE_CHUNK,FILE_STALL_MS} from './file-pacing.mjs?v=1';
 // Browser-only collaboration. Devices are opened only by their local owner.
 export const MAX_FILE_BYTES=64*1024*1024;
-const CHUNK=16*1024, HIGH=512*1024;
+const CHUNK=FILE_CHUNK;
 export function safeFileName(name){return String(name||'file').replace(/[\\/\u0000-\u001f\u007f]/g,'_').slice(0,180)||'file';}
 export function validFileOffer(m){return typeof m.id==='string'&&/^[a-f0-9-]{36}$/.test(m.id)&&typeof m.name==='string'&&m.name===safeFileName(m.name)&&Number.isSafeInteger(m.size)&&m.size>=0&&m.size<=MAX_FILE_BYTES&&typeof m.sha==='string'&&/^[a-f0-9]{64}$/.test(m.sha);}
 const digest=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
 const $=id=>document.getElementById(id);
 export class BrowserCollaboration{
- constructor(peer,notify){this.peer=peer;this.notify=notify;this.live=true;this.slots={};this.local={};this.pending=new Set();this.remote={};this.remoteEnabled={};this.events=[];this.urls=[];this.tx=null;this.rx=null;this.channel=null;this.screenTracks=[];this.legacy=false;this.permissions={mic:false,camera:false,folder:false};}
+ constructor(peer,notify){this.peer=peer;this.notify=notify;this.live=true;this.slots={};this.local={};this.pending=new Set();this.remote={};this.remoteEnabled={};this.events=[];this.urls=[];this.tx=null;this.rx=null;this.channel=null;this.screenTracks=[];this.legacy=false;this.permissions={mic:false,camera:false,folder:false};this.pacer=new FilePacer(performance.now());}
+ updateNetwork(metrics){this.pacer.update(metrics,performance.now());}
  setPermissions(p){const next={mic:p.mic===true,camera:p.camera===true,folder:p.folder===true};this.permissions=next;for(const k of ['mic','camera'])if(!next[k]&&this.local[k])void this.disable(k);if(!next.folder&&this.rx){try{this.send({type:'cancel',id:this.rx.id});}catch{}this.rx=null;$('fileCancel').hidden=true;$('fileStatus').textContent='Incoming file authorization revoked.';this.notify('Incoming file authorization revoked.');}this.render();}
  host(){
   // Reserve separate, stable sendrecv slots before adding the desktop stream.
@@ -74,8 +76,19 @@ export class BrowserCollaboration{
   catch(e){if(this.tx===tx)this.clearTransfers('Could not offer file: '+e.message);}
  }
  async transmit(tx){
-  try{tx.phase='sending';for(let offset=0;offset<tx.file.size;offset+=CHUNK){while(this.channel.bufferedAmount>HIGH){await new Promise(r=>setTimeout(r,20));if(!this.ready()||this.tx!==tx)return;}if(!this.ready()||this.tx!==tx)return;const bytes=await tx.file.slice(offset,offset+CHUNK).arrayBuffer();if(!this.ready()||this.tx!==tx)return;this.channel.send(bytes);$('fileStatus').textContent='Sending '+Math.round(Math.min(offset+CHUNK,tx.file.size)/tx.file.size*100)+'%';}if(this.tx===tx&&this.ready()){tx.phase='verifying';this.send({type:'end',id:tx.id});$('fileStatus').textContent='Waiting for recipient integrity check…';}}
-  catch(e){if(this.tx===tx){this.clearTransfers('File transfer failed: '+e.message);this.channel.close();}}
+  try{tx.phase='sending';for(let offset=0;offset<tx.file.size;offset+=CHUNK){
+   const bytes=await tx.file.slice(offset,offset+CHUNK).arrayBuffer();const waitStart=performance.now();
+   while(this.tx===tx&&this.live){
+    if(this.channel?.readyState!=='open')throw Error('Transfer channel closed.');
+    if(this.ready()&&this.pacer.take(bytes.byteLength,performance.now(),this.channel.bufferedAmount))break;
+    if(performance.now()-waitStart>FILE_STALL_MS){this.send({type:'cancel',id:tx.id});this.clearTransfers('Transfer paused too long to protect streaming. Try again when the network improves.');return;}
+    $('fileStatus').textContent='Sending '+Math.floor(offset/Math.max(1,tx.file.size)*100)+'% · prioritizing live media';
+    await new Promise(r=>setTimeout(r,40));
+   }
+   if(!this.live||this.tx!==tx)return;
+   this.channel.send(bytes);$('fileStatus').textContent='Sending '+Math.round(Math.min(offset+CHUNK,tx.file.size)/tx.file.size*100)+'%';
+  }if(this.tx===tx&&this.channel?.readyState==='open'){tx.phase='verifying';this.send({type:'end',id:tx.id});$('fileStatus').textContent='Waiting for recipient integrity check…';}}
+  catch(e){if(this.tx===tx){this.clearTransfers('File transfer failed: '+e.message);this.channel?.close();}}
  }
  accept(){if(!this.rx||this.rx.phase!=='offered'||!this.ready()||!this.permissions.folder)return;this.rx.phase='receiving';$('fileAccept').hidden=$('fileDecline').hidden=true;$('fileCancel').hidden=false;this.send({type:'accept',id:this.rx.id});$('fileStatus').textContent='Receiving '+this.rx.name+'…';}
  decline(){if(!this.rx||this.rx.phase!=='offered')return;this.send({type:'reject',id:this.rx.id});this.rx=null;$('fileAccept').hidden=$('fileDecline').hidden=true;$('fileStatus').textContent='File declined.';}

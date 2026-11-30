@@ -1,6 +1,6 @@
 import {screenReport,receiveLoss,screenCapacity} from './screen-metrics.mjs?v=1';
 import {RecoveryBudget,DISCONNECT_GRACE} from './browser-recovery.mjs?v=2';
-import {BrowserCollaboration} from './browser-collaboration.mjs?v=5';
+import {BrowserCollaboration} from './browser-collaboration.mjs?v=6';
 import {FriendSignaling,RequestSignaling} from './friends.mjs?v=20261129-browser-only1';
 import {Adaptive} from './adaptive.mjs?v=2';
 import {account} from './account.mjs?v=20261129-standing1';
@@ -25,6 +25,7 @@ let collaboration=null,sessionContact=null,permissionTimer=null,permissionChecki
 async function refreshSessionPermissions(){const c=collaboration,id=sessionContact,g=epoch;if(!c||!id||permissionChecking)return;permissionChecking=true;try{const rows=await account.rpc('confluence_contacts_v3');if(g!==epoch||c!==collaboration)return;const r=rows.find(x=>x.id===id&&x.state==='accepted');if(!r||(role==='host'&&r.screen_access!==true)||(role==='viewer'&&r.can_access!==true)){stop();status('Screen authorization revoked.');return;}c.setPermissions(r);}catch{if(g===epoch&&c===collaboration)c.setPermissions({});}finally{permissionChecking=false;}}
 
 let pc=null, capture=null, timer=null, epoch=0, busy=false, role=null, policy=null, previous=null, applied=null, sampling=false;
+let mediaSample=null;
 let cloud=false,invite=null,pollTimer=null,polling=false;
 let recovery=null,recoveryTimer=null,disconnectTimer=null,recovering=false,viewerHealthTimer=null,viewerHealthBusy=false;
 function clearRecovery(){clearTimeout(recoveryTimer);recoveryTimer=null;recovery=null;recovering=false;}
@@ -40,7 +41,7 @@ function stop(keepRecovery=false){
  const cancellation=cancelled&&account.signedIn?service.cancel(cancelled).catch(()=>false):Promise.resolve(true);
  browserSessionContact=null;sessionContact=null;clearInterval(permissionTimer);permissionTimer=null;clearInterval(timer);timer=null;capture?.getTracks().forEach(t=>t.stop());capture=null;
  const oldCollaboration=collaboration,oldPeer=pc;collaboration=null;pc=null;role=null;oldCollaboration?.close();oldPeer?.close();video.srcObject=null;video.muted=false;window.dispatchEvent(new Event('confluence-media'));incoming.value='';outgoing.value='';
- $('connection').textContent='Disconnected';$('stats').textContent='No metrics yet';previous=null;applied=null;sampling=false;busy=false;controls();status('Disconnected.');return cancellation;
+ $('connection').textContent='Disconnected';$('stats').textContent='No metrics yet';previous=null;applied=null;mediaSample=null;sampling=false;busy=false;controls();status('Disconnected.');return cancellation;
 }
 function controls(){
  $('host').disabled=busy||!!pc;$('viewer').disabled=busy||!!pc;$('answer').disabled=busy||cloud||role!=='host'||pc?.signalingState!=='have-local-offer';
@@ -104,6 +105,14 @@ async function sample(peer,myEpoch){
   if(role==='host'){
    const sender=peer.getSenders().find(s=>s.track?.kind==='video'&&capture?.getVideoTracks().includes(s.track));
    if(sender){const p=policy.update({availableKbps,loss,jitter:jitter*1000,rtt:rtt*1000});await apply(sender,p);target=' · target '+p.kbps+' kbps';}
+  }
+  if(epoch===myEpoch){
+   const now=performance.now(),outbound=[...report.values()].filter(r=>r.type==='outbound-rtp'&&Number.isFinite(r.bytesSent));
+   const byId=new Map(outbound.map(r=>[r.id,r.bytesSent]));
+   let measured=0;if(mediaSample&&now>mediaSample.now)for(const r of outbound){const before=mediaSample.byId.get(r.id);if(Number.isFinite(before)&&r.bytesSent>=before)measured+=(r.bytesSent-before)*8/(now-mediaSample.now);}
+   mediaSample={now,byId};
+   const reserve=role==='host'?Math.max(measured,(policy?.profile.kbps||0)*.8+extraKbps):Math.max(measured,peer.getSenders().filter(s=>s.track?.readyState==='live').reduce((n,s)=>n+(s.track.kind==='video'?800:96),0));
+   collaboration?.updateNetwork({availableKbps:screenCapacity(pair),mediaKbps:reserve,rtt:rtt*1000,loss,jitter:jitter*1000});
   }
   if(epoch===myEpoch)window.dispatchEvent(new CustomEvent('confluence-metrics',{detail:{rtt:rtt*1000,loss,jitter:jitter*1000,availableKbps}}));
   if(epoch===myEpoch)$('stats').textContent=route+' · RTT '+fmt(rtt*1000,' ms')+' · Loss '+fmt(loss,'%')+' · Jitter '+fmt(jitter*1000,' ms')+target;
