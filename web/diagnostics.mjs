@@ -1,7 +1,7 @@
 // Local, explicit opt-in session benchmark. Never collect addresses, identities,
 // SDP, device names, file contents, tokens or credentials.
 export const MAX_DURATION_MS=600000, MAX_SAMPLES=600, MAX_EVENTS=120;
-export const FIELDS=Object.freeze(['rtt','loss','jitter','fps','bufferMs','decodeMs','dropPct','freezes','screenKbps','availableKbps','width','height','playoutTargetMs','fileRateKbps']);
+export const FIELDS=Object.freeze(['rtt','loss','jitter','fps','bufferMs','decodeMs','dropPct','freezes','screenKbps','availableKbps','width','height','playoutTargetMs','fileRateKbps','targetKbps','targetHeight','targetFps']);
 const STATES=new Set(['connected','disconnected','failed','closed','connecting','recovering','requesting','waiting for host','preparing','new']);
 const TYPES=new Set(['host','srflx','prflx','relay']);
 const finite=v=>typeof v==='number'&&Number.isFinite(v)&&v>=0;

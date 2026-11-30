@@ -3,7 +3,7 @@ import {screenReport,receiveLoss,screenCapacity} from './screen-metrics.mjs?v=1'
 import {RecoveryBudget,DISCONNECT_GRACE} from './browser-recovery.mjs?v=2';
 import {BrowserCollaboration} from './browser-collaboration.mjs?v=7';
 import {FriendSignaling,RequestSignaling} from './friends.mjs?v=20261129-browser-only1';
-import {Adaptive} from './adaptive.mjs?v=3';
+import {Adaptive} from './adaptive.mjs?v=4';
 import {account} from './account.mjs?v=20261129-standing1';
 import {Signaling,validId} from './signaling.mjs';
 const signaling=new Signaling(account), friends=new FriendSignaling(account);let activeSignaling=signaling;
@@ -106,20 +106,20 @@ async function sample(peer,myEpoch){
   const extraKbps=role==='host'?peer.getSenders().filter(s=>s.track?.readyState==='live'&&s.track!==track).reduce((n,s)=>n+(s.track.kind==='video'?800:96),0):0;
   const availableKbps=role==='host'?screenCapacity(pair,extraKbps):undefined;
   const fmt=(v,suffix)=>Number.isFinite(v)?v.toFixed(1)+suffix:'—';
-  let target='';
+  let target='',targetKbps,targetHeight,targetFps;
   if(role==='host'){
    const sender=peer.getSenders().find(s=>s.track?.kind==='video'&&capture?.getVideoTracks().includes(s.track));
-   if(sender){const p=policy.update({availableKbps,loss,jitter:jitter*1000,rtt:rtt*1000});await apply(sender,p);target=' · target '+p.kbps+' kbps';}
+   if(sender){const p=policy.update({availableKbps,loss,jitter:jitter*1000,rtt:rtt*1000,screenKbps});await apply(sender,p);targetKbps=p.kbps;targetHeight=p.height;targetFps=p.fps;target=' · target '+p.kbps+' kbps';}
   }
   if(epoch===myEpoch){
    const now=performance.now(),outbound=[...report.values()].filter(r=>r.type==='outbound-rtp'&&Number.isFinite(r.bytesSent));
    const byId=new Map(outbound.map(r=>[r.id,r.bytesSent]));
    let measured=0;if(mediaSample&&now>mediaSample.now)for(const r of outbound){const before=mediaSample.byId.get(r.id);if(Number.isFinite(before)&&r.bytesSent>=before)measured+=(r.bytesSent-before)*8/(now-mediaSample.now);}
    mediaSample={now,byId};
-   const reserve=role==='host'?Math.max(measured,(policy?.profile.kbps||0)*.8+extraKbps):Math.max(measured,peer.getSenders().filter(s=>s.track?.readyState==='live').reduce((n,s)=>n+(s.track.kind==='video'?800:96),0));
+   const reserve=role==='host'?Math.max(measured,(targetKbps||policy?.profile.kbps||0)*.8+extraKbps):Math.max(measured,peer.getSenders().filter(s=>s.track?.readyState==='live').reduce((n,s)=>n+(s.track.kind==='video'?800:96),0));
    collaboration?.updateNetwork({availableKbps:screenCapacity(pair),mediaKbps:reserve,rtt:rtt*1000,loss,jitter:jitter*1000});
   }
-  if(epoch===myEpoch)window.dispatchEvent(new CustomEvent('confluence-metrics',{detail:{rtt:rtt*1000,loss,jitter:jitter*1000,availableKbps,...playback,role,screenKbps,width:stream?.frameWidth,height:stream?.frameHeight,localRoute:localCandidate?.candidateType,remoteRoute:remoteCandidate?.candidateType,playoutTargetMs:role==='viewer'?playout.target:undefined,fileRateKbps:collaboration?.pacer?.rate}}));
+  if(epoch===myEpoch)window.dispatchEvent(new CustomEvent('confluence-metrics',{detail:{rtt:rtt*1000,loss,jitter:jitter*1000,availableKbps,...playback,role,screenKbps,targetKbps,targetHeight,targetFps,width:stream?.frameWidth,height:stream?.frameHeight,localRoute:localCandidate?.candidateType,remoteRoute:remoteCandidate?.candidateType,playoutTargetMs:role==='viewer'?playout.target:undefined,fileRateKbps:collaboration?.pacer?.rate}}));
   if(epoch===myEpoch)$('stats').textContent=route+' · RTT '+fmt(rtt*1000,' ms')+' · Loss '+fmt(loss,'%')+' · Jitter '+fmt(jitter*1000,' ms')+target+playoutText;
  }catch(e){if(epoch===myEpoch)$('stats').textContent='Metrics/adaptation unavailable: '+e.message;}
  finally{if(epoch===myEpoch)sampling=false;}

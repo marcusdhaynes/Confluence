@@ -1,4 +1,4 @@
-import {SessionDiagnostics} from './diagnostics.mjs?v=2';
+import {SessionDiagnostics} from './diagnostics.mjs?v=3';
 const $=id=>document.getElementById(id);
 export function mountDiagnostics(){
  const d=new SessionDiagnostics(),dialog=$('diagnosticsDialog');let tick=null;
