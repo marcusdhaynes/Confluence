@@ -44,6 +44,7 @@ async function setup(who){
 }
 try{
  const host=await setup('host'),viewer=await setup('viewer');
+ await viewer.locator('#dashboardContacts button:has-text("Access")').click();await viewer.waitForFunction(()=>document.querySelector('#status').textContent.includes('has not granted you Access'));assert.equal(created,0);assert.equal(await host.evaluate(()=>window.captureCalls),0);console.log('PASS: unapproved friend cannot initiate connection');
  // Save real standing permissions using the browser UI, once for each friend.
  for(const [p,who] of [[host,'host'],[viewer,'viewer']]){
   await p.locator('#dashboardContacts button:has-text("Permissions")').click();
@@ -100,8 +101,8 @@ try{
  await viewer.waitForFunction(()=>document.querySelector('#connection').textContent==='connected'&&document.querySelector('#video').videoWidth>0,{},{timeout:30000});
  assert.equal(created,recoveredAt+1);assert.equal(await host.evaluate(()=>window.captureCalls),1);
  await host.locator('#sessionCamera').click();await viewer.waitForFunction(()=>!!document.querySelector('#remoteCamera').srcObject&&document.querySelector('#remoteCamera').videoWidth>0);grants.host.camera=false;await viewer.waitForFunction(()=>!document.querySelector('#remoteCamera').srcObject);assert.equal(await host.locator('#sessionCamera').isDisabled(),true);
- granted=false;await host.waitForFunction(()=>document.querySelector('#browserAccessState').textContent.includes('Browser capture is off'),{},{timeout:15000});
- assert.equal(await host.locator('#connection').textContent(),'Disconnected');
+ await host.locator('#dashboardContacts button:has-text("Permissions")').click();await host.locator('#dashContact').selectOption(contact);await host.locator('#dashPerm-screen_access').uncheck();await host.locator('#dashSavePermissions').click();await host.waitForFunction(()=>document.querySelector('#browserAccessState').textContent.includes('Browser capture is off'),{},{timeout:15000});
+ assert.equal(await host.locator('#connection').textContent(),'Disconnected');assert.equal(granted,false);
  await viewer.evaluate(()=>location.hash='settings');await viewer.locator('#diagnosticsOpen[data-ready="true"]').click();await viewer.locator('#diagnosticsStop').click();const [download]=await Promise.all([viewer.waitForEvent('download'),viewer.locator('#diagnosticsExport').click()]);const {readFile}=await import('node:fs/promises');const diagnostic=JSON.parse(await readFile(await download.path(),'utf8'));assert.ok(diagnostic.sampleCount>0);assert.ok(diagnostic.metrics.viewer.fps.n>0);assert.ok(diagnostic.recoveryMs.length>0);assert.equal(diagnostic.schema,'confluence-browser-diagnostics-v1');assert.ok(!JSON.stringify(diagnostic).includes('viewer-access'));console.log('PASS: local diagnostics export',JSON.stringify({samples:diagnostic.sampleCount,recoveries:diagnostic.recoveryMs}));await viewer.locator('#diagnosticsClear').click();assert.equal(await viewer.locator('#diagnosticsExport').isDisabled(),true);await viewer.locator('#diagnosticsClose').click();
  assert.equal(nativeCalls,0);assert.deepEqual(errors,[]);
  console.log('PASS: two one-click browser sessions, real WebRTC video, one host capture, no second prompt, permission revocation stops sharing.');
