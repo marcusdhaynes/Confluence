@@ -12,5 +12,5 @@ export function mountDiagnostics(){
  window.addEventListener('confluence-metrics',e=>{if(d.active){d.sample(e.detail,performance.now());if(dialog.open)render();}});
  const observer=new MutationObserver(()=>d.state($('connection').textContent,performance.now()));observer.observe($('connection'),{childList:true,characterData:true,subtree:true});
  window.addEventListener('confluence-account-signout',()=>{d.reset();render();});window.addEventListener('pagehide',()=>{d.reset();if(tick!==null)clearInterval(tick);});
- render();
+ $('diagnosticsOpen').dataset.ready='true';render();
 }
