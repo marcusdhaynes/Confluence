@@ -1,9 +1,9 @@
-import {ScreenPlayout,playoutMetrics,applyPlayout} from './playout.mjs?v=1';
+import {ScreenPlayout,playoutMetrics,applyPlayout} from './playout.mjs?v=2';
 import {screenReport,receiveLoss,screenCapacity} from './screen-metrics.mjs?v=1';
 import {RecoveryBudget,DISCONNECT_GRACE} from './browser-recovery.mjs?v=2';
 import {BrowserCollaboration} from './browser-collaboration.mjs?v=7';
 import {FriendSignaling,RequestSignaling} from './friends.mjs?v=20261129-browser-only1';
-import {Adaptive} from './adaptive.mjs?v=2';
+import {Adaptive} from './adaptive.mjs?v=3';
 import {account} from './account.mjs?v=20261129-standing1';
 import {Signaling,validId} from './signaling.mjs';
 const signaling=new Signaling(account), friends=new FriendSignaling(account);let activeSignaling=signaling;
@@ -102,7 +102,7 @@ async function sample(peer,myEpoch){
   const priorScreen=previous;previous=stream||null;
   const byteKey=role==='host'?'bytesSent':'bytesReceived',elapsed=stream&&priorScreen&&stream.id===priorScreen.id?stream.timestamp-priorScreen.timestamp:0;
   const screenKbps=elapsed>0&&Number.isFinite(stream[byteKey])&&Number.isFinite(priorScreen[byteKey])&&stream[byteKey]>=priorScreen[byteKey]?8*(stream[byteKey]-priorScreen[byteKey])/elapsed:undefined;
-  let playoutText='';if(role==='viewer'){const target=playout.update({jitterMs:jitter*1000,loss,freezes:playback.freezes,dropPct:playback.dropPct});const supported=applyPlayout(tr?.receiver,target);const metric=(v,s)=>Number.isFinite(v)?v.toFixed(1)+s:'—';playoutText=' · FPS '+metric(playback.fps,'')+' · Buffer '+metric(playback.bufferMs,' ms')+' · Decode '+metric(playback.decodeMs,' ms')+' · Playout '+(supported?target+' ms target':'browser-managed');}
+  let playoutText='';if(role==='viewer'){const target=playout.update({jitterMs:jitter*1000,loss,rttMs:rtt*1000,freezes:playback.freezes,dropPct:playback.dropPct});const supported=applyPlayout(tr?.receiver,target);const metric=(v,s)=>Number.isFinite(v)?v.toFixed(1)+s:'—';playoutText=' · FPS '+metric(playback.fps,'')+' · Buffer '+metric(playback.bufferMs,' ms')+' · Decode '+metric(playback.decodeMs,' ms')+' · Playout '+(supported?target+' ms target':'browser-managed');}
   const extraKbps=role==='host'?peer.getSenders().filter(s=>s.track?.readyState==='live'&&s.track!==track).reduce((n,s)=>n+(s.track.kind==='video'?800:96),0):0;
   const availableKbps=role==='host'?screenCapacity(pair,extraKbps):undefined;
   const fmt=(v,suffix)=>Number.isFinite(v)?v.toFixed(1)+suffix:'—';

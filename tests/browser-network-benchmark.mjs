@@ -12,7 +12,8 @@ const scenarios=[
  {name:'loss',args:['loss','3%']},
  {name:'limited-bandwidth',args:['rate','2mbit']},
  {name:'combined',args:['delay','50ms','15ms','loss','5%','rate','1mbit']},
- {name:'restored',args:[]}
+ {name:'restored',args:[]},
+ {name:'restored-settled',args:[]}
 ];
 function qstats(){const q=JSON.parse(tc('-j','-s','qdisc','show','dev','lo')).find(x=>x.handle==='30:');return {packets:q?.packets??0,drops:q?.drops??0,bytes:q?.bytes??0};}
 export async function runNetworkBenchmark(host,viewer){
@@ -42,7 +43,7 @@ export async function runNetworkBenchmark(host,viewer){
    output.scenarios.push(result);await writeFile('browser-network-benchmark.json',JSON.stringify(output,null,2));
    console.log('NETEM',JSON.stringify({name:s.name,packets,drops,frames:result.framesPresented,samples:summary.sampleCount,presentation,state:end.state,metrics:summary.metrics.viewer}));
    assert.ok(packets>0,'No UDP packets traversed the selected netem qdisc; impairment not verified');
-   if(s.name==='baseline'||s.name==='restored'){assert.equal(end.state,'connected');assert.ok(result.framesPresented>0);assert.ok(summary.sampleCount>=3);assert.ok(presentation.callbackSamples>=3,'No frame presentation callbacks observed');}
+   if(s.name==='baseline'||s.name.startsWith('restored')){assert.equal(end.state,'connected');assert.ok(result.framesPresented>0);assert.ok(summary.sampleCount>=3);assert.ok(presentation.callbackSamples>=3,'No frame presentation callbacks observed');}
   }
   console.log('PASS: measured real UDP impairment scenarios; baseline and restored playback verified');
  }finally{if(installed)try{tc('qdisc','del','dev','lo','root');}catch(e){console.error('netem cleanup failed',e.message);throw e;}await writeFile('browser-network-benchmark.json',JSON.stringify(output,null,2));}

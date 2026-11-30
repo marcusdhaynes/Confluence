@@ -9,12 +9,15 @@ export function playoutMetrics(current,previous){
 }
 export class ScreenPlayout{
  constructor(){this.target=60;this.good=0;}
- update({jitterMs,loss,freezes,dropPct}={}){
-  const bad=(finite(freezes)&&freezes>0)||(finite(loss)&&loss>=3)||(finite(jitterMs)&&jitterMs>=35);
-  const moderate=(finite(jitterMs)&&jitterMs>=15)||(finite(loss)&&loss>=1);
-  if(bad||moderate){this.target=Math.min(160,Math.max(this.target,bad?100:60,finite(jitterMs)?Math.ceil(jitterMs*2/10)*10:0));this.good=0;}
-  else if(finite(jitterMs)&&jitterMs<12&&finite(loss)&&loss<.5&&finite(freezes)&&freezes===0&&(!finite(dropPct)||dropPct<2)){if(++this.good>=5){this.target=Math.max(20,this.target-10);this.good=0;}}
-  else this.good=0;
+ update({jitterMs,loss,freezes,dropPct,rttMs}={}){
+  const complete=[jitterMs,loss,freezes].every(finite);
+  const severe=(finite(freezes)&&freezes>0)||(finite(loss)&&loss>=3)||(finite(jitterMs)&&jitterMs>=80);
+  const demand=Math.min(160,Math.max(severe?100:20,finite(jitterMs)?Math.ceil(jitterMs*2/10)*10:20,finite(loss)&&loss>=1?60:20));
+  if(demand>this.target){this.target=demand;this.good=0;}
+  else if(complete&&loss<.5&&freezes===0&&(!finite(dropPct)||dropPct<2)&&(!finite(rttMs)||rttMs<150)&&demand<this.target){
+   // Even with residual moderate jitter, shed obsolete buffer progressively.
+   if(++this.good>=3){this.target=Math.max(demand,this.target-20);this.good=0;}
+  }else this.good=0;
   return this.target;
  }
 }
