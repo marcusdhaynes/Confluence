@@ -200,3 +200,15 @@ footer{padding:3px;font-size:clamp(9px,.85vw,11px)}
  main>#workspace[data-view=session]{height:auto;min-height:290px}
  #workspace[data-view=session] .session-viewport{min-height:120px}
 }
+
+/* One bottom status line. Keep the remote session space, not a second footer. */
+main{padding-bottom:0}
+main>.bottom-strip{display:flex;align-items:center;gap:clamp(4px,.7vw,10px);height:18px;min-height:18px;margin:0;padding:0 2px;font-size:10px;line-height:1.2;text-align:left;white-space:nowrap;min-width:0;overflow:hidden}
+.bottom-strip #status,.bottom-strip #accountStatus,.bottom-strip .bottom-brand{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:0;padding:0;font-size:inherit;line-height:inherit}
+.bottom-strip #status{flex:1 1 38%}
+.bottom-strip #accountStatus{flex:0 1 22%}
+.bottom-strip .bottom-brand{flex:0 1 auto;color:var(--muted)}
+.bottom-strip #manualPairing{flex:none;min-height:0;height:18px;line-height:1.2;padding:0 2px;margin:0;font-size:inherit;border-radius:3px}
+main:not(:has(>#workspace:not([hidden])))>.bottom-strip #status,main:not(:has(>#workspace:not([hidden])))>.bottom-strip #manualPairing{display:none}
+main:not(:has(>#workspace:not([hidden])))>.bottom-strip #accountStatus{flex:1 1 auto}
+@media(max-width:600px){main>.bottom-strip{font-size:9px;gap:4px}.bottom-strip #accountStatus{flex-basis:16%}.bottom-strip .bottom-brand{flex:0 1 25%}}

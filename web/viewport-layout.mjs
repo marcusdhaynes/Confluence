@@ -21,7 +21,7 @@ function paginate(id){
 function fitPage(){
  const main=document.querySelector('main'),page=main.querySelector('.page:not([hidden])');if(!page)return;
  const c=getComputedStyle(main),width=Math.floor(main.clientWidth-(parseFloat(c.paddingLeft)||0)-(parseFloat(c.paddingRight)||0));
- const available=Math.max(1,Math.floor(document.documentElement.clientHeight-main.getBoundingClientRect().top-(parseFloat(c.paddingTop)||0)-(parseFloat(c.paddingBottom)||0)-outer($('accountStatus'))-outer(main.querySelector('footer'))-12));
+ const available=Math.max(1,Math.floor(document.documentElement.clientHeight-main.getBoundingClientRect().top-(parseFloat(c.paddingTop)||0)-(parseFloat(c.paddingBottom)||0)-outer(main.querySelector('footer'))));
  if(width<=0)return;
  set(page,'--workspace-height',available+'px');
  // A compact session uses the actual remaining height, not a scaled screenshot.
@@ -59,7 +59,7 @@ export function startViewportLayout(){
  bar.addEventListener('click',e=>{const b=e.target.closest('button[data-view]');if(b)view(b.dataset.view);});
  function route(){const hash=location.hash.slice(1);view(hash==='permissions'?'permissions':hash==='sessions'?'devices':'session');window.scrollTo(0,0);schedule();}
  window.addEventListener('hashchange',route);window.addEventListener('resize',schedule,{passive:true});window.visualViewport?.addEventListener('resize',schedule,{passive:true});
- const observer=new ResizeObserver(schedule);for(const el of document.querySelectorAll('main,.page,.topbar,.sidebar,#connectionDialog,#accountStatus,main>footer'))observer.observe(el);
+ const observer=new ResizeObserver(schedule);for(const el of document.querySelectorAll('main,.page,.topbar,.sidebar,#connectionDialog,main>footer'))observer.observe(el);
  const mutations=new MutationObserver(schedule);mutations.observe(document.querySelector('main'),{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['hidden','open','data-mode']});
  document.fonts?.ready.then(schedule);route();schedule();
 }

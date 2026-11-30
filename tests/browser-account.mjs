@@ -87,6 +87,9 @@ try{
   await page.setViewportSize({width,height});await page.evaluate(()=>location.hash='workspace');
   await page.locator('#workspaceViews button[data-view="session"]').click();
   await page.waitForFunction(()=>{const p=document.getElementById('workspace'),r=p.getBoundingClientRect(),m=p.closest('main'),v=document.getElementById('sessionViewport').getBoundingClientRect();return getComputedStyle(p).zoom==='1'&&r.width>=m.clientWidth-parseFloat(getComputedStyle(m).paddingLeft)-parseFloat(getComputedStyle(m).paddingRight)-2&&v.height>=85&&r.bottom<=innerHeight&&document.documentElement.scrollWidth<=innerWidth+1;},{},{timeout:6000});
+  const strip=await page.locator('main>.bottom-strip').evaluate(el=>{const r=el.getBoundingClientRect();return {height:r.height,bottom:r.bottom,children:[...el.children].map(c=>({top:c.getBoundingClientRect().top,bottom:c.getBoundingClientRect().bottom}))};});
+  assert.ok(strip.height<=19,'single compact footer');assert.ok(strip.bottom<=height+1,'footer fits viewport');assert.ok(strip.children.every(c=>c.top>=strip.bottom-strip.height-1&&c.bottom<=strip.bottom+1),'all footer items share one line');
+  assert.equal(await page.locator('#manualPairing').isVisible(),true);
   await page.screenshot({path:'screenshots/fluid-'+width+'x'+height+'.png',fullPage:false});
  }
  // Simulate a large list as rendered DOM, and verify every entry stays reachable through pagination.
