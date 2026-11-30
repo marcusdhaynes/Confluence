@@ -8,12 +8,12 @@ try{
 }catch{source='recovery';panel=await import('./somniel-login-recovery.mjs?v=20261129-somniel5');}
 const root=document.getElementById('somnielLoginMount');
 panel.mountSomnielLogin(root,{appName:'your Confluence workspace'});root.dataset.source=source;
-await import('./app.mjs?v=20261129-minternethost1');
+await import('./app.mjs?v=20261130-fluid1');
 await import('./social-ui.mjs?v=20261129-privileges1');
 await import('./dashboard.mjs?v=20261129-privileges1');
 await import('./account-ui.mjs?v=20261129-standing1');
 
 
-const {startViewportLayout}=await import('./viewport-layout.mjs?v=20261129-fit4');startViewportLayout();
+const {startViewportLayout}=await import('./viewport-layout.mjs?v=20261130-fluid1');startViewportLayout();
 
 const {mountDiagnostics}=await import('./diagnostics-ui.mjs?v=4');mountDiagnostics();

@@ -82,6 +82,13 @@ try{
   for(const route of ['workspace','people','devices','permissions','sessions','settings','account']){await page.evaluate(route=>location.hash=route,route);await page.waitForFunction(route=>document.querySelector('nav a[aria-current=page]')?.hash==='#'+route,route);await fitVisible();}
   if(size.width<851){await page.evaluate(()=>location.hash='workspace');await page.locator('#workspaceViews').waitFor({state:'visible'});for(const view of ['session','people','permissions','devices','profile']){await page.locator('#workspaceViews button[data-view="'+view+'"]').click();await fitVisible();}}
  }
+ // Compact workspace must fill its allotted width without shrinking its controls.
+ for(const [width,height] of [[957,511],[1100,620],[768,432],[1366,768],[390,844]]){
+  await page.setViewportSize({width,height});await page.evaluate(()=>location.hash='workspace');
+  await page.locator('#workspaceViews button[data-view="session"]').click();
+  await page.waitForFunction(()=>{const p=document.getElementById('workspace'),r=p.getBoundingClientRect(),m=p.closest('main'),v=document.getElementById('sessionViewport').getBoundingClientRect();return getComputedStyle(p).zoom==='1'&&r.width>=m.clientWidth-parseFloat(getComputedStyle(m).paddingLeft)-parseFloat(getComputedStyle(m).paddingRight)-2&&v.height>=85&&r.bottom<=innerHeight&&document.documentElement.scrollWidth<=innerWidth+1;},{},{timeout:6000});
+  await page.screenshot({path:'screenshots/fluid-'+width+'x'+height+'.png',fullPage:false});
+ }
  // Simulate a large list as rendered DOM, and verify every entry stays reachable through pagination.
  await page.setViewportSize({width:1366,height:768});await page.evaluate(()=>{location.hash='devices';const list=document.getElementById('deviceList');list.replaceChildren(...Array.from({length:25},(_,i)=>{const row=document.createElement('li');row.textContent='Device '+(i+1);return row;}));});
  await page.waitForFunction(()=>document.querySelector('#deviceList+.viewport-pager')?.textContent.includes('1 / 7'));

@@ -2,6 +2,7 @@
 const $=id=>document.getElementById(id);
 const narrow=()=>innerWidth<=850;
 const short=()=>innerHeight<650;
+const compactWorkspace=()=>matchMedia('(max-width:1100px), (max-height:820px)').matches;
 const state=new Map();
 const lists={dashboardContacts:[3,2],dashboardDevices:[2,1],dashboardSessions:[3,2],contactsList:[3,1],deviceList:[4,2],searchResult:[2,1]};
 let pending=0;
@@ -22,6 +23,12 @@ function fitPage(){
  const c=getComputedStyle(main),width=Math.floor(main.clientWidth-(parseFloat(c.paddingLeft)||0)-(parseFloat(c.paddingRight)||0));
  const available=Math.max(1,Math.floor(document.documentElement.clientHeight-main.getBoundingClientRect().top-(parseFloat(c.paddingTop)||0)-(parseFloat(c.paddingBottom)||0)-outer($('accountStatus'))-outer(main.querySelector('footer'))-12));
  if(width<=0)return;
+ set(page,'--workspace-height',available+'px');
+ // A compact session uses the actual remaining height, not a scaled screenshot.
+ // Preserve normal browser zoom and keep the video area flexible.
+ if(page.id==='workspace'&&compactWorkspace()&&page.dataset.view==='session'){
+  set(page,'--viewport-page-width','100%');set(page,'--viewport-page-scale','1');return;
+ }
  // Fit the embedded login independently of the outer account page. Keep the
  // right edge anchored at the workspace padding even when the panel is scaled.
  const guest=$('authGuest'),mount=$('somnielLoginMount');
