@@ -33,10 +33,10 @@ async function setup(who){
   else if(action==='confluence_save_screen_access'){assert.equal(who,'host');assert.equal(body.p_id,contact);granted=body.p_enabled;data=true;}
   else if(action==='confluence_browser_request_create'){assert.equal(granted,true);assert.equal(who,'viewer');assert.equal(body.p_contact,contact);created++;request='22345678-1234-1234-1234-'+String(created).padStart(12,'0');row={offer:null,answer:null};data=request;}
   else if(action==='confluence_browser_request_list')data=row&&!row.answer?[{id:request,contact_id:contact,incoming:who==='host',requester_name:'Viewer',has_offer:!!row.offer}]:[];
-  else if(action==='confluence_screen_request_read')data=row?[row]:[];
-  else if(action==='confluence_browser_request_offer'){assert.equal(who,'host');if(row&&!row.offer){row.offer=body.p_offer;data=true;}else data=false;}
-  else if(action==='confluence_screen_request_answer'){assert.equal(who,'viewer');if(row?.offer&&!row.answer){row.answer=body.p_answer;data=true;}else data=false;}
-  else if(action==='confluence_screen_request_cancel'){row=null;data=true;}
+  else if(action==='confluence_screen_request_read')data=row&&body.p_id===request?[row]:[];
+  else if(action==='confluence_browser_request_offer'){assert.equal(who,'host');if(row&&body.p_id===request&&!row.offer){row.offer=body.p_offer;data=true;}else data=false;}
+  else if(action==='confluence_screen_request_answer'){assert.equal(who,'viewer');if(row?.offer&&body.p_id===request&&!row.answer){row.answer=body.p_answer;data=true;}else data=false;}
+  else if(action==='confluence_screen_request_cancel'){data=!!row&&body.p_id===request;if(data)row=null;}
   await route.fulfill({status:200,headers,contentType:'application/json',body:JSON.stringify(data)});
  });
  const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));
