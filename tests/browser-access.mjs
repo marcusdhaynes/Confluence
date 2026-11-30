@@ -53,10 +53,10 @@ try{
   await p.waitForFunction(()=>document.querySelector('#status').textContent.includes('Permissions saved until revoked'));
  }
  assert.equal(granted,true);assert.deepEqual(grants.host,{mic:true,camera:true,folder:true});assert.deepEqual(grants.viewer,{mic:true,camera:true,folder:false});
- await host.evaluate(()=>location.hash='settings');await host.locator('#browserAccessContact option').nth(1).waitFor({state:'attached',timeout:15000});
- await host.locator('#browserAccessContact').selectOption(contact);
- await host.locator('#browserAccessEnable').click();
  await host.waitForFunction(()=>document.querySelector('#browserAccessState').textContent.includes('Ready for one-click'));
+ assert.equal(await host.evaluate(()=>window.captureCalls),1,'saving host privilege starts capture directly without Settings');
+ assert.equal(await host.locator('#browserAccessContact').count(),0);
+ console.log('PASS: host privilege save alone brings capture online');
  await viewer.evaluate(()=>location.hash='settings');await viewer.locator('#diagnosticsOpen[data-ready="true"]').click();await viewer.locator('#diagnosticsStart').click();await viewer.locator('#diagnosticsClose').click();
  await viewer.evaluate(()=>location.hash='workspace');await viewer.locator('#dashboardContacts button:has-text("Access")').click();
  await viewer.waitForFunction(()=>document.querySelector('#connection').textContent==='connected'&&document.querySelector('#video').videoWidth>0,{},{timeout:30000}).catch(async e=>{console.log('viewer state',await viewer.locator('#connection').textContent(),await viewer.locator('#status').textContent(),'host state',await host.locator('#connection').textContent(),await host.locator('#status').textContent(),'signaling',!!row?.offer,!!row?.answer);throw e;});
