@@ -220,6 +220,9 @@ async function connectionLost(id){
   const [row,contacts]=await Promise.all([requests.read(code),account.rpc('confluence_contacts_v3')]);
   if(id!==epoch||recovery!==target)return;
   if(!row||!contacts.some(r=>r.id===target.contactId&&r.state==='accepted'&&r.can_access===true)){stop();status('Host ended the session or permission was revoked. No automatic reconnect.');return;}
+  // ICE may recover while the authorization checks are in flight. Keep the
+  // current authorized peer instead of tearing down a healthy connection.
+  if(pc?.connectionState==='connected'){recovering=false;connectionState('connected');status('Network recovered. Existing authorized connection retained.');return;}
   const cancellation=stop(true);const retryEpoch=epoch;busy=true;controls();connectionState('Recovering');status('Closing the interrupted browser session…');const cancelled=await cancellation;if(recovery!==target||!account.signedIn||epoch!==retryEpoch)return;if(cancelled===false){stop();status('Recovery stopped: old session cancellation could not be confirmed. Press Access when online.');return;}
   busy=true;controls();connectionState('Recovering');status('Automatically reconnecting to '+target.name+' in '+Math.ceil(delay/1000)+'s…');
   recoveryTimer=setTimeout(()=>{recoveryTimer=null;if(recovery!==target||!account.signedIn||epoch!==retryEpoch)return;busy=false;recovering=false;void run(async g=>{const contacts=await account.rpc('confluence_contacts_v3');if(g!==epoch||recovery!==target)return;if(!contacts.some(r=>r.id===target.contactId&&r.state==='accepted'&&r.can_access===true))throw Error('Authorization revoked.');await accessFriend(g,target.contactId,target.name);});},delay);
