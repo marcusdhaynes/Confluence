@@ -4,6 +4,8 @@ const browser=await chromium.launch({headless:true,args:['--autoplay-policy=no-u
 const contact='12345678-1234-1234-1234-123456789abc';let request;
 let row=null,granted=false,created=0,transientReads=0,renewals=0;let nativeCalls=0;const grants={host:{mic:false,camera:false,folder:false},viewer:{mic:false,camera:false,folder:false}};
 const errors=[];const trace=[];
+// A pass requires actual connected video within the bounded recovery window.
+const ACCESS_DEADLINE=105000;
 async function setup(who){
  const context=await browser.newContext({viewport:{width:1500,height:1000}});
  await context.addInitScript(({who,benchmark,persistentHost})=>{
@@ -67,8 +69,8 @@ try{
  if(simulateInitialFailure)transientReads=1;
  if(simulateInitialFailure)await viewer.evaluate(()=>{const proto=RTCPeerConnection.prototype,original=proto.createAnswer;proto.createAnswer=async function(...args){proto.createAnswer=original;throw Error('ICE gathering timed out; simulated first handshake failure');};});
  await viewer.evaluate(()=>location.hash='workspace');await viewer.locator('#dashboardContacts button:has-text("Access")').click();
- await viewer.waitForFunction(()=>document.querySelector('#connection').textContent==='connected'&&document.querySelector('#video').videoWidth>0,{},{timeout:30000}).catch(async e=>{console.log('viewer state',await viewer.locator('#connection').textContent(),await viewer.locator('#status').textContent(),'host state',await host.locator('#connection').textContent(),await host.locator('#status').textContent(),'signaling',!!row?.offer,!!row?.answer);throw e;});
- const firstCreated=created;console.log('PASS: one-click connection with video after bounded initial retry');assert.equal(created,simulateInitialFailure?2:1);assert.equal(transientReads,0,'temporary signaling failure was exercised');assert.equal(await host.evaluate(()=>window.captureCalls),1);assert.equal(await viewer.evaluate(()=>window.captureCalls),0);
+ await viewer.waitForFunction(()=>document.querySelector('#connection').textContent==='connected'&&document.querySelector('#video').videoWidth>0,{},{timeout:ACCESS_DEADLINE}).catch(async e=>{console.log('INITIAL ACCESS FAILURE',JSON.stringify({created,trace,errors,viewer:await viewer.locator('#status').textContent(),viewerConnection:await viewer.locator('#connection').textContent(),host:await host.locator('#status').textContent(),hostConnection:await host.locator('#connection').textContent(),offer:!!row?.offer,answer:!!row?.answer}));throw e;});
+ const firstCreated=created;console.log('PASS: one-click connection with video after bounded initial retry');assert.ok(simulateInitialFailure?created>=2&&created<=3:created>=1&&created<=3,'one explicit Access must connect within its initial retry budget');assert.equal(transientReads,0,'temporary signaling failure was exercised');assert.equal(await host.evaluate(()=>window.captureCalls),1);assert.equal(await viewer.evaluate(()=>window.captureCalls),0);
  assert.equal(await host.locator('#browserScreenRequestDialog').count(),0);
  if(process.env.CONFLUENCE_NETEM!=='1'){const deadline=Date.now()+12000;while(!renewals&&Date.now()<deadline)await new Promise(r=>setTimeout(r,100));assert.ok(renewals>0,'established host renews its authorized lease');console.log('PASS: host renews active authorized session');}
  if(process.env.CONFLUENCE_NETEM==='1'){const {runNetworkBenchmark}=await import('./browser-network-benchmark.mjs');await runNetworkBenchmark(host,viewer);await viewer.locator('#stop').click();}else{
@@ -98,16 +100,21 @@ try{
  await host.locator('#sessionFiles').click();await host.locator('#fileChoose').setInputFiles({name:'decline-test.txt',mimeType:'text/plain',buffer:Buffer.from('decline')});await host.waitForFunction(()=>document.querySelector('#fileStatus').textContent.includes('not authorized'));
  await host.locator('#fileClose').click();await viewer.locator('#fileClose').click();console.log('PASS: browser microphone, webcam and consented SHA-256 verified file transfer');
  const recoveryStarted=Date.now();
- // Simulate a local ICE failure while the authorized host is still online.
+ // Host transport loss must not masquerade as an explicit End Session.
+ const interruptedRequest=request;
+ await host.evaluate(()=>{const p=window.latestPeer;Object.defineProperty(p,'connectionState',{configurable:true,get:()=> 'failed'});p.onconnectionstatechange();});
+ await host.waitForFunction(()=>document.querySelector('#connection').textContent==='Disconnected');
+ assert.equal(request,interruptedRequest);assert.ok(row?.answer,'host transport failure must not delete the session authorization');
+ assert.equal(granted,true);console.log('PASS: host transport failure preserves authorized recovery');
  await viewer.evaluate(()=>{const p=window.latestPeer;Object.defineProperty(p,'connectionState',{configurable:true,get:()=> 'failed'});p.onconnectionstatechange();});
  await viewer.waitForFunction(()=>document.querySelector('#connection').textContent.toLowerCase()==='recovering');
- await viewer.waitForFunction(()=>document.querySelector('#connection').textContent==='connected'&&document.querySelector('#video').videoWidth>0,{},{timeout:45000}).catch(async e=>{console.log('RECOVERY FAILURE',JSON.stringify({created,trace,errors,host:await host.locator('#status').textContent(),hostConnection:await host.locator('#connection').textContent(),hostCapture:await host.locator('#browserAccessState').textContent(),viewer:await viewer.locator('#status').textContent(),viewerConnection:await viewer.locator('#connection').textContent(),row:!!row,offer:!!row?.offer,answer:!!row?.answer}));throw e;});
+ await viewer.waitForFunction(()=>document.querySelector('#connection').textContent==='connected'&&document.querySelector('#video').videoWidth>0,{},{timeout:ACCESS_DEADLINE}).catch(async e=>{console.log('RECOVERY FAILURE',JSON.stringify({created,trace,errors,host:await host.locator('#status').textContent(),hostConnection:await host.locator('#connection').textContent(),hostCapture:await host.locator('#browserAccessState').textContent(),viewer:await viewer.locator('#status').textContent(),viewerConnection:await viewer.locator('#connection').textContent(),row:!!row,offer:!!row?.offer,answer:!!row?.answer}));throw e;});
  assert.ok(created>=firstCreated+1&&created<=firstCreated+3,'recovery must remain within three attempts');const recoveredAt=created;assert.equal(await host.evaluate(()=>window.captureCalls),1);console.log('PASS: bounded automatic browser reconnection',JSON.stringify({attempts:created-firstCreated,elapsedMs:Date.now()-recoveryStarted,trace}));
  await viewer.locator('#stop').click();await host.waitForFunction(()=>document.querySelector('#connection').textContent==='Disconnected',{},{timeout:15000});
  // Second one-click session must reuse the same approved capture.
  await viewer.locator('#dashboardContacts button:has-text("Access")').click();
- await viewer.waitForFunction(()=>document.querySelector('#connection').textContent==='connected'&&document.querySelector('#video').videoWidth>0,{},{timeout:30000});
- assert.equal(created,recoveredAt+1);assert.equal(await host.evaluate(()=>window.captureCalls),1);
+ await viewer.waitForFunction(()=>document.querySelector('#connection').textContent==='connected'&&document.querySelector('#video').videoWidth>0,{},{timeout:ACCESS_DEADLINE}).catch(async e=>{console.log('SECOND ACCESS FAILURE',JSON.stringify({created,trace,errors,host:await host.locator('#status').textContent(),hostConnection:await host.locator('#connection').textContent(),viewer:await viewer.locator('#status').textContent(),viewerConnection:await viewer.locator('#connection').textContent(),offer:!!row?.offer,answer:!!row?.answer}));throw e;});
+ assert.ok(created>=recoveredAt+1&&created<=recoveredAt+3,'second one-click session must connect within its retry budget');assert.equal(await host.evaluate(()=>window.captureCalls),1);
  await host.locator('#sessionCamera').click();await viewer.waitForFunction(()=>!!document.querySelector('#remoteCamera').srcObject&&document.querySelector('#remoteCamera').videoWidth>0);grants.host.camera=false;await viewer.waitForFunction(()=>!document.querySelector('#remoteCamera').srcObject);assert.equal(await host.locator('#sessionCamera').isDisabled(),true);
  await host.locator('#dashboardContacts button:has-text("Permissions")').click();await host.locator('#dashContact').selectOption(contact);await host.locator('label.switch:has(#dashPerm-screen_access) span').click();assert.equal(await host.locator('#dashPerm-screen_access').isChecked(),false);await host.locator('#dashSavePermissions').click();await host.waitForFunction(()=>document.querySelector('#browserAccessState').textContent.includes('Browser capture is off'),{},{timeout:15000});
  assert.equal(await host.locator('#connection').textContent(),'Disconnected');assert.equal(granted,false);

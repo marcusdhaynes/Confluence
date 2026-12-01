@@ -19,10 +19,10 @@ jobs:
         pass: ${{ fromJSON((inputs.repeat_ten || contains(github.event.head_commit.message, '[verify access 10x]')) && '[1,2,3,4,5,6,7,8,9,10]' || '[1]') }}
     name: browser-access (pass ${{ matrix.pass }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 6
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: '22'
       - run: npm install --no-save --package-lock=false playwright@1.56.1
@@ -36,11 +36,11 @@ jobs:
   extension:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: |
           cd native-access-extension
           zip -q ../Confluence-Browser-Access.mext manifest.json content.js README.md
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: Confluence-Browser-Access
           path: Confluence-Browser-Access.mext

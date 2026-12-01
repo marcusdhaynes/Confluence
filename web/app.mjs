@@ -53,6 +53,9 @@ let pc=null, capture=null, timer=null, epoch=0, busy=false, role=null, policy=nu
 let mediaSample=null,playout=new ScreenPlayout();
 let cloud=false,invite=null,pollTimer=null,polling=false;
 let recovery=null,recoveryTimer=null,disconnectTimer=null,recovering=false,viewerHealthTimer=null,viewerHealthBusy=false;
+let viewerFrameSeen=false,viewerFrameDeadline=0;
+const viewerHasFrame=()=>!!video.srcObject&&video.readyState>=2&&video.videoWidth>0;
+const FIRST_FRAME_TIMEOUT=18000;
 function clearRecovery(){clearTimeout(recoveryTimer);recoveryTimer=null;recovery=null;recovering=false;}
 
 const ICE_KEY='confluence.iceServers.v1';
@@ -60,10 +63,11 @@ function currentIceServers(){try{const raw=sessionStorage.getItem(ICE_KEY);retur
 function loadIceSettings(){try{$('iceConfig').value=JSON.stringify(currentIceServers(),null,2);}catch{$('iceConfig').value=JSON.stringify(DEFAULT_ICE_SERVERS,null,2);}}
 const status=m=>{$('status').textContent=m;$('accessProgress').textContent=m;};
 function connectionState(s){$('connection').textContent=s;}
-function stop(keepRecovery=false){
- if(keepRecovery!==true)clearRecovery();clearTimeout(disconnectTimer);disconnectTimer=null;clearInterval(viewerHealthTimer);viewerHealthTimer=null;viewerHealthBusy=false;
+function stop(keepRecovery=false,{preserveRequest=false}={}){
+ if(keepRecovery!==true)clearRecovery();clearTimeout(disconnectTimer);disconnectTimer=null;clearInterval(viewerHealthTimer);viewerHealthTimer=null;viewerHealthBusy=false;viewerFrameSeen=false;viewerFrameDeadline=0;
  const cancelled=invite, service=activeSignaling;invite=null;epoch++;if(cancelled)promptedRequests.delete(cancelled);cloud=false;clearInterval(pollTimer);pollTimer=null;polling=false;
- const cancellation=cancelled&&account.signedIn?service.cancel(cancelled).catch(()=>false):Promise.resolve(true);
+ // Only an involuntary host transport failure leaves the row readable for reauthorization.
+ const cancellation=cancelled&&account.signedIn&&!preserveRequest?service.cancel(cancelled).catch(()=>false):Promise.resolve(true);
  browserSessionContact=null;sessionContact=null;clearInterval(permissionTimer);permissionTimer=null;clearInterval(timer);timer=null;capture?.getTracks().forEach(t=>t.stop());capture=null;
  const oldCollaboration=collaboration,oldPeer=pc;collaboration=null;pc=null;role=null;oldCollaboration?.close();oldPeer?.close();video.srcObject=null;video.muted=false;window.dispatchEvent(new Event('confluence-media'));incoming.value='';outgoing.value='';
  $('connection').textContent='Disconnected';$('stats').textContent='No metrics yet';previous=null;applied=null;mediaSample=null;playout=new ScreenPlayout();sampling=false;busy=false;controls();status('Disconnected.');return cancellation;
@@ -77,7 +81,7 @@ function controls(){
 function makePeer(myEpoch){
  const peer=new RTCPeerConnection({iceServers:currentIceServers(),iceCandidatePoolSize:4,bundlePolicy:'max-bundle'});
  peer.onconnectionstatechange=()=>{if(epoch!==myEpoch)return;collaboration?.render();const state=peer.connectionState;connectionState(state);
- if(state==='connected'){clearTimeout(disconnectTimer);disconnectTimer=null;if(recovery&&role==='viewer'){recovery.budget.connected(Date.now());status('Browser connection established.');}}
+ if(state==='connected'){clearTimeout(disconnectTimer);disconnectTimer=null;if(recovery&&role==='viewer'){if(!viewerFrameSeen)viewerFrameDeadline=Date.now()+FIRST_FRAME_TIMEOUT;status('Network connected. Waiting for screen video…');}}
  if(state==='disconnected'&&!disconnectTimer){status('Network interrupted. Waiting for recovery…');disconnectTimer=setTimeout(()=>{disconnectTimer=null;if(epoch===myEpoch&&peer.connectionState==='disconnected')void connectionLost(myEpoch);},DISCONNECT_GRACE);}
  if(state==='failed')void connectionLost(myEpoch);
  if(state==='closed'&&browserSessionContact)stop();
@@ -148,7 +152,7 @@ async function sample(peer,myEpoch){
  }catch(e){if(epoch===myEpoch)$('stats').textContent='Metrics/adaptation unavailable: '+e.message;}
  finally{if(epoch===myEpoch)sampling=false;}
 }
-async function run(fn){if(busy){status('A connection is already in progress. Press End Session to cancel.');return;}busy=true;controls();const id=epoch;try{await fn(id);}catch(e){if(id===epoch){stop();status(e.message);}}finally{if(id===epoch){busy=false;controls();}}}
+async function run(fn){if(busy){status('A connection is already in progress. Press End Session to cancel.');return;}busy=true;controls();const id=epoch;try{await fn(id);}catch(e){if(id===epoch){const retryHost=role==='host'&&!!browserSessionContact&&activeSignaling===requestService&&/ICE gathering timed out/i.test(e.message);stop(false,{preserveRequest:retryHost});status(retryHost?'Host network setup interrupted; retrying authorized requests.':e.message);}}finally{if(id===epoch){busy=false;controls();}}}
 async function startHost(id,useCloud=false,prepared=null){const service=activeSignaling, recipient=$('shareRecipient').value;
  if(!prepared&&!navigator.mediaDevices?.getDisplayMedia)throw Error('Screen capture requires HTTPS or localhost and a supported browser.');
  const stream=prepared||await navigator.mediaDevices.getDisplayMedia({video:{frameRate:{ideal:60}},audio:true});
@@ -230,10 +234,17 @@ $('sessionMic').onclick=()=>void collaboration?.toggle('mic');$('sessionCamera')
 // grants new privileges and never reopens a deliberately ended session.
 async function checkViewerSession(id,code){
  if(id!==epoch||viewerHealthBusy||recovering||!pc||pc.connectionState!=='connected')return;
+ if(!viewerFrameSeen){
+  if(viewerHasFrame()){viewerFrameSeen=true;recovery?.budget.connected(Date.now());status('Browser connection established.');}
+  else if(viewerFrameDeadline&&Date.now()>=viewerFrameDeadline){await connectionLost(id,{missingFrame:true});return;}
+ }
  viewerHealthBusy=true;try{const row=await requests.read(code);if(id===epoch&&!recovering&&!row){stop();status('Host ended the session or authorization expired.');}}catch{/* media recovery is handled separately */}finally{if(id===epoch)viewerHealthBusy=false;}
 }
-async function connectionLost(id){
+async function connectionLost(id,{missingFrame=false}={}){
  if(id!==epoch||recovering)return;
+ if(role==='host'&&browserSessionContact&&invite&&activeSignaling===requestService){
+  stop(false,{preserveRequest:true});status('Transport interrupted. Browser host ready for an authorized retry.');void pollRequests();return;
+ }
  if((role!==null&&role!=='viewer')||!recovery||!invite||activeSignaling!==requestService){stop();status('Connection failed. Browser host is ready if capture remains active.');return;}
  const target=recovery,code=invite;const delay=target.budget.next(Date.now());
  if(delay===null){stop();status('Could not reach the host after automatic retries. Saved Access remains active; press Access to try again.');return;}
@@ -244,7 +255,7 @@ async function connectionLost(id){
   if(!row||!contacts.some(r=>r.id===target.contactId&&r.state==='accepted'&&r.can_access===true)){stop();status('Host ended the session or permission was revoked. No automatic reconnect.');return;}
   // ICE may recover while the authorization checks are in flight. Keep the
   // current authorized peer instead of tearing down a healthy connection.
-  if(pc?.connectionState==='connected'){recovering=false;connectionState('connected');status('Network recovered. Existing authorized connection retained.');return;}
+  if(pc?.connectionState==='connected'&&(!missingFrame||viewerHasFrame())){recovering=false;connectionState('connected');status('Network recovered. Existing authorized connection retained.');return;}
   const cancellation=stop(true);const retryEpoch=epoch;busy=true;controls();connectionState('Recovering');status('Closing the interrupted browser session…');const cancelled=await cancellation;if(recovery!==target||!account.signedIn||epoch!==retryEpoch)return;if(cancelled===false){stop();status('Recovery stopped: old session cancellation could not be confirmed. Press Access when online.');return;}
   busy=true;controls();connectionState('Recovering');status('Automatically reconnecting to '+target.name+' in '+Math.ceil(delay/1000)+'s…');
   recoveryTimer=setTimeout(()=>{recoveryTimer=null;if(recovery!==target||!account.signedIn||epoch!==retryEpoch)return;busy=false;recovering=false;void run(async g=>{const contacts=await retrySignalingRead(()=>account.rpc('confluence_contacts_v3'),{active:()=>g===epoch&&recovery===target&&account.signedIn});if(g!==epoch||recovery!==target)return;if(!contacts.some(r=>r.id===target.contactId&&r.state==='accepted'&&r.can_access===true))throw Error('Authorization revoked.');await accessFriend(g,target.contactId,target.name);});},delay);
