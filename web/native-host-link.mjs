@@ -7,14 +7,15 @@ async function storage(value){
  const db=await new Promise((resolve,reject)=>{const r=indexedDB.open(DB,1);r.onupgradeneeded=()=>r.result.createObjectStore('records');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
  try{return await new Promise((resolve,reject)=>{const tx=db.transaction('records',value===undefined?'readonly':'readwrite'),s=tx.objectStore('records'),r=value===undefined?s.get(KEY):value===null?s.delete(KEY):s.put(value,KEY);let result;r.onsuccess=()=>result=r.result;tx.oncomplete=()=>resolve(result);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);});}finally{db.close();}
 }
-export async function rememberHostLink(account){
+export async function rememberHostLink(account,device=null){
  if(!account.signedIn)return false;
  const user=await account.getUser();const old=await storage();
- let proof=old?.owner===user.id&&valid(old.proof)?old.proof:random();
+ let proof=old?.owner===user.id&&old.deviceId===(device?.id||null)&&valid(old.proof)?old.proof:random();
  if(await account.rpc('confluence_native_link',{p_action:'remember',p_proof:proof})!==true){
   proof=random();if(await account.rpc('confluence_native_link',{p_action:'remember',p_proof:proof})!==true)return false;
  }
- await storage({owner:user.id,proof});return true;
+ if(device?.id&&valid(device.secret)){if(await account.rpc('confluence_native_link_device',{p_proof:proof,p_device:device.id,p_device_secret:device.secret})!==true)return false;}
+ await storage({owner:user.id,proof,deviceId:device?.id||null});return true;
 }
 export async function forgetHostLink(account){
  const record=await storage();await storage(null);
@@ -29,8 +30,8 @@ export async function authorizeHostLink(challenge){
 export function pendingHostLink(challenge){
  try{if(valid(challenge))sessionStorage.setItem(PENDING,challenge);const p=sessionStorage.getItem(PENDING);return valid(p)?p:null;}catch{return null;}
 }
-export async function completeHostLink(account,challenge){
- if(!await rememberHostLink(account))return false;
+export async function completeHostLink(account,challenge,device=null){
+ if(!await rememberHostLink(account,device))return false;
  const p=pendingHostLink(challenge);if(!p)return false;
  if(await authorizeHostLink(p)){try{sessionStorage.removeItem(PENDING);}catch{}return true;}return false;
 }

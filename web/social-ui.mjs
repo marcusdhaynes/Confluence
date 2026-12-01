@@ -1,5 +1,5 @@
 function saveWithAccess(screen,save){if(!screen)return save();return new Promise((resolve,reject)=>{let handled=false;window.dispatchEvent(new CustomEvent('confluence-save-access',{detail:{save,complete:p=>{handled=true;Promise.resolve(p).then(resolve,reject);}}}));if(!handled)Promise.resolve().then(save).then(resolve,reject);});}
-import {account} from './account.mjs?v=20261201-hostlink1';
+import {account} from './account.mjs?v=20261201-hostlink2';
 const $=id=>document.getElementById(id),rpc=(n,a)=>account.rpc('confluence_'+n,a);
 let busy=false,signed=false,generation=0;
 const controls=['findFriend','contactsRefresh','profileSave','findHandle','profileName','profileHandle','profileDiscoverable'];

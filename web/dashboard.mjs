@@ -1,5 +1,5 @@
 function saveWithAccess(screen,save){if(!screen)return save();return new Promise((resolve,reject)=>{let handled=false;window.dispatchEvent(new CustomEvent('confluence-save-access',{detail:{save,complete:p=>{handled=true;Promise.resolve(p).then(resolve,reject);}}}));if(!handled)Promise.resolve().then(save).then(resolve,reject);});}
-import {account} from './account.mjs?v=20261201-hostlink1';
+import {account} from './account.mjs?v=20261201-hostlink2';
 const $=id=>document.getElementById(id), rpc=(n,a)=>account.rpc('confluence_'+n,a);
 let contacts=[],devices=[],profile=null,history=[],current=null,latency=[],saving=false;
 const node=(tag,text,cls)=>{const n=document.createElement(tag);if(text)n.textContent=text;if(cls)n.className=cls;return n;};
@@ -39,7 +39,7 @@ function drawDevices(){
  for(const d of active){
   const card=node('button',null,'device-card device-compact');card.type='button';const dot=node('span',null,'device-presence');dot.dataset.online=String(!!d.online);dot.setAttribute('aria-hidden','true');card.append(node('span',d.display_name),dot);
   card.title=d.display_name+' · '+(d.online?'Online':'Offline');card.setAttribute('aria-label',card.title);
-  card.onclick=()=>{if(d.current){go('settings');return;}if(!d.online){$('status').textContent=d.display_name+' is offline. Enable hosting on that device.';return;}if(!active.some(x=>x.current)) {go('devices');return;}window.dispatchEvent(new CustomEvent('confluence-own-access',{detail:{deviceId:d.id,name:d.display_name}}));go('workspace');};
+  card.onclick=()=>{if(d.current){if(!d.online)window.dispatchEvent(new Event('confluence-local-host-enable'));else go('settings');return;}if(!d.online){$('status').textContent=d.display_name+' is offline. Enable hosting on that device.';return;}if(!active.some(x=>x.current)) {go('devices');return;}window.dispatchEvent(new CustomEvent('confluence-own-access',{detail:{deviceId:d.id,name:d.display_name}}));go('workspace');};
   root.append(card);
  }
  if(!active.length)root.append(node('div',account.signedIn?'No registered devices.':'Sign in to see your devices.','device-empty'));
