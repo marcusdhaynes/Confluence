@@ -29,6 +29,7 @@ try{
  const {context,proofs,links,errors}=await setup();
  const page=await context.newPage();await page.addInitScript(()=>sessionStorage.setItem('confluence.session.v1','test-refresh'));
  await page.goto(base+'#workspace');
+ const proofDeadline=Date.now()+15000;while(!proofs.size&&Date.now()<proofDeadline)await new Promise(r=>setTimeout(r,100));assert.equal(proofs.size,1);
  await page.waitForFunction(async()=>{try{return await new Promise(resolve=>{const r=indexedDB.open('confluence-host-link-v1',1);r.onerror=()=>resolve(false);r.onsuccess=()=>{const db=r.result;if(!db.objectStoreNames.contains('records')){db.close();resolve(false);return;}const tx=db.transaction('records','readonly'),get=tx.objectStore('records').get('proof');get.onsuccess=()=>{const ok=!!get.result?.proof;db.close();resolve(ok);};get.onerror=()=>resolve(false);};});}catch{return false;}});
  assert.equal(proofs.size,1);await page.close();
  const probe=await context.newPage(),challenge='a'.repeat(64);
