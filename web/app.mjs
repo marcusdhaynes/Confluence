@@ -1,6 +1,6 @@
 import {ScreenPlayout,playoutMetrics,applyPlayout} from './playout.mjs?v=2';
 import {screenReport,receiveLoss,screenCapacity} from './screen-metrics.mjs?v=1';
-import {RecoveryBudget,DISCONNECT_GRACE} from './browser-recovery.mjs?v=3';
+import {RecoveryBudget,DISCONNECT_GRACE,retrySignalingRead} from './browser-recovery.mjs?v=4';
 import {BrowserCollaboration} from './browser-collaboration.mjs?v=7';
 import {FriendSignaling,RequestSignaling} from './friends.mjs?v=20261129-browser-only1';
 import {Adaptive} from './adaptive.mjs?v=4';
@@ -217,7 +217,7 @@ async function connectionLost(id){
  if(delay===null){stop();status('Could not reach the host after automatic retries. Saved Access remains active; press Access to try again.');return;}
  recovering=true;connectionState('Recovering');status('Connection lost. Checking authorization before reconnecting…');
  try{
-  const [row,contacts]=await Promise.all([requests.read(code),account.rpc('confluence_contacts_v3')]);
+  const [row,contacts]=await Promise.all([retrySignalingRead(()=>requests.read(code),{active:()=>id===epoch&&recovery===target&&account.signedIn}),retrySignalingRead(()=>account.rpc('confluence_contacts_v3'),{active:()=>id===epoch&&recovery===target&&account.signedIn})]);
   if(id!==epoch||recovery!==target)return;
   if(!row||!contacts.some(r=>r.id===target.contactId&&r.state==='accepted'&&r.can_access===true)){stop();status('Host ended the session or permission was revoked. No automatic reconnect.');return;}
   // ICE may recover while the authorization checks are in flight. Keep the
@@ -225,7 +225,7 @@ async function connectionLost(id){
   if(pc?.connectionState==='connected'){recovering=false;connectionState('connected');status('Network recovered. Existing authorized connection retained.');return;}
   const cancellation=stop(true);const retryEpoch=epoch;busy=true;controls();connectionState('Recovering');status('Closing the interrupted browser session…');const cancelled=await cancellation;if(recovery!==target||!account.signedIn||epoch!==retryEpoch)return;if(cancelled===false){stop();status('Recovery stopped: old session cancellation could not be confirmed. Press Access when online.');return;}
   busy=true;controls();connectionState('Recovering');status('Automatically reconnecting to '+target.name+' in '+Math.ceil(delay/1000)+'s…');
-  recoveryTimer=setTimeout(()=>{recoveryTimer=null;if(recovery!==target||!account.signedIn||epoch!==retryEpoch)return;busy=false;recovering=false;void run(async g=>{const contacts=await account.rpc('confluence_contacts_v3');if(g!==epoch||recovery!==target)return;if(!contacts.some(r=>r.id===target.contactId&&r.state==='accepted'&&r.can_access===true))throw Error('Authorization revoked.');await accessFriend(g,target.contactId,target.name);});},delay);
+  recoveryTimer=setTimeout(()=>{recoveryTimer=null;if(recovery!==target||!account.signedIn||epoch!==retryEpoch)return;busy=false;recovering=false;void run(async g=>{const contacts=await retrySignalingRead(()=>account.rpc('confluence_contacts_v3'),{active:()=>g===epoch&&recovery===target&&account.signedIn});if(g!==epoch||recovery!==target)return;if(!contacts.some(r=>r.id===target.contactId&&r.state==='accepted'&&r.can_access===true))throw Error('Authorization revoked.');await accessFriend(g,target.contactId,target.name);});},delay);
  }catch{if(id===epoch&&recovery===target){stop();status('Recovery stopped: authorization or signaling could not be verified. Press Access when online.');}}
 }
 
@@ -237,7 +237,7 @@ async function accessFriend(id,contactId,name){
  connectionState('Waiting for host');status('Connecting to '+name+'. Waiting for their online host. No additional approval is required.');
  const deadline=Date.now()+45000;
  while(id===epoch){
-  const row=await requests.read(requestId);if(id!==epoch)return;
+  const row=await retrySignalingRead(()=>requests.read(requestId),{active:()=>id===epoch&&account.signedIn,onRetry:()=>status('Temporary signaling interruption. Retrying without additional approval…')});if(id!==epoch)return;
   if(!row){invite=null;stop();status('The host declined, disconnected, or the request expired. Press Access to retry.');return;}
   if(row.offer){connectionState('Connecting');status('Host responded. Establishing browser video connection…');try{await startViewer(id,row.offer,requestId);}catch(e){if(id!==epoch||recovering)return;if(/ICE gathering timed out/i.test(e.message)){await connectionLost(id);return;}throw e;}if(id===epoch&&!recovering){viewerHealthTimer=setInterval(()=>void checkViewerSession(id,requestId),4000);}return;}
   if(Date.now()>deadline){await connectionLost(id);return;}
