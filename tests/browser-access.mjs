@@ -80,7 +80,7 @@ try{
   const deadline=Date.now()+12000;while(![...deviceRows.values()].some(d=>d.display_name==='Host device'&&d.online)&&Date.now()<deadline)await new Promise(r=>setTimeout(r,100));
   assert.ok([...deviceRows.values()].some(d=>d.display_name==='Host device'&&d.online));
   await viewer.locator('#deviceRefresh').click();
-  await viewer.locator('#deviceList li').filter({hasText:'Host device'}).getByRole('button',{name:'Access'}).click();
+  await viewer.locator('#deviceList li').filter({hasText:'Host device'}).getByRole('button',{name:'Host device · Online'}).click();
   await viewer.waitForFunction(()=>document.querySelector('#connection').textContent==='connected'&&document.querySelector('#video').videoWidth>0,{},{timeout:105000});
   assert.equal(granted,false);assert.equal(await host.evaluate(()=>window.captureCalls),1);assert.equal(await viewer.evaluate(()=>window.captureCalls),0);
   const leaseDeadline=Date.now()+12000;while(!deviceRenewals&&Date.now()<leaseDeadline)await new Promise(r=>setTimeout(r,100));assert.ok(deviceRenewals);

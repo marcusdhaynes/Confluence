@@ -212,3 +212,13 @@ main>.bottom-strip{display:flex;align-items:center;gap:clamp(4px,.7vw,10px);heig
 main:not(:has(>#workspace:not([hidden])))>.bottom-strip #status,main:not(:has(>#workspace:not([hidden])))>.bottom-strip #manualPairing{display:none}
 main:not(:has(>#workspace:not([hidden])))>.bottom-strip #accountStatus{flex:1 1 auto}
 @media(max-width:600px){main>.bottom-strip{font-size:9px;gap:4px}.bottom-strip #accountStatus{flex-basis:16%}.bottom-strip .bottom-brand{flex:0 1 25%}}
+
+/* Device controls: name + actual hosting presence, no oversized cards. */
+.device-cards{display:flex;flex-wrap:wrap;align-content:flex-start;gap:4px;min-height:0;max-height:none}
+.device-card.device-compact,#deviceList .device-compact{display:inline-flex;align-items:center;justify-content:space-between;gap:7px;min-width:0;max-width:100%;width:auto;flex:0 1 auto;min-height:22px;height:24px;padding:2px 7px;margin:0;border:1px solid #465777;border-radius:5px;background:#202b42;color:#e4edff;box-shadow:none;transform:none;font-size:11px;line-height:1.2;white-space:nowrap}
+.device-card.device-compact:hover,#deviceList .device-compact:hover{transform:none;border-color:#69ddff}
+.device-compact>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.device-presence{display:inline-block;flex:none;width:7px;height:7px;border-radius:50%;background:#f05f68;box-shadow:0 0 4px #f05f6844}
+.device-presence[data-online=true]{background:#42d98b;box-shadow:0 0 4px #42d98b44}
+#deviceList{display:flex;flex-wrap:wrap;align-content:flex-start;gap:4px;margin:0;padding:0;list-style:none}
+#deviceList li{display:flex;min-width:0;width:auto;margin:0;padding:0;border:0;background:none}

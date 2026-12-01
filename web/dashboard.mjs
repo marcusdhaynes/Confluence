@@ -30,7 +30,20 @@ function syncPermissions(){const r=contacts.find(r=>r.id===$('dashContact').valu
 $('dashContact').onchange=syncPermissions;
 $('dashSavePermissions').onclick=async()=>{const r=contacts.find(r=>r.id===$('dashContact').value&&r.state==='accepted');if(!r||saving)return;saving=true;const values=Object.fromEntries(['keyboard','mouse','gamepad','mic','camera','folder'].map(k=>[k,$('dashPerm-'+k).checked]));const screen=$('dashPerm-screen_access').checked;$('dashSavePermissions').disabled=true;try{await saveWithAccess(screen,()=>rpc('save_permissions_v3',{p_id:r.id,p_screen:screen,...Object.fromEntries(Object.entries(values).map(([k,v])=>['p_'+k,v]))}));Object.assign(r,values,{screen_access:screen});window.dispatchEvent(new CustomEvent('confluence-contacts',{detail:contacts}));$('status').textContent='Permissions saved until revoked.';$('contactsRefresh').click();}catch(e){$('status').textContent=e.message;}finally{saving=false;syncPermissions();}};
 window.addEventListener('confluence-contacts',e=>{contacts=e.detail||[];drawContacts();});
-function drawDevices(){const root=$('dashboardDevices');root.replaceChildren();const active=devices.filter(d=>!d.revoked_at);$('profileDeviceCount').textContent=account.signedIn?String(active.length):'—';for(const d of active){const card=node('a',null,'device-card');card.href='#devices';if(d.online&&!d.current&&active.some(x=>x.current)){card.href='#workspace';card.onclick=e=>{e.preventDefault();window.dispatchEvent(new CustomEvent('confluence-own-access',{detail:{deviceId:d.id,name:d.display_name}}));go('workspace');};}card.append(node('span','▣','device-symbol'),node('strong',d.display_name),node('small',d.current?'This device':d.online?'Online':'Offline'));root.append(card);}if(!active.length)root.append(node('div',account.signedIn?'No registered devices.':'Sign in to see your devices.','device-empty'));}
+function drawDevices(){
+ const root=$('dashboardDevices'),active=devices.filter(d=>!d.revoked_at);
+ $('profileDeviceCount').textContent=account.signedIn?String(active.length):'—';
+ const signature=JSON.stringify(active.map(d=>[d.id,d.display_name,d.current,d.online]));
+ if(root.dataset.signature===signature&&root.childElementCount)return;
+ root.dataset.signature=signature;root.replaceChildren();
+ for(const d of active){
+  const card=node('button',null,'device-card device-compact');card.type='button';const dot=node('span',null,'device-presence');dot.dataset.online=String(!!d.online);dot.setAttribute('aria-hidden','true');card.append(node('span',d.display_name),dot);
+  card.title=d.display_name+' · '+(d.online?'Online':'Offline');card.setAttribute('aria-label',card.title);
+  card.onclick=()=>{if(d.current){go('settings');return;}if(!d.online){$('status').textContent=d.display_name+' is offline. Enable hosting on that device.';return;}if(!active.some(x=>x.current)) {go('devices');return;}window.dispatchEvent(new CustomEvent('confluence-own-access',{detail:{deviceId:d.id,name:d.display_name}}));go('workspace');};
+  root.append(card);
+ }
+ if(!active.length)root.append(node('div',account.signedIn?'No registered devices.':'Sign in to see your devices.','device-empty'));
+}
 window.addEventListener('confluence-devices',e=>{devices=e.detail||[];drawDevices();});
 function drawProfile(){const name=profile?.display_name||(account.signedIn?'My account':'Welcome to Confluence');$('dashboardName').textContent=name;$('dashboardHandle').textContent=profile?.handle?'@'+profile.handle:account.signedIn?'Choose your username':'Sign in to personalize';$('dashboardAvatar').textContent=initials(name);$('topAvatar').textContent=initials(name);$('dashboardAccountAction').textContent=account.signedIn?'Manage account':'Sign in / Create account';}
 window.addEventListener('confluence-profile',e=>{profile=e.detail;drawProfile();});

@@ -13,7 +13,7 @@ let ownHostSession=false,ownSession=false,ownHeartbeatBusy=false;
 const ownReady=()=>!!owned.local;
 let browserCapture=null,browserCapturePending=false,browserCaptureGeneration=0,browserSessionContact=null,browserRequestPollBusy=false,browserMonitor=null,approvedCount=0;
 // This marker selects presentation only. It never grants native privileges or invokes browser chrome.
-const persistentHostMode=()=>document.documentElement.dataset.confluenceBrowserAccessExtension==='4';
+const persistentHostMode=()=>document.documentElement.dataset.confluenceBrowserAccessExtension==='4'&&document.documentElement.dataset.confluenceNativeHostAvailable!=='false';
 const captureLive=()=>!!browserCapture?.getVideoTracks().some(t=>t.readyState==='live');
 const grantedContact=(rows,id)=>Array.isArray(rows)&&rows.some(r=>r.id===id&&r.state==='accepted'&&r.screen_access===true);
 const grantedCount=rows=>Array.isArray(rows)?rows.filter(r=>r.state==='accepted'&&r.screen_access===true).length:0;
@@ -23,7 +23,7 @@ function disarmBrowserAccess(){browserCaptureGeneration++;browserCapturePending=
 async function checkBrowserPermission(){const g=browserCaptureGeneration;try{const rows=await account.rpc('confluence_contacts_v3');if(g!==browserCaptureGeneration||!account.signedIn)return;approvedCount=grantedCount(rows);if(captureLive()&&!approvedCount&&!ownReady()){disarmBrowserAccess();status('Browser access stopped: no approved friends.');}else if(browserSessionContact&&!grantedContact(rows,browserSessionContact)){stop();status('Access revoked for this friend. Other saved privileges remain active.');}renderBrowserAccess();}catch{if(g===browserCaptureGeneration&&captureLive()){disarmBrowserAccess();status('Browser access stopped: permissions could not be verified.');}}}
 async function loadBrowserContacts(){if(!account.signedIn)return;const g=browserCaptureGeneration;try{const rows=await account.rpc('confluence_contacts_v3');if(account.signedIn&&g===browserCaptureGeneration){approvedCount=grantedCount(rows);renderBrowserAccess();}}catch{}}
 async function armBrowserAccess(save=null){if(persistentHostMode()){if(save)await save();return false;}if(!account.signedIn||browserCapturePending||pc||busy)return false;if(captureLive()){if(save)await save();await checkBrowserPermission();return true;}if(!save&&!approvedCount&&!ownReady())return false;
- if(!navigator.mediaDevices?.getDisplayMedia){if(save)await save();status('Privileges saved. This browser cannot capture a screen.');return false;}
+ if(!navigator.mediaDevices?.getDisplayMedia){if(save)await save();status('This device cannot host its screen in this browser. Native screen hosting is required.');return false;}
  const g=++browserCaptureGeneration;browserCapturePending=true;renderBrowserAccess();let stream=null;
  try{
   // Invoke the browser picker directly from the host's explicit privilege-save click.
@@ -285,7 +285,7 @@ async function accessFriend(id,contactId,name,own=false){
  }
 }
 window.addEventListener('confluence-access',e=>{const d=e.detail||{};if(!d.contactId){status('Choose an accepted friend.');return;}if(!account.signedIn){status('Sign in before connecting.');return;}if(pc||busy){status('End the current session before connecting to another screen.');return;}clearRecovery();recovery={contactId:d.contactId,name:d.name||'your friend',budget:new RecoveryBudget({allowInitial:true})};run(id=>accessFriend(id,d.contactId,d.name||'your friend'));});
-window.addEventListener('confluence-own-access',e=>{const d=e.detail||{};if(!ownReady()||!account.signedIn||!d.deviceId||d.deviceId===owned.local.id||pc||busy)return;clearRecovery();recovery={own:true,contactId:d.deviceId,name:d.name||'your device',budget:new RecoveryBudget({allowInitial:true})};run(id=>accessFriend(id,d.deviceId,d.name||'your device',true));});
+window.addEventListener('confluence-own-access',e=>{const d=e.detail||{};if(!ownReady()||!account.signedIn||!d.deviceId||d.deviceId===owned.local.id)return;if(pc||busy){status('End the current session before accessing another device.');return;}clearRecovery();recovery={own:true,contactId:d.deviceId,name:d.name||'your device',budget:new RecoveryBudget({allowInitial:true})};run(id=>accessFriend(id,d.deviceId,d.name||'your device',true));});
 window.addEventListener('confluence-local-device',renderBrowserAccess);
 window.addEventListener('confluence-device-revoked',()=>{if(ownSession)stop();disarmBrowserAccess();});
 const promptedRequests=new Set();let requestPoll=null;
