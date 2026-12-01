@@ -4,10 +4,20 @@ on:
     branches: [main]
     paths: ['web/**','tests/browser-access.mjs','.github/workflows/browser-access.yml','native-access-extension/**']
   workflow_dispatch:
+    inputs:
+      repeat_ten:
+        description: Run ten independent browser-access test passes
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
   browser-access:
+    strategy:
+      fail-fast: false
+      matrix:
+        pass: ${{ fromJSON(inputs.repeat_ten && '[1,2,3,4,5,6,7,8,9,10]' || '[1]') }}
+    name: browser-access (pass ${{ matrix.pass }})
     runs-on: ubuntu-24.04
     timeout-minutes: 6
     steps:
