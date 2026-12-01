@@ -2,7 +2,7 @@ import {chromium} from 'playwright';
 import assert from 'node:assert/strict';
 const browser=await chromium.launch({headless:true,args:['--autoplay-policy=no-user-gesture-required','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']});
 const contact='12345678-1234-1234-1234-123456789abc';let request;
-let row=null,granted=false,created=0,transientReads=0;let nativeCalls=0;const grants={host:{mic:false,camera:false,folder:false},viewer:{mic:false,camera:false,folder:false}};
+let row=null,granted=false,created=0,transientReads=0,renewals=0;let nativeCalls=0;const grants={host:{mic:false,camera:false,folder:false},viewer:{mic:false,camera:false,folder:false}};
 const errors=[];const trace=[];
 async function setup(who){
  const context=await browser.newContext({viewport:{width:1500,height:1000}});
@@ -37,6 +37,7 @@ async function setup(who){
   else if(action==='confluence_screen_request_read'){if(who==='viewer'&&transientReads>0){transientReads--;return route.fulfill({status:503,headers,contentType:'application/json',body:JSON.stringify({message:'temporary service unavailable'})});}data=row&&body.p_id===request?[row]:[];}
   else if(action==='confluence_browser_request_offer'){assert.equal(who,'host');if(row&&body.p_id===request&&!row.offer){row.offer=body.p_offer;data=true;}else data=false;}
   else if(action==='confluence_screen_request_answer'){assert.equal(who,'viewer');if(row?.offer&&body.p_id===request&&!row.answer){row.answer=body.p_answer;data=true;}else data=false;}
+  else if(action==='confluence_browser_session_renew'){assert.equal(who,'host');assert.equal(body.p_id,request);data=!!row?.answer&&granted;if(data)renewals++;}
   else if(action==='confluence_screen_request_cancel'){data=!!row&&body.p_id===request;if(data)row=null;}
   if(/request_(create|offer|answer|cancel)$/.test(action))trace.push({who,action,id:body.p_id||data,ok:typeof data==='boolean'?data:undefined});await route.fulfill({status:200,headers,contentType:'application/json',body:JSON.stringify(data)});
  });
@@ -69,6 +70,7 @@ try{
  await viewer.waitForFunction(()=>document.querySelector('#connection').textContent==='connected'&&document.querySelector('#video').videoWidth>0,{},{timeout:30000}).catch(async e=>{console.log('viewer state',await viewer.locator('#connection').textContent(),await viewer.locator('#status').textContent(),'host state',await host.locator('#connection').textContent(),await host.locator('#status').textContent(),'signaling',!!row?.offer,!!row?.answer);throw e;});
  const firstCreated=created;console.log('PASS: one-click connection with video after bounded initial retry');assert.equal(created,simulateInitialFailure?2:1);assert.equal(transientReads,0,'temporary signaling failure was exercised');assert.equal(await host.evaluate(()=>window.captureCalls),1);assert.equal(await viewer.evaluate(()=>window.captureCalls),0);
  assert.equal(await host.locator('#browserScreenRequestDialog').count(),0);
+ if(process.env.CONFLUENCE_NETEM!=='1'){const deadline=Date.now()+12000;while(!renewals&&Date.now()<deadline)await new Promise(r=>setTimeout(r,100));assert.ok(renewals>0,'established host renews its authorized lease');console.log('PASS: host renews active authorized session');}
  if(process.env.CONFLUENCE_NETEM==='1'){const {runNetworkBenchmark}=await import('./browser-network-benchmark.mjs');await runNetworkBenchmark(host,viewer);await viewer.locator('#stop').click();}else{
  await host.evaluate(()=>location.hash='workspace');await host.locator('#sessionMic').waitFor({state:'visible'});
  await viewer.locator('#sessionMic').click();await viewer.waitForFunction(()=>document.querySelector('#sessionMic').getAttribute('aria-pressed')==='true');

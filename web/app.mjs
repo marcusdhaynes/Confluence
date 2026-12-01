@@ -4,7 +4,7 @@ import {RecoveryBudget,DISCONNECT_GRACE,retrySignalingRead} from './browser-reco
 import {BrowserCollaboration} from './browser-collaboration.mjs?v=7';
 import {FriendSignaling,RequestSignaling} from './friends.mjs?v=20261129-browser-only1';
 import {Adaptive} from './adaptive.mjs?v=4';
-import {account} from './account.mjs?v=20261129-standing1';
+import {account} from './account.mjs?v=20261130-lease1';
 import {Signaling,validId} from './signaling.mjs';
 const signaling=new Signaling(account), friends=new FriendSignaling(account);let activeSignaling=signaling;
 const requests=new RequestSignaling(account);let pendingHostRequest=null;
@@ -160,7 +160,7 @@ async function startHost(id,useCloud=false,prepared=null){const service=activeSi
  if(!useCloud){status('Send offer privately to viewer, then paste their answer.');return;}
  const created=await service.create($('cloudLabel').value,peer.localDescription.sdp,recipient);
  if(id!==epoch){if(account.signedIn)service.cancel(created).catch(()=>{});return;}
- invite=created;outgoing.value='';status('Private invitation published. Expires in thirty minutes.');
+ invite=created;outgoing.value='';status(browserSessionContact?'Approved guest invitation published. Waiting for connection…':'Private invitation published. Expires in thirty minutes.');
  pollTimer=setInterval(()=>pollAnswer(peer,id,created,service),1500);
 }
 async function startViewer(id,offer,inviteId=null){
@@ -178,7 +178,29 @@ async function pollAnswer(peer,id,code,service){
   if(row.answer){
    clearInterval(pollTimer);pollTimer=null;
    await peer.setRemoteDescription(row.answer);if(id!==epoch)return;
-   if(!browserSessionContact){invite=null;await service.cancel(code).catch(()=>{});}else{pollTimer=setInterval(async()=>{if(id!==epoch||polling)return;polling=true;try{if(!await service.read(code)&&id===epoch){stop();status('Viewer disconnected. Browser access is ready again.');void pollRequests();}}catch{if(id===epoch){stop();status('Browser session stopped: signaling unavailable.');}}finally{if(id===epoch)polling=false;}},4000);}if(id===epoch)status('Answer applied; establishing connection.');
+   if(!browserSessionContact){invite=null;await service.cancel(code).catch(()=>{});}else{
+    let nextRenewal=0;
+    // Renew only an established, locally selected browser capture. The server
+    // independently verifies the authenticated host, exact grant and live row.
+    pollTimer=setInterval(async()=>{
+     const active=()=>id===epoch&&pc===peer&&invite===code&&account.signedIn&&captureLive()&&!!browserSessionContact;
+     if(!active()||polling)return;polling=true;
+     try{
+      const row=await service.read(code);
+      if(!active())return;
+      if(!row){stop();status('Viewer disconnected. Browser access is ready again.');void pollRequests();return;}
+      if(peer.connectionState==='connected'&&Date.now()>=nextRenewal){
+       if(!await canShareWith(browserSessionContact)){if(active()){stop();status('Screen authorization revoked.');}return;}
+       if(!active()||peer.connectionState!=='connected')return;
+       const renewed=await account.rpc('confluence_browser_session_renew',{p_id:code});
+       if(!active())return;
+       if(renewed!==true){stop();status('Browser session ended: authorization or session lease expired.');return;}
+       nextRenewal=Date.now()+60000;
+      }
+     }catch{if(id===epoch){stop();status('Browser session stopped: signaling unavailable.');}}
+     finally{if(id===epoch)polling=false;}
+    },4000);
+   }if(id===epoch)status('Answer applied; establishing connection.');
   }
  }catch(e){if(id===epoch){stop();status('Signaling stopped: '+e.message);}}
  finally{if(id===epoch)polling=false;}
