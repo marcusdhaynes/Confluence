@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Confluence Native Access",
-  "version": "1.3.0",
-  "description": "Selects Confluence persistent Minternet host presentation. Local browser chrome controls hosting; saved friend privileges control access.",
+  "version": "2.0.0",
+  "description": "Persistent authorized device access via the independently packaged Windows native companion.",
   "content_scripts": [
     {
       "matches": [
@@ -16,6 +16,13 @@
   ],
   "minternet": {
     "settingsGroup": "Confluence",
-    "settingsSection": "Screen access"
+    "settingsSection": "Native Access",
+    "nativeCompanion": {
+      "file": "native/ConfluenceHost.exe",
+      "sha256": "BUILD_REPLACES_SHA256",
+      "webScope": "https://marcusdhaynes.github.io/Confluence/",
+      "presenceEvent": "confluence-native-host-state",
+      "linkEvent": "confluence-native-connect"
+    }
   }
 }

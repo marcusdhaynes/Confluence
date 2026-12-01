@@ -1,0 +1,60 @@
+name: Confluence standalone native extension
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'native-access-extension/**'
+      - '.github/workflows/native-access-extension.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  native:
+    runs-on: windows-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native-access-extension/host/src-tauri -> target
+      - name: Compile and test standalone host
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo test --release --manifest-path native-access-extension/host/src-tauri/Cargo.toml
+          cargo build --release --manifest-path native-access-extension/host/src-tauri/Cargo.toml
+      - name: Twenty independent native companion lifecycle checks
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python native-access-extension/host/verify.py native-access-extension/host/src-tauri/target/release/confluence-host.exe
+      - name: Build installable extension package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'confluence-extension'
+          New-Item -ItemType Directory -Path "$dir/native" -Force | Out-Null
+          $exe = "native-access-extension/host/src-tauri/target/release/confluence-host.exe"
+          if((Get-Item $exe).Length -gt 32MB){throw 'Native companion exceeds Minternet extension entry limit'}
+          Copy-Item $exe "$dir/native/ConfluenceHost.exe"
+          Copy-Item native-access-extension/content.js "$dir/content.js"
+          $manifest = Get-Content native-access-extension/manifest.json -Raw | ConvertFrom-Json -Depth 20
+          $manifest.minternet.nativeCompanion.sha256 = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          [IO.File]::WriteAllText("$dir/manifest.json",($manifest | ConvertTo-Json -Depth 20))
+          Compress-Archive -Path "$dir/*" -DestinationPath "Confluence-Native-Access.zip" -Force
+          Move-Item "Confluence-Native-Access.zip" "Confluence-Native-Access.mext" -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Confluence-Native-Access
+          path: Confluence-Native-Access.mext
+      - name: Publish standalone extension
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag="native-access-v2.0.0-build.${{ github.run_number }}"
+          gh release create $tag Confluence-Native-Access.mext --target "${{ github.sha }}" --title "Confluence Native Access 2.0.0" --notes "Independent native extension companion. Twenty signed-out process lifecycle checks; real account streaming requires end-to-end verification." --latest=false

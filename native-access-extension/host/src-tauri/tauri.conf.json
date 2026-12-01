@@ -1,0 +1,21 @@
+{
+  "productName": "Confluence Native Access",
+  "version": "2.0.0",
+  "identifier": "app.somniel.confluence.nativehost",
+  "build": {
+    "frontendDist": "../ui"
+  },
+  "app": {
+    "windows": [],
+    "withGlobalTauri": false,
+    "security": {
+      "csp": "default-src 'none'"
+    }
+  },
+  "bundle": {
+    "active": false,
+    "icon": [
+      "icons/icon.ico"
+    ]
+  }
+}
