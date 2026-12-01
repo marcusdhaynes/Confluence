@@ -33,6 +33,7 @@ jobs:
           trap 'kill "$SERVER" || true' EXIT
           node tests/browser-access.mjs
           CONFLUENCE_PERSISTENT_UI=1 node tests/browser-access.mjs
+          CONFLUENCE_OWNED_DEVICES=1 node tests/browser-access.mjs
   extension:
     runs-on: ubuntu-24.04
     steps:

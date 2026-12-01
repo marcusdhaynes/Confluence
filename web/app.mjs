@@ -244,7 +244,7 @@ async function checkViewerSession(id,code){
   if(viewerHasFrame()){viewerFrameSeen=true;recovery?.budget.connected(Date.now());status('Browser connection established.');}
   else if(viewerFrameDeadline&&Date.now()>=viewerFrameDeadline){await connectionLost(id,{missingFrame:true});return;}
  }
- viewerHealthBusy=true;try{const row=await activeSignaling.read(code);if(id===epoch&&!recovering&&!row){stop();status('Host ended the session or authorization expired.');}}catch{/* media recovery is handled separately */}finally{if(id===epoch)viewerHealthBusy=false;}
+ viewerHealthBusy=true;try{const row=await activeSignaling.read(code);if(id===epoch&&!recovering&&!row){stop();status('Host ended the session or authorization expired.');}}catch(e){if(id===epoch&&ownSession&&/403|42501|register this device|Sign in again/i.test(e.message)){stop();status('Device access revoked.');}}finally{if(id===epoch)viewerHealthBusy=false;}
 }
 async function connectionLost(id,{missingFrame=false}={}){
  if(id!==epoch||recovering)return;
