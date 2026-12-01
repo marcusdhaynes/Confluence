@@ -2,7 +2,7 @@ name: One-click browser access regression
 on:
   push:
     branches: [main]
-    paths: ['web/**','tests/browser-access.mjs','.github/workflows/browser-access.yml','native-access-extension/**']
+    paths: ['web/**','tests/browser-access.mjs','tests/native-host-link.mjs','.github/workflows/browser-access.yml','native-access-extension/**']
   workflow_dispatch:
     inputs:
       repeat_ten:
@@ -34,6 +34,7 @@ jobs:
           node tests/browser-access.mjs
           CONFLUENCE_PERSISTENT_UI=1 node tests/browser-access.mjs
           CONFLUENCE_OWNED_DEVICES=1 node tests/browser-access.mjs
+          node tests/native-host-link.mjs
   extension:
     runs-on: ubuntu-24.04
     steps:
