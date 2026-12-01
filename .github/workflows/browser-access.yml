@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        pass: ${{ fromJSON(inputs.repeat_ten && '[1,2,3,4,5,6,7,8,9,10]' || '[1]') }}
+        pass: ${{ fromJSON((inputs.repeat_ten || contains(github.event.head_commit.message, '[verify access 10x]')) && '[1,2,3,4,5,6,7,8,9,10]' || '[1]') }}
     name: browser-access (pass ${{ matrix.pass }})
     runs-on: ubuntu-24.04
     timeout-minutes: 6
