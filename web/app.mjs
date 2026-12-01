@@ -44,6 +44,7 @@ window.addEventListener('confluence-save-access',e=>{const d=e.detail;if(typeof 
 
 const requestService={create:async(label,sdp)=>{if(!pendingHostRequest)throw Error('No screen request selected.');await requests.offer(pendingHostRequest,sdp);return pendingHostRequest;},read:id=>requests.read(id),answer:(id,sdp)=>requests.answer(id,sdp),cancel:id=>requests.cancel(id)};
 import {DEFAULT_ICE_SERVERS, parseIceServers} from './ice.mjs';
+import {ScreenPlayback} from './screen-playback.mjs?v=1';
 const $=id=>document.getElementById(id);
 const video=$('video'), incoming=$('incoming'), outgoing=$('outgoing');
 let collaboration=null,sessionContact=null,permissionTimer=null,permissionChecking=false;
@@ -53,7 +54,7 @@ let pc=null, capture=null, timer=null, epoch=0, busy=false, role=null, policy=nu
 let mediaSample=null,playout=new ScreenPlayout();
 let cloud=false,invite=null,pollTimer=null,polling=false;
 let recovery=null,recoveryTimer=null,disconnectTimer=null,recovering=false,viewerHealthTimer=null,viewerHealthBusy=false;
-let viewerFrameSeen=false,viewerFrameDeadline=0;
+let viewerFrameSeen=false,viewerFrameDeadline=0,screenPlayback=null;
 const viewerHasFrame=()=>!!video.srcObject&&video.readyState>=2&&video.videoWidth>0;
 const FIRST_FRAME_TIMEOUT=18000;
 function clearRecovery(){clearTimeout(recoveryTimer);recoveryTimer=null;recovery=null;recovering=false;}
@@ -64,7 +65,7 @@ function loadIceSettings(){try{$('iceConfig').value=JSON.stringify(currentIceSer
 const status=m=>{$('status').textContent=m;$('accessProgress').textContent=m;};
 function connectionState(s){$('connection').textContent=s;}
 function stop(keepRecovery=false,{preserveRequest=false}={}){
- if(keepRecovery!==true)clearRecovery();clearTimeout(disconnectTimer);disconnectTimer=null;clearInterval(viewerHealthTimer);viewerHealthTimer=null;viewerHealthBusy=false;viewerFrameSeen=false;viewerFrameDeadline=0;
+ if(keepRecovery!==true)clearRecovery();clearTimeout(disconnectTimer);disconnectTimer=null;clearInterval(viewerHealthTimer);viewerHealthTimer=null;viewerHealthBusy=false;viewerFrameSeen=false;viewerFrameDeadline=0;screenPlayback?.close();screenPlayback=null;video.controls=false;
  const cancelled=invite, service=activeSignaling;invite=null;epoch++;if(cancelled)promptedRequests.delete(cancelled);cloud=false;clearInterval(pollTimer);pollTimer=null;polling=false;
  // Only an involuntary host transport failure leaves the row readable for reauthorization.
  const cancellation=cancelled&&account.signedIn&&!preserveRequest?service.cancel(cancelled).catch(()=>false):Promise.resolve(true);
@@ -87,7 +88,7 @@ function makePeer(myEpoch){
  if(state==='closed'&&browserSessionContact)stop();
  };
  peer.oniceconnectionstatechange=()=>{if(epoch!==myEpoch)return;if(peer.iceConnectionState==='checking')status('Checking direct and relay routes…');if(peer.iceConnectionState==='connected'||peer.iceConnectionState==='completed')status('Network path established.');if(peer.iceConnectionState==='disconnected')status('Network path interrupted; attempting recovery.');};
- collaboration=new BrowserCollaboration(peer,status);if(sessionContact){void refreshSessionPermissions();permissionTimer=setInterval(refreshSessionPermissions,2500);}collaboration.onScreen=e=>{if(epoch!==myEpoch||role==='host')return;const stream=e.streams[0]||new MediaStream([e.track]);if(video.srcObject!==stream){video.srcObject=stream;window.dispatchEvent(new Event('confluence-media'));video.play().catch(()=>status('Press play to start viewing.'));}};peer.ontrack=e=>{if(epoch===myEpoch)collaboration?.track(e);};peer.ondatachannel=e=>{if(epoch===myEpoch)collaboration?.attach(e.channel);else e.channel.close();};
+ collaboration=new BrowserCollaboration(peer,status);if(sessionContact){void refreshSessionPermissions();permissionTimer=setInterval(refreshSessionPermissions,2500);}collaboration.onScreen=e=>{if(epoch!==myEpoch||role!=='viewer'||pc!==peer)return;if(!screenPlayback)screenPlayback=new ScreenPlayback(video,{active:()=>epoch===myEpoch&&pc===peer&&role==='viewer',onMedia:()=>window.dispatchEvent(new Event('confluence-media')),onBlocked:()=>status('Screen playback blocked. Use the video play control.')});screenPlayback.add(e.track);};peer.ontrack=e=>{if(epoch===myEpoch)collaboration?.track(e);};peer.ondatachannel=e=>{if(epoch===myEpoch)collaboration?.attach(e.channel);else e.channel.close();};
  return peer;
 }
 function parse(type){if(incoming.value.length>200000)throw Error('Pairing message is too large');const d=JSON.parse(incoming.value);if(d?.type!==type||typeof d.sdp!=='string'||!d.sdp.startsWith('v=0'))throw Error('Expected a valid '+type);return {type,sdp:d.sdp};}
@@ -235,6 +236,7 @@ $('sessionMic').onclick=()=>void collaboration?.toggle('mic');$('sessionCamera')
 async function checkViewerSession(id,code){
  if(id!==epoch||viewerHealthBusy||recovering||!pc||pc.connectionState!=='connected')return;
  if(!viewerFrameSeen){
+  screenPlayback?.ensurePlaying();
   if(viewerHasFrame()){viewerFrameSeen=true;recovery?.budget.connected(Date.now());status('Browser connection established.');}
   else if(viewerFrameDeadline&&Date.now()>=viewerFrameDeadline){await connectionLost(id,{missingFrame:true});return;}
  }
