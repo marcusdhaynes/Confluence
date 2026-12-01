@@ -1,4 +1,4 @@
-import {account} from './account.mjs?v=20261201-devices1';
+import {account} from './account.mjs?v=20261201-hostlink1';
 import {validId,description} from './signaling.mjs';
 const DB='confluence-device-identity-v1';
 async function storage(owner,value){

@@ -4,9 +4,9 @@ import {RecoveryBudget,DISCONNECT_GRACE,retrySignalingRead} from './browser-reco
 import {BrowserCollaboration} from './browser-collaboration.mjs?v=7';
 import {FriendSignaling,RequestSignaling} from './friends.mjs?v=20261129-browser-only1';
 import {Adaptive} from './adaptive.mjs?v=4';
-import {account} from './account.mjs?v=20261201-devices1';
+import {account} from './account.mjs?v=20261201-hostlink1';
 import {Signaling,validId} from './signaling.mjs';
-import {owned} from './owned-devices.mjs?v=1';
+import {owned} from './owned-devices.mjs?v=2';
 const signaling=new Signaling(account), friends=new FriendSignaling(account);let activeSignaling=signaling;
 const requests=new RequestSignaling(account);let pendingHostRequest=null;
 let ownHostSession=false,ownSession=false,ownHeartbeatBusy=false;
