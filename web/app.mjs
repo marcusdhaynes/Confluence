@@ -1,6 +1,6 @@
 import {ScreenPlayout,playoutMetrics,applyPlayout} from './playout.mjs?v=2';
 import {screenReport,receiveLoss,screenCapacity} from './screen-metrics.mjs?v=1';
-import {RecoveryBudget,DISCONNECT_GRACE} from './browser-recovery.mjs?v=2';
+import {RecoveryBudget,DISCONNECT_GRACE} from './browser-recovery.mjs?v=3';
 import {BrowserCollaboration} from './browser-collaboration.mjs?v=7';
 import {FriendSignaling,RequestSignaling} from './friends.mjs?v=20261129-browser-only1';
 import {Adaptive} from './adaptive.mjs?v=4';
@@ -212,9 +212,9 @@ async function checkViewerSession(id,code){
 }
 async function connectionLost(id){
  if(id!==epoch||recovering)return;
- if(role!=='viewer'||!recovery||!invite||activeSignaling!==requestService){stop();status('Connection failed. Browser host is ready if capture remains active.');return;}
+ if((role!==null&&role!=='viewer')||!recovery||!invite||activeSignaling!==requestService){stop();status('Connection failed. Browser host is ready if capture remains active.');return;}
  const target=recovery,code=invite;const delay=target.budget.next(Date.now());
- if(delay===null){stop();status('Connection failed. Automatic recovery unavailable or exhausted; press Access to retry.');return;}
+ if(delay===null){stop();status('Could not reach the host after automatic retries. Saved Access remains active; press Access to try again.');return;}
  recovering=true;connectionState('Recovering');status('Connection lost. Checking authorization before reconnecting…');
  try{
   const [row,contacts]=await Promise.all([requests.read(code),account.rpc('confluence_contacts_v3')]);
@@ -239,12 +239,12 @@ async function accessFriend(id,contactId,name){
  while(id===epoch){
   const row=await requests.read(requestId);if(id!==epoch)return;
   if(!row){invite=null;stop();status('The host declined, disconnected, or the request expired. Press Access to retry.');return;}
-  if(row.offer){connectionState('Connecting');status('Host responded. Establishing browser video connection…');await startViewer(id,row.offer,requestId);if(id===epoch){viewerHealthTimer=setInterval(()=>void checkViewerSession(id,requestId),4000);}return;}
-  if(Date.now()>deadline){stop();status(''+name+' is offline or not currently available. Their saved Access privilege remains active.');return;}
+  if(row.offer){connectionState('Connecting');status('Host responded. Establishing browser video connection…');try{await startViewer(id,row.offer,requestId);}catch(e){if(id!==epoch||recovering)return;if(/ICE gathering timed out/i.test(e.message)){await connectionLost(id);return;}throw e;}if(id===epoch&&!recovering){viewerHealthTimer=setInterval(()=>void checkViewerSession(id,requestId),4000);}return;}
+  if(Date.now()>deadline){await connectionLost(id);return;}
   await new Promise(r=>setTimeout(r,2000));
  }
 }
-window.addEventListener('confluence-access',e=>{const d=e.detail||{};if(!d.contactId){status('Choose an accepted friend.');return;}if(!account.signedIn){status('Sign in before connecting.');return;}if(pc||busy){status('End the current session before connecting to another screen.');return;}clearRecovery();recovery={contactId:d.contactId,name:d.name||'your friend',budget:new RecoveryBudget()};run(id=>accessFriend(id,d.contactId,d.name||'your friend'));});
+window.addEventListener('confluence-access',e=>{const d=e.detail||{};if(!d.contactId){status('Choose an accepted friend.');return;}if(!account.signedIn){status('Sign in before connecting.');return;}if(pc||busy){status('End the current session before connecting to another screen.');return;}clearRecovery();recovery={contactId:d.contactId,name:d.name||'your friend',budget:new RecoveryBudget({allowInitial:true})};run(id=>accessFriend(id,d.contactId,d.name||'your friend'));});
 const promptedRequests=new Set();let requestPoll=null;
 async function pollRequests(){
  if(!account.signedIn||pc||busy||browserCapturePending||browserRequestPollBusy||!captureLive())return;

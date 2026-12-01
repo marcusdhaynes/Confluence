@@ -62,9 +62,11 @@ try{
  assert.equal(await host.locator('#browserAccessContact').count(),0);
  console.log('PASS: host privilege save alone brings capture online');
  await viewer.evaluate(()=>location.hash='settings');await viewer.locator('#diagnosticsOpen[data-ready="true"]').click();await viewer.locator('#diagnosticsStart').click();await viewer.locator('#diagnosticsClose').click();
+ const simulateInitialFailure=process.env.CONFLUENCE_NETEM!=='1';
+ if(simulateInitialFailure)await viewer.evaluate(()=>{const proto=RTCPeerConnection.prototype,original=proto.createAnswer;proto.createAnswer=async function(...args){proto.createAnswer=original;throw Error('ICE gathering timed out; simulated first handshake failure');};});
  await viewer.evaluate(()=>location.hash='workspace');await viewer.locator('#dashboardContacts button:has-text("Access")').click();
  await viewer.waitForFunction(()=>document.querySelector('#connection').textContent==='connected'&&document.querySelector('#video').videoWidth>0,{},{timeout:30000}).catch(async e=>{console.log('viewer state',await viewer.locator('#connection').textContent(),await viewer.locator('#status').textContent(),'host state',await host.locator('#connection').textContent(),await host.locator('#status').textContent(),'signaling',!!row?.offer,!!row?.answer);throw e;});
- console.log('PASS: first one-click connection with video');assert.equal(created,1);assert.equal(await host.evaluate(()=>window.captureCalls),1);assert.equal(await viewer.evaluate(()=>window.captureCalls),0);
+ const firstCreated=created;console.log('PASS: one-click connection with video after bounded initial retry');assert.equal(created,simulateInitialFailure?2:1);assert.equal(await host.evaluate(()=>window.captureCalls),1);assert.equal(await viewer.evaluate(()=>window.captureCalls),0);
  assert.equal(await host.locator('#browserScreenRequestDialog').count(),0);
  if(process.env.CONFLUENCE_NETEM==='1'){const {runNetworkBenchmark}=await import('./browser-network-benchmark.mjs');await runNetworkBenchmark(host,viewer);await viewer.locator('#stop').click();}else{
  await host.evaluate(()=>location.hash='workspace');await host.locator('#sessionMic').waitFor({state:'visible'});
@@ -97,7 +99,7 @@ try{
  await viewer.evaluate(()=>{const p=window.latestPeer;Object.defineProperty(p,'connectionState',{configurable:true,get:()=> 'failed'});p.onconnectionstatechange();});
  await viewer.waitForFunction(()=>document.querySelector('#connection').textContent.toLowerCase()==='recovering');
  await viewer.waitForFunction(()=>document.querySelector('#connection').textContent==='connected'&&document.querySelector('#video').videoWidth>0,{},{timeout:45000}).catch(async e=>{console.log('RECOVERY FAILURE',JSON.stringify({created,trace,errors,host:await host.locator('#status').textContent(),hostConnection:await host.locator('#connection').textContent(),hostCapture:await host.locator('#browserAccessState').textContent(),viewer:await viewer.locator('#status').textContent(),viewerConnection:await viewer.locator('#connection').textContent(),row:!!row,offer:!!row?.offer,answer:!!row?.answer}));throw e;});
- assert.ok(created>=2&&created<=4,'recovery must remain within three attempts');const recoveredAt=created;assert.equal(await host.evaluate(()=>window.captureCalls),1);console.log('PASS: bounded automatic browser reconnection',JSON.stringify({attempts:created-1,elapsedMs:Date.now()-recoveryStarted,trace}));
+ assert.ok(created>=firstCreated+1&&created<=firstCreated+3,'recovery must remain within three attempts');const recoveredAt=created;assert.equal(await host.evaluate(()=>window.captureCalls),1);console.log('PASS: bounded automatic browser reconnection',JSON.stringify({attempts:created-firstCreated,elapsedMs:Date.now()-recoveryStarted,trace}));
  await viewer.locator('#stop').click();await host.waitForFunction(()=>document.querySelector('#connection').textContent==='Disconnected',{},{timeout:15000});
  // Second one-click session must reuse the same approved capture.
  await viewer.locator('#dashboardContacts button:has-text("Access")').click();
