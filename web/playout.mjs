@@ -8,7 +8,7 @@ export function playoutMetrics(current,previous){
  return {fps:finite(frames)&&seconds>0?frames/seconds:undefined,dropPct:finite(frames)&&finite(dropped)&&frames+dropped>0?100*dropped/(frames+dropped):undefined,bufferMs:emitted>0&&finite(delay)?1000*delay/emitted:undefined,decodeMs:frames>0&&finite(decode)?1000*decode/frames:undefined,freezes};
 }
 export class ScreenPlayout{
- constructor(){this.target=60;this.good=0;}
+ constructor(){this.target=20;this.good=0;}
  update({jitterMs,loss,freezes,dropPct,rttMs}={}){
   const complete=[jitterMs,loss,freezes].every(finite);
   const severe=(finite(freezes)&&freezes>0)||(finite(loss)&&loss>=3)||(finite(jitterMs)&&jitterMs>=80);
