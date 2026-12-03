@@ -6,6 +6,20 @@ async function storage(owner,value){
  try{return await new Promise((resolve,reject)=>{const tx=db.transaction('identities',value===undefined?'readonly':'readwrite'),store=tx.objectStore('identities'),r=value===undefined?store.get(owner):value===null?store.delete(owner):store.put(value,owner);let result;r.onsuccess=()=>{result=r.result;};tx.oncomplete=()=>resolve(result);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);});}finally{db.close();}
 }
 const hex=bytes=>Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
+// Older WebRTC engines expose the fingerprint in the SDP but not on RTCCertificate.
+export async function certificateFingerprint(certificate){
+ const normalize=v=>String(v||'').replace(/:/g,'').toLowerCase();
+ const direct=normalize(certificate.getFingerprints?.().find(x=>x.algorithm.toLowerCase()==='sha-256')?.value);
+ if(/^[a-f0-9]{64}$/.test(direct))return direct;
+ const peer=new RTCPeerConnection({certificates:[certificate],iceServers:[]});
+ try{
+  peer.createDataChannel('identity-probe');
+  const offer=await peer.createOffer();
+  const fingerprint=normalize(offer.sdp.match(/^a=fingerprint:sha-256 ([0-9a-f:]+)\r?$/im)?.[1]);
+  if(!/^[a-f0-9]{64}$/.test(fingerprint))throw Error('This browser cannot generate a secure device certificate.');
+  return fingerprint;
+ }finally{peer.close();}
+}
 export class OwnedDevices{
  constructor(){this.local=null;this.owner=null;this.generation=0;this.registering=null;}
  async load(){const gen=++this.generation;this.local=null;this.owner=null;if(!account.signedIn)return;const user=await account.getUser();const record=await storage(user.id);if(gen!==this.generation||!account.signedIn)return;this.owner=user.id;this.local=record?.id&&record.certificate?.expires>Date.now()?record:null;}
@@ -23,7 +37,7 @@ export class OwnedDevices{
   let record=await storage(owner);
   if(!record?.certificate||record.certificate.expires<=Date.now()){
    const certificate=await RTCPeerConnection.generateCertificate({name:'ECDSA',namedCurve:'P-256',expires:31536000000});
-   const fingerprint=certificate.getFingerprints().find(x=>x.algorithm.toLowerCase()==='sha-256')?.value.replaceAll(':','').toLowerCase();
+   const fingerprint=await certificateFingerprint(certificate);
    if(!/^[a-f0-9]{64}$/.test(fingerprint||''))throw Error('This browser cannot generate a device certificate.');
    record={certificate,fingerprint,secret:hex(crypto.getRandomValues(new Uint8Array(32)))};
    await storage(owner,record);

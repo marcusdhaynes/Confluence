@@ -42,3 +42,28 @@ jobs:
       - uses: actions/checkout@v5
       - run: |
           node -e 'const m=require("./native-access-extension/manifest.json");if(m.minternet?.nativeCompanion?.file!=="native/ConfluenceHost.exe")throw Error("Missing native companion descriptor");console.log("Source manifest validated; only the native workflow produces an installable .mext.")'
+
+  cross-browser-viewer:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - browser: firefox
+            os: ubuntu-24.04
+          - browser: webkit
+            os: macos-14
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps chromium ${{ matrix.browser }}
+      - run: |
+          python3 -m http.server 8000 --directory web &
+          SERVER=$!
+          trap 'kill "$SERVER" || true' EXIT
+          set -euo pipefail
+          CONFLUENCE_OWNED_DEVICES=1 CONFLUENCE_GUEST_BROWSER=${{ matrix.browser }} node tests/browser-access.mjs

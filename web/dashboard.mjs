@@ -69,7 +69,7 @@ window.addEventListener('confluence-contacts',e=>{contacts=e.detail||[];drawCont
 function directDevice(d){if($('connectionDialog').open)$('connectionDialog').close();go('workspace');window.dispatchEvent(new CustomEvent('confluence-own-access',{detail:{deviceId:d.id,name:d.display_name}}));}
 function drawQuickConnect(){
  const root=$('quickTargets');if(!root)return;
- const visibleDevices=devices.filter(d=>!d.revoked_at&&!d.current&&d.online);
+ const visibleDevices=devices.filter(d=>!d.revoked_at&&!d.current&&d.online&&d.host_ready!==false);
  const visibleFriends=contacts.filter(r=>r.state==='accepted'&&presence.get(r.id)===true);
  const signature=JSON.stringify([visibleDevices.map(d=>[d.id,d.display_name,d.host_ready]),visibleFriends.map(r=>[r.id,r.display_name,r.can_access])]);
  if(root.dataset.signature===signature&&root.childElementCount)return;
@@ -87,7 +87,7 @@ function drawDevices(){
  for(const d of active){
   const card=node('button',null,'device-card device-compact');card.type='button';card.dataset.deviceId=d.id;const dot=node('span',null,'device-presence');dot.dataset.online=String(!!d.online);dot.setAttribute('aria-hidden','true');card.append(node('span',d.display_name),dot);
   card.title=d.display_name+' · '+(d.online?'Online':'Offline');card.setAttribute('aria-label',card.title);
-  card.onclick=()=>{if(d.current){if(!d.host_ready)window.dispatchEvent(new Event('confluence-local-host-enable'));else go('settings');return;}if(!d.online){$('status').textContent=d.display_name+' is offline. Enable hosting on that device.';return;}directDevice(d);};
+  card.onclick=()=>{if(d.current){if(!d.host_ready)window.dispatchEvent(new Event('confluence-local-host-enable'));else go('settings');return;}if(!d.online||d.host_ready===false){$('status').textContent=d.display_name+' is not hosting. Open Confluence on that device and bring its host online.';return;}directDevice(d);};
   root.append(card);
  }
  if(!active.length)root.append(node('div',account.signedIn?'No registered devices.':'Sign in to see your devices.','device-empty'));

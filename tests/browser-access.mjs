@@ -1,13 +1,17 @@
-import {chromium} from 'playwright';
+import {chromium,firefox,webkit} from 'playwright';
 import assert from 'node:assert/strict';
-const browser=await chromium.launch({headless:true,args:['--autoplay-policy=no-user-gesture-required','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']});
+const launch=engine=>engine.launch({headless:true,...(engine===chromium?{args:['--autoplay-policy=no-user-gesture-required','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']}: {})});
+const browser=await launch(chromium);
+const guestEngine=({chromium,firefox,webkit})[process.env.CONFLUENCE_GUEST_BROWSER||'chromium'];
+assert.ok(guestEngine,'Unknown guest browser');
+const guestBrowser=guestEngine===chromium?browser:await launch(guestEngine);
 const contact='12345678-1234-1234-1234-123456789abc';let request;
 let row=null,granted=false,created=0,transientReads=0,renewals=0,hostPermissionsUnavailable=false;let nativeCalls=0;const grants={host:{mic:false,camera:false,folder:false},viewer:{mic:false,camera:false,folder:false}};
 const errors=[];const trace=[];const ownMode=process.env.CONFLUENCE_OWNED_DEVICES==='1';const deviceRows=new Map();let deviceRequest=null,deviceRenewals=0;
 // A pass requires actual connected video within the bounded recovery window.
 const ACCESS_DEADLINE=105000;
 async function setup(who){
- const context=await browser.newContext({viewport:{width:1500,height:1000}});
+ const context=await (who==='host'?browser:guestBrowser).newContext({viewport:{width:1500,height:1000}});
  await context.addInitScript(({who,benchmark,persistentHost})=>{
   if(who==='host'&&persistentHost)document.documentElement?.setAttribute('data-confluence-browser-access-extension','4');
   sessionStorage.setItem('confluence.session.v1',who+'-refresh');
@@ -182,4 +186,4 @@ try{
  }
  }
  }
-}finally{await browser.close();}
+}finally{if(guestBrowser!==browser)await guestBrowser.close();await browser.close();}

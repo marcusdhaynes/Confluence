@@ -6,7 +6,7 @@ import {FriendSignaling,RequestSignaling} from './friends.mjs?v=20261129-browser
 import {Adaptive} from './adaptive.mjs?v=4';
 import {account} from './account.mjs?v=20261202-quick-connect';
 import {Signaling,validId} from './signaling.mjs';
-import {owned} from './owned-devices.mjs?v=5';
+import {owned} from './owned-devices.mjs?v=6';
 const signaling=new Signaling(account), friends=new FriendSignaling(account);let activeSignaling=signaling;
 const requests=new RequestSignaling(account);let pendingHostRequest=null;
 let ownHostSession=false,ownSession=false,ownHeartbeatBusy=false;
@@ -19,7 +19,7 @@ const captureLive=()=>!!browserCapture?.getVideoTracks().some(t=>t.readyState===
 const grantedContact=(rows,id)=>Array.isArray(rows)&&rows.some(r=>r.id===id&&r.state==='accepted'&&r.screen_access===true);
 const grantedCount=rows=>Array.isArray(rows)?rows.filter(r=>r.state==='accepted'&&r.screen_access===true).length:0;
 async function canShareWith(contact){return account.signedIn&&grantedContact(await account.rpc('confluence_contacts_v3'),contact);}
-function renderBrowserAccess(){const ready=captureLive();if(persistentHostMode()&&!ready){$('browserAccessEnable').disabled=true;$('browserAccessDisable').disabled=true;$('privilegeCaptureResume').hidden=true;const message=approvedCount?'Access privileges saved. Persistent Minternet hosting is managed in the browser toolbar.':'Grant Access in Privileges. Minternet manages host availability.';$('browserAccessState').textContent=message;$('privilegeCaptureState').textContent=message;return;}$('browserAccessEnable').disabled=!account.signedIn||browserCapturePending||ready||busy||!!pc||(!approvedCount&&!ownReady());$('browserAccessDisable').disabled=!ready&&!browserCapturePending;const message=ready&&!browserPermissionVerified?'Hosting temporarily suspended while permissions are revalidated. Retrying automatically.':ready?'Ready for one-click access · '+approvedCount+' approved friend(s)'+(ownReady()?' and your devices':'')+'. No connection approval needed.':browserCapturePending?'Waiting for the browser screen picker…':(approvedCount||ownReady())?'Privileges saved. Browser capture is offline. Select a screen once to bring this device online.':'Browser capture is off. Grant Access in Privileges to a friend.';$('browserAccessState').textContent=message;$('privilegeCaptureState').textContent=message;$('privilegeCaptureResume').hidden=ready||!approvedCount;$('privilegeCaptureResume').disabled=$('browserAccessEnable').disabled;}
+function renderBrowserAccess(){const ready=captureLive();if(persistentHostMode()&&!ready){$('browserAccessEnable').disabled=!account.signedIn||browserCapturePending||busy||!!pc||(!approvedCount&&!ownReady());$('browserAccessDisable').disabled=true;$('privilegeCaptureResume').hidden=!approvedCount;$('privilegeCaptureResume').disabled=$('browserAccessEnable').disabled;const message=approvedCount?'Access privileges saved. Persistent Minternet hosting is managed in the browser toolbar; browser hosting is also available here.':'Grant Access in Privileges or bring this browser host online.';$('browserAccessState').textContent=message;$('privilegeCaptureState').textContent=message;return;}$('browserAccessEnable').disabled=!account.signedIn||browserCapturePending||ready||busy||!!pc||(!approvedCount&&!ownReady());$('browserAccessDisable').disabled=!ready&&!browserCapturePending;const message=ready&&!browserPermissionVerified?'Hosting temporarily suspended while permissions are revalidated. Retrying automatically.':ready?'Ready for one-click access · '+approvedCount+' approved friend(s)'+(ownReady()?' and your devices':'')+'. No connection approval needed.':browserCapturePending?'Waiting for the browser screen picker…':(approvedCount||ownReady())?'Privileges saved. Browser capture is offline. Select a screen once to bring this device online.':'Browser capture is off. Grant Access in Privileges to a friend.';$('browserAccessState').textContent=message;$('privilegeCaptureState').textContent=message;$('privilegeCaptureResume').hidden=ready||!approvedCount;$('privilegeCaptureResume').disabled=$('browserAccessEnable').disabled;}
 function disarmBrowserAccess(){browserCaptureGeneration++;browserCapturePending=false;browserPermissionVerified=false;browserPermissionCheck=null;const stream=browserCapture;browserCapture=null;clearInterval(browserMonitor);browserMonitor=null;stream?.getTracks().forEach(t=>t.stop());if(browserSessionContact||ownHostSession){browserSessionContact=null;stop();}if(ownReady()&&account.signedIn)void owned.call('offline').catch(()=>{});renderBrowserAccess();}
 async function checkBrowserPermission(){
  const g=browserCaptureGeneration;
@@ -54,7 +54,7 @@ async function checkBrowserPermission(){
  return check.promise;
 }
 async function loadBrowserContacts(){if(!account.signedIn)return;const g=browserCaptureGeneration;try{const rows=await account.rpc('confluence_contacts_v3');if(account.signedIn&&g===browserCaptureGeneration){approvedCount=grantedCount(rows);renderBrowserAccess();}}catch{}}
-async function armBrowserAccess(save=null){if(persistentHostMode()){if(save)await save();return false;}if(!account.signedIn||browserCapturePending||pc||busy)return false;if(captureLive()){if(save)await save();await checkBrowserPermission();return true;}if(!save&&!approvedCount&&!ownReady())return false;
+async function armBrowserAccess(save=null,explicitBrowser=false){if(persistentHostMode()&&!explicitBrowser){if(save)await save();return false;}if(!account.signedIn||browserCapturePending||pc||busy)return false;if(captureLive()){if(save)await save();await checkBrowserPermission();return true;}if(!save&&!approvedCount&&!ownReady())return false;
  if(!navigator.mediaDevices?.getDisplayMedia){if(save)await save();status('This device cannot host its screen in this browser. Native screen hosting is required.');return false;}
  const g=++browserCaptureGeneration;browserCapturePending=true;renderBrowserAccess();let stream=null;
  try{
@@ -74,7 +74,7 @@ async function armBrowserAccess(save=null){if(persistentHostMode()){if(save)awai
 }
 // Privilege UI calls this only in its local trusted user gesture. Capture is
 // reused for all approved contacts, never granted by an incoming request.
-new MutationObserver(()=>{if(persistentHostMode()&&captureLive())disarmBrowserAccess();renderBrowserAccess();}).observe(document.documentElement,{attributes:true,attributeFilter:['data-confluence-browser-access-extension']});
+new MutationObserver(()=>{renderBrowserAccess();}).observe(document.documentElement,{attributes:true,attributeFilter:['data-confluence-browser-access-extension']});
 window.addEventListener('confluence-save-access',e=>{const d=e.detail;if(typeof d?.save!=='function'||typeof d?.complete!=='function')return;if(persistentHostMode()||!navigator.userActivation?.isActive||captureLive()||browserCapturePending||pc||busy){d.complete(Promise.resolve().then(d.save));return;}d.complete(armBrowserAccess(d.save));});
 
 const deviceService={create:async(_label,sdp)=>{const id=pendingHostRequest;await owned.write('offer',id,sdp);return id;},read:id=>owned.read(id),answer:(id,sdp)=>owned.write('answer',id,sdp),cancel:id=>owned.call('cancel',{p_request:id})};
@@ -130,7 +130,7 @@ function controls(){
 }
 function makePeer(myEpoch){
  const peer=new RTCPeerConnection({iceServers:currentIceServers(),iceCandidatePoolSize:1,bundlePolicy:'max-bundle',...(ownSession&&owned.local?{certificates:[owned.local.certificate]}:{})});
- peer.onconnectionstatechange=()=>{if(epoch!==myEpoch)return;collaboration?.render();const state=peer.connectionState;connectionState(state);
+ peer.onconnectionstatechange=()=>{if(epoch!==myEpoch)return;collaboration?.render();const state=peer.connectionState;connectionState(state==='connected'&&role==='viewer'&&recovery&&!viewerFrameSeen?'Waiting for video':state);
  if(state==='connected'){if(role==='viewer')reportConnectionStage('connected');clearTimeout(disconnectTimer);disconnectTimer=null;if(recovery&&role==='viewer'){if(!viewerFrameSeen)viewerFrameDeadline=Date.now()+FIRST_FRAME_TIMEOUT;status('Network connected. Waiting for screen video…');}}
  if(state==='disconnected'&&!disconnectTimer){status('Network interrupted. Waiting for recovery…');disconnectTimer=setTimeout(()=>{disconnectTimer=null;if(epoch===myEpoch&&peer.connectionState==='disconnected')void connectionLost(myEpoch);},DISCONNECT_GRACE);}
  if(state==='failed')void connectionLost(myEpoch);
@@ -273,7 +273,7 @@ $('answer').onclick=()=>run(async id=>{const peer=pc;if(!peer||role!=='host')thr
 $('copy').onclick=async()=>{try{await navigator.clipboard.writeText(outgoing.value);status('Copied. Exchange privately.');}catch{outgoing.select();status('Select and copy the message manually.');}};
 $('saveIce').onclick=()=>{try{const servers=parseIceServers($('iceConfig').value);sessionStorage.setItem(ICE_KEY,JSON.stringify(servers));status('Connection settings saved. Disconnect and reconnect to apply them.');}catch(e){status('Invalid connection settings: '+e.message);}};
 $('defaultIce').onclick=()=>{sessionStorage.removeItem(ICE_KEY);loadIceSettings();status('Default STUN servers restored. Add a TURN server for relay fallback.');};
-$('sessionMic').onclick=()=>void collaboration?.toggle('mic');$('sessionCamera').onclick=()=>void collaboration?.toggle('camera');$('sessionFiles').onclick=()=>{if(!$('fileDialog').open)$('fileDialog').showModal();};$('fileClose').onclick=()=>$('fileDialog').close();$('fileChoose').onchange=e=>{const file=e.target.files?.[0];e.target.value='';if(file)void collaboration?.offer(file);};$('fileAccept').onclick=()=>collaboration?.accept();$('fileDecline').onclick=()=>collaboration?.decline();$('fileCancel').onclick=()=>collaboration?.cancel();$('playRemoteMedia').onclick=()=>{for(const id of ['remoteMic','remoteCamera'])if($(id).srcObject)$(id).play().catch(()=>{});$('playRemoteMedia').hidden=true;};$('stop').onclick=stop;$('browserAccessEnable').onclick=()=>void armBrowserAccess().catch(()=>{});$('privilegeCaptureResume').onclick=()=>void armBrowserAccess().catch(()=>{});$('browserAccessDisable').onclick=()=>{disarmBrowserAccess();status('Browser access disabled.');};$('accessSetupLink').onclick=()=>{location.hash='permissions';void loadBrowserContacts();};window.addEventListener('pagehide',()=>{disarmBrowserAccess();stop();});loadIceSettings();controls();
+$('sessionMic').onclick=()=>void collaboration?.toggle('mic');$('sessionCamera').onclick=()=>void collaboration?.toggle('camera');$('sessionFiles').onclick=()=>{if(!$('fileDialog').open)$('fileDialog').showModal();};$('fileClose').onclick=()=>$('fileDialog').close();$('fileChoose').onchange=e=>{const file=e.target.files?.[0];e.target.value='';if(file)void collaboration?.offer(file);};$('fileAccept').onclick=()=>collaboration?.accept();$('fileDecline').onclick=()=>collaboration?.decline();$('fileCancel').onclick=()=>collaboration?.cancel();$('playRemoteMedia').onclick=()=>{for(const id of ['remoteMic','remoteCamera'])if($(id).srcObject)$(id).play().catch(()=>{});$('playRemoteMedia').hidden=true;};$('stop').onclick=stop;$('browserAccessEnable').onclick=()=>void armBrowserAccess(null,true).catch(()=>{});$('privilegeCaptureResume').onclick=()=>void armBrowserAccess(null,true).catch(()=>{});$('browserAccessDisable').onclick=()=>{disarmBrowserAccess();status('Browser access disabled.');};$('accessSetupLink').onclick=()=>{location.hash='permissions';void loadBrowserContacts();};window.addEventListener('pagehide',()=>{disarmBrowserAccess();stop();});loadIceSettings();controls();
 
 // Permission-based direct access. Recovery never invokes native hosting, never
 // grants new privileges and never reopens a deliberately ended session.
@@ -281,7 +281,7 @@ async function checkViewerSession(id,code){
  if(id!==epoch||viewerHealthBusy||recovering||!pc||pc.connectionState!=='connected')return;
  if(!viewerFrameSeen){
   screenPlayback?.ensurePlaying();
-  if(viewerHasFrame()){reportConnectionStage('video');viewerFrameSeen=true;lastDecodedAt=Date.now();lastDecodedFrames=video.getVideoPlaybackQuality?.().totalVideoFrames||0;recovery?.budget.connected(Date.now());status('Browser connection established.');}
+  if(viewerHasFrame()){reportConnectionStage('video');viewerFrameSeen=true;lastDecodedAt=Date.now();lastDecodedFrames=video.getVideoPlaybackQuality?.().totalVideoFrames||0;recovery?.budget.connected(Date.now());connectionState('connected');status('Browser connection established.');}
   else if(viewerFrameDeadline&&Date.now()>=viewerFrameDeadline){await connectionLost(id,{missingFrame:true});return;}
  }
  if(viewerFrameSeen){const n=video.getVideoPlaybackQuality?.().totalVideoFrames;if(Number.isFinite(n)){if(n>lastDecodedFrames){lastDecodedFrames=n;lastDecodedAt=Date.now();}else if(!document.hidden&&lastDecodedAt&&Date.now()-lastDecodedAt>12000){await connectionLost(id,{missingFrame:true,stalledFrame:true});return;}}}
@@ -294,7 +294,7 @@ async function connectionLost(id,{missingFrame=false,stalledFrame=false}={}){
  }
  if((role!==null&&role!=='viewer')||!recovery||!invite||(activeSignaling!==requestService&&activeSignaling!==deviceService)){stop();status('Connection failed. Browser host is ready if capture remains active.');return;}
  const target=recovery,code=invite,service=activeSignaling;const delay=target.budget.next(Date.now());
- if(delay===null){reportConnectionStage('failed');stop();status('Could not reach the host after automatic retries. Saved Access remains active; press Access to try again.');return;}
+ if(delay===null){reportConnectionStage('failed');stop();status('Could not reach the host after automatic retries. Check that the host is actively sharing and that the network permits WebRTC; restrictive networks may need a TURN relay. Saved Access remains active.');return;}
  recovering=true;connectionState('Recovering');status('Connection lost. Checking authorization before reconnecting…');
  try{
   const [row,contacts]=await Promise.all([retrySignalingRead(()=>service.read(code),{active:()=>id===epoch&&recovery===target&&account.signedIn}),retrySignalingRead(()=>target.own?owned.list():account.rpc('confluence_contacts_v3'),{active:()=>id===epoch&&recovery===target&&account.signedIn})]);
@@ -329,6 +329,7 @@ async function accessFriend(id,contactId,name,own=false){
 }
 function beginDirectAccess(contactId,name,own=false){
  if(!account.signedIn){status('Sign in before connecting.');return;}
+ if(typeof RTCPeerConnection!=='function'){status('This browser does not support WebRTC. Open Confluence in a modern browser.');return;}
  if(role==='host'||browserCapturePending||(busy&&!recovery)){status('End the current hosting or manual session before connecting.');return;}
  // Clicking a saved target must not be swallowed by a stuck prior viewer.
  // The old request ID is cancelled independently; the epoch invalidates its
@@ -346,7 +347,7 @@ function beginDirectAccess(contactId,name,own=false){
 window.addEventListener('confluence-access',e=>{const d=e.detail||{};if(!d.contactId){status('Choose an accepted friend.');return;}beginDirectAccess(d.contactId,d.name||'your friend');});
 window.addEventListener('confluence-own-access',e=>{const d=e.detail||{};if(!d.deviceId||d.deviceId===owned.local?.id)return;beginDirectAccess(d.deviceId,d.name||'your device',true);});
 window.addEventListener('confluence-local-device',renderBrowserAccess);
-window.addEventListener('confluence-local-host-enable',()=>{if(!navigator.userActivation?.isActive||!ownReady()||!account.signedIn)return;if(persistentHostMode()){location.hash='settings';status('Click the Confluence extension Connect icon to enable this device.');return;}if(!navigator.mediaDevices?.getDisplayMedia){status('This browser cannot share its screen. Native screen hosting is required.');return;}void armBrowserAccess().catch(e=>status(e.message));});
+window.addEventListener('confluence-local-host-enable',()=>{if(!navigator.userActivation?.isActive||!ownReady()||!account.signedIn)return;if(!navigator.mediaDevices?.getDisplayMedia){status('This browser cannot share its screen. Native screen hosting is required.');return;}void armBrowserAccess(null,true).catch(e=>status(e.message));});
 window.addEventListener('confluence-device-revoked',()=>{if(ownSession)stop();disarmBrowserAccess();});
 const promptedRequests=new Set();let requestPoll=null;
 async function pollRequests(){

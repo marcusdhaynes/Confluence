@@ -1,6 +1,6 @@
 import {readUsername} from './account-manager.mjs?v=20261202-shared-view1';
 import {account,oauthURL,SOCIAL_PROVIDERS} from './account.mjs?v=20261202-quick-connect';
-import {owned} from './owned-devices.mjs?v=5';
+import {owned} from './owned-devices.mjs?v=6';
 import {completeHostLink,forgetHostLink,pendingHostLink,clearPendingHostLink} from './native-host-link.mjs?v=3';
 const $=id=>document.getElementById(id);
 const buttons=['accountLogin','accountSignup','accountLogout','deviceAdd','deviceRefresh','resendEmail','showLogin','showSignup','backToLogin'];
@@ -48,7 +48,7 @@ async function refresh(){
    b.type='button';b.className='device-compact';b.dataset.deviceId=row.id;name.textContent=row.display_name;dot.className='device-presence';dot.dataset.online=String(!!row.online);dot.setAttribute('aria-hidden','true');b.append(name,dot);
    b.setAttribute('aria-label',row.display_name+' · '+(row.online?'Online':'Offline'));
    b.title=row.current?'This device · '+(row.online?'Online':'Click to enable hosting'):row.online?'Access '+row.display_name:'Offline · enable hosting on this device';
-   b.onclick=()=>{if(row.current){if(!row.host_ready)window.dispatchEvent(new Event('confluence-local-host-enable'));else location.hash='settings';return;}if(!row.online){message(row.display_name+' is offline. Enable hosting on that device.');return;}window.dispatchEvent(new CustomEvent('confluence-own-access',{detail:{deviceId:row.id,name:row.display_name}}));location.hash='workspace';};
+   b.onclick=()=>{if(row.current){if(!row.host_ready)window.dispatchEvent(new Event('confluence-local-host-enable'));else location.hash='settings';return;}if(!row.online||row.host_ready===false){message(row.display_name+' is not hosting. Open Confluence on that device and bring its host online.');return;}window.dispatchEvent(new CustomEvent('confluence-own-access',{detail:{deviceId:row.id,name:row.display_name}}));location.hash='workspace';};
    const revoke=()=>run(async()=>{if(!confirm('Revoke '+row.display_name+'?'))return;await account.revoke(row.id);if(row.current){window.dispatchEvent(new Event('confluence-device-revoked'));await owned.forget();}await refresh();message('Device revoked.');});
    b.addEventListener('contextmenu',e=>{e.preventDefault();void revoke();});b.addEventListener('keydown',e=>{if(e.key==='Delete'){e.preventDefault();void revoke();}});
    li.append(b);list.append(li);
