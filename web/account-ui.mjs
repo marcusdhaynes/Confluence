@@ -1,10 +1,22 @@
 import {readUsername} from './account-manager.mjs?v=20261202-shared-view1';
 import {account,oauthURL,SOCIAL_PROVIDERS} from './account.mjs?v=20261201-hostlink2';
 import {owned} from './owned-devices.mjs?v=3';
-import {completeHostLink,forgetHostLink,pendingHostLink} from './native-host-link.mjs?v=2';
+import {completeHostLink,forgetHostLink,pendingHostLink,clearPendingHostLink} from './native-host-link.mjs?v=3';
 const $=id=>document.getElementById(id);
 const buttons=['accountLogin','accountSignup','accountLogout','deviceAdd','deviceRefresh','resendEmail','showLogin','showSignup','backToLogin'];
 let providerStatus=null,sharedUser=null,sharedName=null,sharedRevision=0;
+let hostLinkBusy=null,hostLinkWanted=false,hostLinkSigningOut=false,hostLinkChallenge=null,hostLinkDeadline=0;
+function syncNativeLink(challenge){
+ const pending=pendingHostLink(challenge);
+ if(pending&&pending!==hostLinkChallenge){hostLinkChallenge=pending;hostLinkDeadline=Date.now()+300000;}
+ if(pending&&Date.now()>=hostLinkDeadline){clearPendingHostLink(pending);return;}
+ if(!account.signedIn||hostLinkSigningOut)return;
+ if(hostLinkBusy){hostLinkWanted=true;return;}
+ hostLinkWanted=false;
+ hostLinkBusy=completeHostLink(account,undefined,owned.local).catch(()=>false).finally(()=>{hostLinkBusy=null;if(hostLinkWanted&&!hostLinkSigningOut&&account.signedIn)syncNativeLink();});
+}
+// Retry only an explicitly requested native Connect, never an unsolicited guest.
+setInterval(()=>{if(pendingHostLink()&&!hostLinkBusy)syncNativeLink();},2500);
 let busy=false,mode='login',pendingEmail='',pendingName='',booting=true;
 const KEY='confluence.signup.pkce.v1';
 function message(text){$('accountStatus').textContent=text;$('accountInlineStatus').textContent=text;}
@@ -56,17 +68,27 @@ account.providers().then(status=>{providerStatus=status;controls();}).catch(()=>
 async function refreshSharedAccount(force=false){if(!account.signedIn)return;const n=++sharedRevision,verified=await account.getUser(),value=await readUsername(account,verified.id);if(n!==sharedRevision||!account.signedIn)return;if(force||sharedUser!==verified.id||sharedName!==value){sharedUser=verified.id;sharedName=value;window.ConfluenceSomnielPanel.showSomnielAccount($('somnielLoginMount'),{identity:account,user:verified,username:value,providers:providerStatus||{},onSignOut:()=>$('accountLogout').click(),onSaved:v=>{sharedName=v;$('memberMessage').textContent='@'+v;}});}$('memberMessage').textContent=value?'@'+value:'Choose your Somniel username.';if(!value&&location.hash!=='#account')location.hash='account';}
 window.addEventListener('hashchange',()=>{if(location.hash==='#account'&&account.signedIn)void refreshSharedAccount().catch(e=>message(e.message));});
 window.addEventListener('focus',()=>{if(location.hash==='#account'&&account.signedIn)void refreshSharedAccount().catch(e=>message(e.message));});
-async function enterWorkspace({navigate=true,name=''}={}){$('accountPassword').value='';$('confirmPassword').value='';$('memberMessage').textContent='You are signed in.';if(name)$('profileName').value=name;message('');controls();try{await refreshSharedAccount(true);}catch(e){message(e.message);location.hash='account';}if(navigate&&sharedName)location.hash='workspace';try{await owned.load();await refresh();void completeHostLink(account,undefined,owned.local).catch(()=>{});}catch(e){message('Signed in. Devices could not be loaded: '+e.message);}}
+async function enterWorkspace({navigate=true,name=''}={}){
+ $('accountPassword').value='';$('confirmPassword').value='';$('memberMessage').textContent='You are signed in.';if(name)$('profileName').value=name;message('');hostLinkSigningOut=false;controls();
+ // Native connection is independent of the username panel and device-list
+ // request. Load the local identity first; do not gate the handoff on UI calls.
+ try{await owned.load();}catch(e){message('Signed in. Local device could not be loaded: '+e.message);}
+ syncNativeLink();
+ try{await refreshSharedAccount(true);}catch(e){message(e.message);location.hash='account';}
+ if(navigate&&sharedName)location.hash='workspace';
+ try{await refresh();}catch(e){message('Signed in. Devices could not be loaded: '+e.message);}
+}
+
 $('showLogin').onclick=()=>screen('login');$('showSignup').onclick=()=>screen('signup');$('backToLogin').onclick=()=>{screen('login');$('accountEmail').value=pendingEmail;};
 $('togglePassword').onclick=()=>{const p=$('accountPassword'),show=p.type==='password';p.type=show?'text':'password';$('togglePassword').textContent=show?'Hide':'Show';$('togglePassword').setAttribute('aria-label',show?'Hide password':'Show password');};
 $('authForm').onsubmit=e=>{e.preventDefault();if(mode==='verify')return;run(async()=>{const email=$('accountEmail').value.trim().toLowerCase(),password=$('accountPassword').value;if(mode==='signup'){const name=$('signupName').value.trim();if(email!==$('confirmEmail').value.trim().toLowerCase())throw Error('Email addresses do not match.');if(password!==$('confirmPassword').value)throw Error('Passwords do not match.');if(password.length<8)throw Error('Use at least 8 characters.');if(!name)throw Error('Enter your display name.');pendingEmail=email;pendingName=name;message('Creating your account…');const challenge=await createChallenge(email,name);const signed=await account.signUp(email,password,{redirectTo:redirectTo(),challenge,name});if(signed){clearPending();await enterWorkspace({name});}else{screen('verify');$('verificationText').textContent='We sent a verification link to '+email+'. Open it to finish registration.';}}else{message('Signing in…');await account.signIn(email,password);const p=getPending();clearPending();await enterWorkspace({name:p?.email===email?p.name:''});}});};
 $('resendEmail').onclick=()=>run(async()=>{const p=getPending();if(!pendingEmail&&!p?.email)throw Error('Return to registration and enter your email.');const email=pendingEmail||p.email;await account.request('/auth/v1/resend?redirect_to='+encodeURIComponent(redirectTo()),{type:'signup',email});message('Verification email requested. Check your inbox and spam folder.');});
-$('accountLogout').onclick=()=>run(async()=>{window.dispatchEvent(new Event('confluence-account-signout'));try{await forgetHostLink(account).catch(()=>{});await account.signOut();}finally{owned.clear();clearPending();screen('login');$('deviceList').replaceChildren();delete $('deviceList').dataset.signature;$('deviceCount').textContent='—';window.dispatchEvent(new CustomEvent('confluence-devices',{detail:[]}));location.hash='account';message('Signed out.');}});
-$('deviceAdd').onclick=()=>run(async()=>{const name=$('deviceName').value.trim()||((navigator.userAgentData?.platform||navigator.platform||'Browser')+' device');await owned.register(name);await refresh();void completeHostLink(account,undefined,owned.local).catch(()=>{});message('This device is registered. Bring it online in Settings to allow Access from your other devices.');});
+$('accountLogout').onclick=()=>run(async()=>{hostLinkSigningOut=true;hostLinkWanted=false;clearPendingHostLink();window.dispatchEvent(new Event('confluence-account-signout'));try{await hostLinkBusy;await forgetHostLink(account).catch(()=>{});await account.signOut();}finally{owned.clear();clearPending();screen('login');$('deviceList').replaceChildren();delete $('deviceList').dataset.signature;$('deviceCount').textContent='—';window.dispatchEvent(new CustomEvent('confluence-devices',{detail:[]}));location.hash='account';message('Signed out.');}});
+$('deviceAdd').onclick=()=>run(async()=>{const name=$('deviceName').value.trim()||((navigator.userAgentData?.platform||navigator.platform||'Browser')+' device');await owned.register(name);syncNativeLink();await refresh();message('This device is registered. Bring it online in Settings to allow Access from your other devices.');});
 $('deviceRefresh').onclick=()=>run(refresh);
 setInterval(()=>{if(account.signedIn&&!busy&&!booting)void refresh().catch(()=>{});},5000);
 window.addEventListener('focus',()=>{if(account.signedIn&&!booting)void refresh().catch(()=>{});});
 $('deviceName').placeholder=(navigator.userAgentData?.platform||navigator.platform||'Browser')+' device';
 async function boot(){controls();let notice='';const url=new URL(location.href);if(url.searchParams.has('host_link')){pendingHostLink(url.searchParams.get('host_link'));url.searchParams.delete('host_link');history.replaceState(null,'',url.pathname+url.search+url.hash);}const code=url.searchParams.get('code'),fragment=new URLSearchParams(url.hash.slice(1)),callback=!!code||url.searchParams.has('error')||fragment.has('access_token')||fragment.has('error');try{if(callback){history.replaceState(null,'',url.pathname+'#account');const p=getPending();if(code&&p?.verifier){await account.exchangeCode(code,p.verifier);clearPending();booting=false;await enterWorkspace({name:p.name});return;}notice=url.searchParams.has('error')||fragment.has('error')?'Social sign-in could not be completed. Please try again.':'Verification link opened. Sign in to continue.';}if(await account.restore()){booting=false;await enterWorkspace({navigate:callback||!location.hash});return;}}catch(e){notice=callback?'Your sign-in link could not be completed. Please try again.': 'Your session expired. Please sign in again.';}finally{booting=false;controls();}screen('login');const p=getPending();if(p?.email)$('accountEmail').value=p.email;if(callback||!location.hash)location.hash='account';if(notice)message(notice);}
-window.addEventListener('confluence-native-connect',e=>{if(account.signedIn)void completeHostLink(account,e.detail,owned.local).catch(()=>{});});
+window.addEventListener('confluence-native-connect',e=>{if(account.signedIn)syncNativeLink(e.detail);});
 boot();

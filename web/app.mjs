@@ -46,7 +46,8 @@ async function checkBrowserPermission(){
    // Stop remote media on uncertain permissions, retaining only the original
    // locally selected capture. Never invoke a screen picker for a guest.
    if(browserSessionContact||ownHostSession)stop(false,{preserveRequest:true});
-   if(ownReady())void owned.call('offline').catch(()=>{});
+   // Stop renewing presence; its short lease expires automatically. Do not
+   // cancel still-authorized owned-device requests during transient failures.
    renderBrowserAccess();status('Temporary permissions outage. Hosting suspended; automatic revalidation active.');
   }finally{if(browserPermissionCheck===check)browserPermissionCheck=null;}
  })();
@@ -324,7 +325,7 @@ window.addEventListener('confluence-local-host-enable',()=>{if(!navigator.userAc
 window.addEventListener('confluence-device-revoked',()=>{if(ownSession)stop();disarmBrowserAccess();});
 const promptedRequests=new Set();let requestPoll=null;
 async function pollRequests(){
- if(account.signedIn&&captureLive()&&browserPermissionVerified&&ownReady()&&!ownHeartbeatBusy){const g=browserCaptureGeneration;ownHeartbeatBusy=true;try{await owned.call('online');if(g!==browserCaptureGeneration||!captureLive()||!browserPermissionVerified)await owned.call('offline');}catch{if(ownHostSession)stop();}finally{ownHeartbeatBusy=false;}}
+ if(account.signedIn&&captureLive()&&browserPermissionVerified&&ownReady()&&!ownHeartbeatBusy){const g=browserCaptureGeneration;ownHeartbeatBusy=true;try{await owned.call('online');if(g!==browserCaptureGeneration||!captureLive())await owned.call('offline');}catch{if(ownHostSession)stop();}finally{ownHeartbeatBusy=false;}}
  if(!account.signedIn||pc||busy||browserCapturePending||browserRequestPollBusy||!captureLive()||!browserPermissionVerified)return;
  browserRequestPollBusy=true;const g=browserCaptureGeneration;
  try{if(ownReady()){const pending=await owned.call('pending');if(g!==browserCaptureGeneration||pc||busy||!captureLive()||!browserPermissionVerified||!account.signedIn)return;const incoming=Array.isArray(pending)&&pending[0];if(incoming){pendingHostRequest=validId(incoming.id);ownHostSession=true;ownSession=true;await run(async id=>{activeSignaling=deviceService;cloud=true;invite=pendingHostRequest;connectionState('Preparing');status('Connecting your device…');await startHost(id,true,browserCapture.clone());});return;}}

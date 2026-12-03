@@ -18,6 +18,7 @@ export async function rememberHostLink(account,device=null){
  await storage({owner:user.id,proof,deviceId:device?.id||null});return true;
 }
 export async function forgetHostLink(account){
+ clearPendingHostLink();
  const record=await storage();await storage(null);
  if(valid(record?.proof)&&account.signedIn)await account.rpc('confluence_native_link',{p_action:'forget',p_proof:record.proof}).catch(()=>{});
 }
@@ -30,8 +31,11 @@ export async function authorizeHostLink(challenge){
 export function pendingHostLink(challenge){
  try{if(valid(challenge))sessionStorage.setItem(PENDING,challenge);const p=sessionStorage.getItem(PENDING);return valid(p)?p:null;}catch{return null;}
 }
+export function clearPendingHostLink(expected=null){try{if(!expected||sessionStorage.getItem(PENDING)===expected)sessionStorage.removeItem(PENDING);}catch{}}
 export async function completeHostLink(account,challenge,device=null){
- if(!await rememberHostLink(account,device))return false;
- const p=pendingHostLink(challenge);if(!p)return false;
- if(await authorizeHostLink(p)){try{sessionStorage.removeItem(PENDING);}catch{}return true;}return false;
+ // Remember the native Connect challenge before any network operation.
+ // A temporary error must not lose the user's explicit pending request.
+ const p=pendingHostLink(challenge);
+ if(!await rememberHostLink(account,device)||!account.signedIn||!p)return false;
+ if(await authorizeHostLink(p)){clearPendingHostLink(p);return true;}return false;
 }

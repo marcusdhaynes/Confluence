@@ -8,10 +8,10 @@ try{
 }catch{source='recovery';panel=await import('./somniel-login-recovery.mjs?v=20261202-global');}
 const root=document.getElementById('somnielLoginMount');
 panel.mountSomnielLogin(root,{appName:'your Confluence workspace',inlineAccount:true});root.dataset.source=source;window.ConfluenceSomnielPanel=panel;
-await import('./app.mjs?v=20261202-access20');
+await import('./app.mjs?v=20261202-access20b');
 await import('./social-ui.mjs?v=20261201-hostlink2');
 await import('./dashboard.mjs?v=20261202-access20');
-await import('./account-ui.mjs?v=20261202-global');
+await import('./account-ui.mjs?v=20261202-link-recovery');
 
 
 const {startViewportLayout}=await import('./viewport-layout.mjs?v=20261130-strip1');startViewportLayout();
