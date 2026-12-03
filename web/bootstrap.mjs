@@ -10,10 +10,10 @@ const root=document.getElementById('somnielLoginMount');
 panel.mountSomnielLogin(root,{appName:'your Confluence workspace',inlineAccount:true});root.dataset.source=source;window.ConfluenceSomnielPanel=panel;
 await import('./app.mjs?v=20261202-access20b');
 await import('./social-ui.mjs?v=20261201-hostlink2');
-await import('./dashboard.mjs?v=20261202-access20');
+await import('./dashboard.mjs?v=20261202-shared-canvas1');
 await import('./account-ui.mjs?v=20261202-link-recovery');
 
 
-const {startViewportLayout}=await import('./viewport-layout.mjs?v=20261130-strip1');startViewportLayout();
+const {startViewportLayout}=await import('./viewport-layout.mjs?v=20261202-shared-canvas1');startViewportLayout();
 
 const {mountDiagnostics}=await import('./diagnostics-ui.mjs?v=4');mountDiagnostics();

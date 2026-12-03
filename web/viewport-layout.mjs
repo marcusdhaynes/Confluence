@@ -2,7 +2,6 @@
 const $=id=>document.getElementById(id);
 const narrow=()=>innerWidth<=850;
 const short=()=>innerHeight<650;
-const compactWorkspace=()=>matchMedia('(max-width:1100px), (max-height:820px)').matches;
 const state=new Map();
 const lists={dashboardContacts:[3,2],dashboardDevices:[2,1],dashboardSessions:[3,2],contactsList:[3,1],deviceList:[4,2],searchResult:[2,1]};
 let pending=0;
@@ -18,48 +17,34 @@ function paginate(id){
  rows.forEach((row,i)=>{const hide=i<item.index*size||i>=(item.index+1)*size;if(row.hidden!==hide)row.hidden=hide;});
  const hidden=pages<=1;if(item.controls.hidden!==hidden)item.controls.hidden=hidden;item.prev.disabled=item.index===0;item.next.disabled=item.index>=pages-1;const text=(item.index+1)+' / '+pages;if(item.label.textContent!==text)item.label.textContent=text;
 }
-function fitPage(){
- const main=document.querySelector('main'),page=main.querySelector('.page:not([hidden])');if(!page)return;
- const c=getComputedStyle(main),width=Math.floor(main.clientWidth-(parseFloat(c.paddingLeft)||0)-(parseFloat(c.paddingRight)||0));
- const available=Math.max(1,Math.floor(document.documentElement.clientHeight-main.getBoundingClientRect().top-(parseFloat(c.paddingTop)||0)-(parseFloat(c.paddingBottom)||0)-outer(main.querySelector('footer'))));
- if(width<=0)return;
- set(page,'--workspace-height',available+'px');
- // A compact session uses the actual remaining height, not a scaled screenshot.
- // Preserve normal browser zoom and keep the video area flexible.
- if(page.id==='workspace'&&compactWorkspace()&&page.dataset.view==='session'){
-  set(page,'--viewport-page-width','100%');set(page,'--viewport-page-scale','1');return;
- }
- // Fit the embedded login independently of the outer account page. Keep the
- // right edge anchored at the workspace padding even when the panel is scaled.
- const guest=$('authGuest'),mount=$('somnielLoginMount');
- if(page.id==='account'&&!guest.hidden&&mount.getClientRects().length){
-  set(page,'--viewport-page-width',width+'px');set(page,'--viewport-page-scale','1');
+// Keep the sidebar and all pages in the same coordinate system. On small
+// screens scale a 960px design canvas to the actual viewport width. Vertical
+// scrolling is intentional, like the reference layout; browser zoom remains available.
+function fitCanvas(){
+ const root=document.documentElement,shell=document.querySelector('.shell');
+ const width=root.clientWidth,height=root.clientHeight;
+ if(!width||!height||!shell)return;
+ const designWidth=Math.max(960,width),scale=width/designWidth;
+ set(shell,'--app-layout-width',designWidth+'px');
+ set(shell,'--app-scale',String(scale));
+ set(shell,'--app-layout-height',height/scale+'px');
+ set(shell,'--app-dialog-height',Math.max(120,height/scale-24)+'px');
+ const mount=$('somnielLoginMount'),guest=$('authGuest');
+ if(!$('account').hidden&&!guest.hidden&&mount.getClientRects().length){
+  const top=mount.getBoundingClientRect().top,available=Math.max(1,(height-top)/scale-12);
   const natural=mount.offsetHeight;
-  const naturalWidth=mount.offsetWidth;
-  if(natural&&naturalWidth){const scale=Math.min(1,Math.max(.05,Math.floor(Math.min(available/natural,width/naturalWidth)*1000)/1000));set(mount,'--confluence-fit-login-scale',String(scale));}
-  return;
+  if(natural)set(mount,'--confluence-fit-login-scale',String(Math.min(1,Math.max(.05,Math.floor(available/natural*1000)/1000))));
  }
- // Fixed natural width prevents zoom-induced reflow oscillation. Zoom affects layout, not just pixels.
- set(page,'--viewport-page-width',width+'px');
- const height=page.offsetHeight;if(!height)return;
- const scale=Math.min(1,Math.max(.05,Math.floor(available/height*1000)/1000));
- set(page,'--viewport-page-scale',String(Math.max(.01,scale)));
 }
-function fitDialog(){
- const d=$('connectionDialog');if(!d?.open)return;
- const width=Math.min(480,Math.max(1,innerWidth-24));
- set(d,'--viewport-dialog-width',width+'px');
- const height=d.offsetHeight;if(!height)return;
- set(d,'--viewport-dialog-scale',String(Math.max(.01,Math.min(1,Math.floor((document.documentElement.clientHeight-24)/height*1000)/1000))));
-}
-function update(){pending=0;for(const id of Object.keys(lists))paginate(id);fitPage();fitDialog();}
+function update(){pending=0;fitCanvas();for(const id of Object.keys(lists))paginate(id);}
 export function startViewportLayout(){
  const workspace=$('workspace'),bar=$('workspaceViews');
- function view(name){workspace.dataset.view=name;for(const b of bar.querySelectorAll('button'))b.setAttribute('aria-pressed',String(b.dataset.view===name));schedule();}
- bar.addEventListener('click',e=>{const b=e.target.closest('button[data-view]');if(b)view(b.dataset.view);});
- function route(){const hash=location.hash.slice(1);view(hash==='permissions'?'permissions':hash==='sessions'?'devices':'session');window.scrollTo(0,0);schedule();}
+ const targets={session:'.session-frame',people:'.people-panel',permissions:'.permission-panel',devices:'.devices-panel',profile:'.profile-panel'};
+ function view(name,scroll=false){workspace.dataset.view=name;for(const b of bar.querySelectorAll('button'))b.setAttribute('aria-pressed',String(b.dataset.view===name));if(scroll){const el=workspace.querySelector(targets[name]);el?.scrollIntoView({block:'start',inline:'nearest',behavior:'instant'});}schedule();}
+ bar.addEventListener('click',e=>{const b=e.target.closest('button[data-view]');if(b)view(b.dataset.view,true);});
+ function route(){const hash=location.hash.slice(1);const name=hash==='permissions'?'permissions':hash==='sessions'?'devices':'session';view(name);if(name!=='session')requestAnimationFrame(()=>view(name,true));else window.scrollTo(0,0);schedule();}
  window.addEventListener('hashchange',route);window.addEventListener('resize',schedule,{passive:true});window.visualViewport?.addEventListener('resize',schedule,{passive:true});
- const observer=new ResizeObserver(schedule);for(const el of document.querySelectorAll('main,.page,.topbar,.sidebar,#connectionDialog,main>footer'))observer.observe(el);
+ const observer=new ResizeObserver(schedule);for(const el of document.querySelectorAll('main,.page,.topbar,.sidebar,#connectionDialog,main>footer'))observer.observe(el);observer.observe(document.documentElement);
  const mutations=new MutationObserver(schedule);mutations.observe(document.querySelector('main'),{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['hidden','open','data-mode']});
  document.fonts?.ready.then(schedule);route();schedule();
 }

@@ -75,22 +75,29 @@ try{
  await page.waitForURL('**/#workspace');
  await page.locator('#workspace').waitFor({state:'visible'});
  assert.ok(calls.find(c=>c.grant==='password'));
- // Check all pages and mobile workspace panels without requiring document scrolling.
- const fitVisible=async()=>{await page.waitForFunction(()=>{const p=document.querySelector('main>.page:not([hidden])');if(!p)return false;const r=p.getBoundingClientRect();return r.bottom<=innerHeight&&r.right<=innerWidth+1&&document.documentElement.scrollHeight<=innerHeight+2&&document.documentElement.scrollWidth<=innerWidth+1;},{},{timeout:6000});};
+ // Every route uses the same left navigation and compact canvas.
+ const fitVisible=async()=>{await page.waitForFunction(()=>{const p=document.querySelector('main>.page:not([hidden])');if(!p)return false;const r=p.getBoundingClientRect(),side=document.querySelector('.sidebar').getBoundingClientRect(),body=document.querySelector('.body').getBoundingClientRect();return r.width>0&&r.right<=innerWidth+1&&side.width>0&&body.left>=side.right-1&&document.documentElement.scrollWidth<=innerWidth+1;},{},{timeout:6000});};
  for(const size of [{width:1642,height:896},{width:1366,height:768},{width:390,height:844}]){
   await page.setViewportSize(size);
   for(const route of ['workspace','people','devices','permissions','sessions','settings','account']){await page.evaluate(route=>location.hash=route,route);await page.waitForFunction(route=>document.querySelector('nav a[aria-current=page]')?.hash==='#'+route,route);await fitVisible();}
-  if(size.width<851){await page.evaluate(()=>location.hash='workspace');await page.locator('#workspaceViews').waitFor({state:'visible'});for(const view of ['session','people','permissions','devices','profile']){await page.locator('#workspaceViews button[data-view="'+view+'"]').click();await fitVisible();}}
  }
- // Compact workspace must fill its allotted width without shrinking its controls.
- for(const [width,height] of [[957,511],[1100,620],[768,432],[1366,768],[390,844]]){
+ // Every workspace section stays visible; shortcuts scroll instead of hiding.
+ for(const [width,height] of [[957,511],[1100,620],[768,432],[1366,768],[390,844],[320,568],[844,390],[1920,1080]]){
   await page.setViewportSize({width,height});await page.evaluate(()=>location.hash='workspace');
   await page.locator('#workspaceViews button[data-view="session"]').click();
-  await page.waitForFunction(()=>{const p=document.getElementById('workspace'),r=p.getBoundingClientRect(),m=p.closest('main'),v=document.getElementById('sessionViewport').getBoundingClientRect();return getComputedStyle(p).zoom==='1'&&r.width>=m.clientWidth-parseFloat(getComputedStyle(m).paddingLeft)-parseFloat(getComputedStyle(m).paddingRight)-2&&v.height>=85&&r.bottom<=innerHeight&&document.documentElement.scrollWidth<=innerWidth+1;},{},{timeout:6000});
+  await fitVisible();
+  await page.waitForFunction(()=>{const r=document.getElementById('sessionViewport').getBoundingClientRect();return r.width>0&&Math.abs(r.width-r.height*16/9)<1.5;},{},{timeout:6000});
+  const panels=['.session-frame','.quick-actions','.people-panel','.permission-panel','.devices-panel','.profile-panel'];
+  for(const selector of panels)assert.equal(await page.locator('#workspace '+selector).isVisible(),true,'all workspace panels stay visible: '+selector);
+  for(const view of ['people','permissions','devices','profile','session']){
+   await page.locator('#workspaceViews button[data-view="'+view+'"]').click();
+   for(const selector of panels)assert.equal(await page.locator('#workspace '+selector).isVisible(),true,'shortcut does not hide '+selector);
+  }
+  await page.evaluate(()=>window.scrollTo(0,0));
   const strip=await page.locator('main>.bottom-strip').evaluate(el=>{const r=el.getBoundingClientRect();return {height:r.height,bottom:r.bottom,children:[...el.children].map(c=>({top:c.getBoundingClientRect().top,bottom:c.getBoundingClientRect().bottom}))};});
-  assert.ok(strip.height<=19,'single compact footer');assert.ok(strip.bottom<=height+1,'footer fits viewport');assert.ok(strip.children.every(c=>c.top>=strip.bottom-strip.height-1&&c.bottom<=strip.bottom+1),'all footer items share one line');
+  assert.ok(strip.height<=19,'single compact footer');assert.ok(strip.children.every(c=>c.top>=strip.bottom-strip.height-1&&c.bottom<=strip.bottom+1),'all footer items share one line');
   assert.equal(await page.locator('#manualPairing').isVisible(),true);
-  await page.screenshot({path:'screenshots/fluid-'+width+'x'+height+'.png',fullPage:false});
+  await page.screenshot({path:'screenshots/fluid-'+width+'x'+height+'.png',fullPage:true});
  }
  // Simulate a large list as rendered DOM, and verify every entry stays reachable through pagination.
  await page.setViewportSize({width:1366,height:768});await page.evaluate(()=>{location.hash='devices';const list=document.getElementById('deviceList');list.replaceChildren(...Array.from({length:25},(_,i)=>{const row=document.createElement('li');row.textContent='Device '+(i+1);return row;}));});

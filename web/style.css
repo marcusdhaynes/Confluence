@@ -45,39 +45,15 @@ dialog{color:var(--text);background:linear-gradient(145deg,#25324b,#171d35);bord
  #somnielLoginMount[data-somniel-login]{justify-self:end;margin:0 0 0 auto}
 }
 
-/* Confluence viewport contract: every active page is sized within the window, with pagers instead of scrolling lists. */
+/* One shared application canvas. Lists remain accessible using compact pagers. */
 html,body{margin:0;max-width:100%;min-height:0}
-.shell{min-height:100dvh;grid-template-rows:auto minmax(0,1fr)}
-.body{min-height:0}
-main>.page{width:var(--viewport-page-width,100%);max-width:none;zoom:var(--viewport-page-scale,1);margin:0 auto;min-height:0;align-content:start;animation:none}
-main>#account{margin-left:auto;margin-right:0}
-#authGuest.auth-layout{min-height:0}
-#somnielLoginMount[data-somniel-login]{zoom:1}
+main>.page{width:100%;max-width:none;zoom:1;margin:0 auto;min-height:0;align-content:start;animation:none}
 .viewport-pager{display:flex;justify-content:center;align-items:center;gap:8px;margin:6px 0 0;color:#b9c7e4;font-size:12px}
 .viewport-pager button{min-height:30px;width:34px;padding:2px 6px;font-size:18px}
 .people-panel .dashboard-list,.device-cards{max-height:none;overflow:visible}
 .device-cards{flex-wrap:wrap}
 .device-cards>*{min-width:0;max-width:100%}
-.viewport-views{display:none}
-#connectionDialog{width:var(--viewport-dialog-width,min(480px,94vw));max-width:none;max-height:none;zoom:var(--viewport-dialog-scale,1);overflow:visible;animation:none}
-@media(max-width:850px){
- .viewport-views{display:flex;gap:4px;justify-content:space-between}
- .viewport-views button{flex:1;min-width:0;padding:5px 3px;font-size:10px;min-height:32px;white-space:nowrap}
- .viewport-views button[aria-pressed=true]{color:white;border-color:#ffb175;background:linear-gradient(110deg,#cc7654,#663c7c)}
- #workspace .dashboard-top,#workspace .dashboard-bottom{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
- #workspace .right-stack{display:contents}
- #workspace .dashboard-top:empty,#workspace .dashboard-bottom:empty{display:none}
- #workspace[data-view=session] .people-panel,#workspace[data-view=session] .dashboard-bottom{display:none}
- #workspace[data-view=people] .session-frame,#workspace[data-view=people] .dashboard-bottom{display:none}
- #workspace[data-view=permissions] .dashboard-top,#workspace[data-view=permissions] .devices-panel,#workspace[data-view=permissions] .profile-panel{display:none}
- #workspace[data-view=devices] .dashboard-top,#workspace[data-view=devices] .permission-panel,#workspace[data-view=devices] .profile-panel{display:none}
- #workspace[data-view=profile] .dashboard-top,#workspace[data-view=profile] .permission-panel,#workspace[data-view=profile] .devices-panel{display:none}
- #workspace:not([data-view=session]) .workspace-foot{display:none}
- #workspace .session-viewport{min-height:200px}
- .shell{grid-template-rows:auto auto minmax(0,1fr)}
-}
-@media(max-width:720px){.sidebar{height:auto;overflow:visible}}
-@media(max-height:650px) and (min-width:851px){.sidebar{padding-top:12px;padding-bottom:8px}.sidebar nav{gap:2px}.sidebar nav a{min-height:32px;padding:5px 10px;font-size:12px}.sidebar nav a .glyph{width:17px;height:17px}.sidebar .account-nav{margin-top:5px;padding-top:6px}.rail-foot{padding:6px}.session-viewport{min-height:180px}}
+#connectionDialog{width:480px;max-width:94%;max-height:90vh;overflow:auto;animation:none}
 
 /* Webcam overlay is separate from the screen and never replaces it. */
 .session-viewport #remoteCamera{display:block;position:absolute;inset:auto 12px 58px auto;width:min(30%,240px);height:auto;aspect-ratio:16/9;max-height:35%;object-fit:contain;z-index:4;border:1px solid #8a9abb;border-radius:12px;background:#050810;box-shadow:0 4px 15px #0008}.session-viewport #remoteCamera[hidden],#playRemoteMedia[hidden],#fileDialog [hidden]{display:none!important}#playRemoteMedia{position:absolute;top:54px;right:12px;z-index:5}#fileDownloads a{display:block;padding:8px;overflow-wrap:anywhere}#fileChoose{max-width:100%}
@@ -89,117 +65,87 @@ main>#account{margin-left:auto;margin-right:0}
 
 #diagnosticsSummary{max-height:35vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--muted);font:12px/1.6 ui-monospace,monospace}
 
-/* Responsive geometry: native browser zoom changes the available CSS viewport.
-   Keep chrome and content on one density scale; never zoom the workspace session. */
+/* Consistent compact desktop-style geometry at every viewport.
+   The layout controller scales the entire shell, never individual panels,
+   on widths below the natural canvas. No content disappears at breakpoints. */
 :root{
- --ui-gap:clamp(6px,0.9vw,14px);
- --ui-pad:clamp(8px,1.15vw,18px);
- --ui-control:clamp(30px,2.7vw,42px);
- --ui-icon:clamp(16px,1.4vw,23px);
- --ui-radius:clamp(10px,1.25vw,20px);
- --ui-rail:clamp(148px,16vw,216px);
- --ui-header:clamp(52px,5.1vw,76px);
+ --ui-gap:9px;--ui-pad:10px;--ui-control:32px;--ui-icon:18px;--ui-radius:12px;
+ --ui-header:52px;--ui-rail:clamp(148px,16%,216px);
 }
-.shell{grid-template-columns:var(--ui-rail) minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
-.topbar{min-height:var(--ui-header);gap:var(--ui-gap);padding:calc(var(--ui-pad)*.65) var(--ui-pad);border-bottom-right-radius:var(--ui-radius)}
-.topbar .brand{font-size:clamp(18px,2vw,28px);gap:var(--ui-gap);letter-spacing:-.035em}
-.logo-mark{width:clamp(32px,3.7vw,52px);height:auto}
-.topbar .global-search{min-width:0;max-width:490px;padding:0 var(--ui-gap);min-height:var(--ui-control)}
-.global-search input{padding:6px 0;font-size:clamp(12px,1.1vw,15px)}
-.topbar .icon-button,.topbar .avatar{width:var(--ui-control);height:var(--ui-control);min-height:var(--ui-control)}
-.topbar .glyph,.sidebar nav a .glyph{width:var(--ui-icon);height:var(--ui-icon)}
-.topbar .top-network{gap:var(--ui-gap)}
-.network-pill{padding:4px 8px;font-size:clamp(10px,0.9vw,12px)}
-.sidebar{position:sticky;top:var(--ui-header);height:calc(100dvh - var(--ui-header));padding:var(--ui-pad) calc(var(--ui-pad)*.7);border-top-left-radius:var(--ui-radius)}
-.sidebar nav{gap:calc(var(--ui-gap)*.5)}
-.sidebar nav a{gap:var(--ui-gap);min-height:calc(var(--ui-control)*1.12);padding:6px var(--ui-gap);font-size:clamp(12px,1.1vw,15px);border-radius:var(--ui-radius)}
-.sidebar .account-nav{margin-top:var(--ui-gap);padding-top:8px}
+.shell{display:grid;width:var(--app-layout-width,100%);zoom:var(--app-scale,1);min-height:var(--app-layout-height,100dvh);grid-template-columns:var(--ui-rail) minmax(0,1fr);grid-template-rows:var(--ui-header) minmax(0,1fr);align-items:start;max-width:none}
+.topbar{grid-column:1/-1;grid-row:1;position:sticky;top:0;z-index:20;min-height:var(--ui-header);height:var(--ui-header);gap:8px;padding:6px 10px;border-radius:0 0 12px 0}
+.topbar .brand{font-size:20px;gap:7px;letter-spacing:-.035em;flex:none}
+.topbar .brand span{display:inline}
+.logo-mark,.topbar .logo-mark{width:37px;height:auto}
+.top-description,.brand-divider,.top-latency{display:none}
+.topbar .top-network{display:flex;gap:5px;flex:none}
+.network-pill{padding:4px 7px;font-size:10px;gap:5px}
+.topbar .global-search{min-width:0;max-width:none;padding:0 9px;min-height:32px;flex:1;margin-left:auto}
+.topbar .global-search .glyph{display:block;width:16px;height:16px}
+.global-search input{font-size:12px;padding:5px 0}
+.topbar .icon-button,.topbar .avatar{width:32px;height:32px;min-height:32px;flex:none}
+.topbar .glyph,.sidebar nav a .glyph{width:18px;height:18px}
+.top-profile .glyph{display:block}
+.sidebar{grid-column:1;grid-row:2;position:sticky;top:var(--ui-header);height:calc(var(--app-layout-height,100dvh) - var(--ui-header));min-height:0;align-self:start;overflow:auto;scrollbar-width:none;display:flex;flex-direction:column;padding:9px 8px 12px;border-radius:12px 0 0 0;z-index:15}
+.sidebar nav{display:grid;grid-template-columns:minmax(0,1fr);gap:3px;justify-content:stretch}
+.sidebar nav a{display:flex;flex-direction:row;align-items:center;justify-content:flex-start;gap:9px;min-height:35px;padding:6px 9px;text-align:left;font-size:12px;border-radius:10px;white-space:nowrap}
+.sidebar .account-nav{margin-top:8px;padding-top:9px;border-top-color:#45516b;border-radius:0 0 10px 10px}
 .sidebar nav a[aria-current],.sidebar nav a:hover:not([aria-current]){transform:none}
-main{padding:var(--ui-pad);min-width:0}
-main>.page{gap:var(--ui-gap)}
-.workspace-title{gap:var(--ui-gap);padding:0 3px}
-.workspace-title h1{font-size:clamp(19px,2vw,32px)}
-.workspace-title span{font-size:clamp(10px,1vw,13px)}
-.dashboard-top,.dashboard-bottom,.right-stack{gap:var(--ui-gap)}
-.panel{padding:var(--ui-pad);border-radius:var(--ui-radius)}
-.panel-title{gap:var(--ui-gap);margin-bottom:var(--ui-gap)}
-.session-frame{border-radius:calc(var(--ui-radius) + 3px);min-height:0}
-.session-inner{border-radius:var(--ui-radius);min-height:0}
-.session-head{min-height:var(--ui-control);margin:6px 6px 0;padding:4px var(--ui-gap);gap:5px;flex:none}
-.session-viewport{aspect-ratio:auto;min-height:clamp(132px,calc(var(--workspace-height, 620px)*.34),320px);margin:0;padding:0;flex:1}
-.session-footer{padding:5px var(--ui-gap);min-height:24px;flex:none}
-.session-toolbar{gap:3px;padding:4px;bottom:8px;border-radius:var(--ui-radius);max-width:calc(100% - 12px)}
-.tool-button{width:clamp(27px,2.3vw,34px);height:clamp(27px,2.3vw,34px);min-height:0;padding:4px}
-.end-session{min-height:clamp(27px,2.3vw,34px);padding:4px 8px}
-.idle-message{padding:10px 8px 48px;gap:5px}
-.idle-icon{width:clamp(36px,4vw,60px);height:clamp(34px,3.7vw,56px);border-radius:var(--ui-radius)}
-.idle-icon .glyph{width:var(--ui-icon);height:var(--ui-icon)}
-.idle-message strong{font-size:clamp(16px,1.7vw,27px)}
-.quick-actions{gap:var(--ui-gap)}
-.quick{min-height:clamp(44px,4.7vw,69px);padding:var(--ui-gap);border-radius:var(--ui-radius)}
-.quick strong{font-size:clamp(12px,1.1vw,15px)}
-.quick small{white-space:normal}
-.permission-row{min-height:clamp(32px,3.1vw,44px)}
-.workspace-foot{gap:var(--ui-gap)}
-footer{padding:3px;font-size:clamp(9px,.85vw,11px)}
-/* Narrow OR short workspaces get a panel switcher, not a miniature dashboard. */
-@media(max-width:1100px),(max-height:820px){
- .viewport-views{display:flex;gap:4px;justify-content:space-between}
- .viewport-views button{flex:1;min-width:0;min-height:var(--ui-control);padding:3px 4px;font-size:clamp(10px,1.1vw,13px);white-space:nowrap}
- .viewport-views button[aria-pressed=true]{color:white;border-color:#ffb175;background:linear-gradient(110deg,#cc7654,#663c7c)}
- #workspace .dashboard-top,#workspace .dashboard-bottom{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--ui-gap)}
- #workspace .right-stack{display:contents}
- #workspace[data-view=session] .people-panel,#workspace[data-view=session] .dashboard-bottom{display:none}
- #workspace[data-view=people] .session-frame,#workspace[data-view=people] .dashboard-bottom{display:none}
- #workspace[data-view=permissions] .dashboard-top,#workspace[data-view=permissions] .devices-panel,#workspace[data-view=permissions] .profile-panel{display:none}
- #workspace[data-view=devices] .dashboard-top,#workspace[data-view=devices] .permission-panel,#workspace[data-view=devices] .profile-panel{display:none}
- #workspace[data-view=profile] .dashboard-top,#workspace[data-view=profile] .permission-panel,#workspace[data-view=profile] .devices-panel{display:none}
- #workspace:not([data-view=session]) .workspace-foot{display:none}
- main>#workspace[data-view=session]{display:flex;flex-direction:column;height:var(--workspace-height,auto);min-height:0;width:100%;zoom:1}
- #workspace[data-view=session] .dashboard-top{flex:1;min-height:0;grid-template-rows:minmax(0,1fr) auto}
- #workspace[data-view=session] .session-viewport{min-height:0}
- #workspace[data-view=session] .session-frame{height:100%}
- #workspace[data-view=session] .workspace-title,#workspace[data-view=session] .viewport-views,#workspace[data-view=session] .workspace-foot{flex:none}
- #workspace[data-view=session] .session-footer{overflow:hidden}
-}
-@media(max-height:650px){
- :root{--ui-gap:6px;--ui-pad:8px;--ui-header:48px;--ui-control:30px;--ui-rail:clamp(116px,15vw,170px)}
- .sidebar nav a{min-height:clamp(26px,6dvh,36px);padding:3px 6px}
- .sidebar .account-nav{margin-top:3px;padding-top:4px}
- .rail-foot{display:none}
- .topbar .brand{font-size:clamp(16px,1.9vw,23px)}
- .quick{min-height:38px;padding:5px 8px}
- .quick small{font-size:9px}
- .idle-message{padding-bottom:36px}
-}
-@media(max-width:720px){
- .shell{grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto minmax(0,1fr)}
- .topbar{position:relative;border-radius:0;gap:6px;padding:6px 8px}
- .topbar .brand{font-size:clamp(14px,3.8vw,20px);gap:5px}
- .topbar .logo-mark{width:clamp(24px,7vw,36px)}
- .topbar .global-search{padding:0 5px}
- .sidebar{position:relative;top:0;height:auto;padding:3px;overflow:visible;border-radius:0}
- .sidebar nav{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:2px}
- .sidebar nav a{min-height:38px;padding:3px 1px;font-size:clamp(8px,2vw,11px);gap:2px;flex-direction:column;justify-content:center;text-align:center;white-space:nowrap}
- .sidebar .account-nav{margin:0;padding:3px 1px;border-top-color:transparent}
- .body{grid-column:1;grid-row:3}
- .session-head{gap:4px}
- .session-head strong{font-size:10px}
- .session-state{font-size:10px}
- .session-toolbar{width:max-content;flex-wrap:wrap;justify-content:center}
- .quick>.glyph:first-child{width:20px;height:20px}
-}
-@media(max-width:360px){
- .topbar .brand span{display:none}
- .sidebar nav a{font-size:8px}
- .viewport-views button{font-size:9px}
- .session-head .quality-pill{display:none}
-}
-/* Very small viewports retain usable controls rather than overlap or disappear. */
-@media(max-height:350px){
- main>#workspace[data-view=session]{height:auto;min-height:290px}
- #workspace[data-view=session] .session-viewport{min-height:120px}
-}
+.sidebar .ribbons{display:block;height:44%}
+.sidebar .rail-foot{display:block;margin-top:auto;font-size:10px;padding:8px 4px}
+.body{grid-column:2;grid-row:2;min-width:0;min-height:0}
+main{padding:10px;min-width:0;width:100%}
+main>.page{width:100%;zoom:1;height:auto;min-height:0;gap:9px}
+.workspace-title{gap:10px;padding:0 3px}
+.workspace-title h1{font-size:23px}
+.workspace-title span{font-size:12px}
+.viewport-views{display:flex;gap:4px;justify-content:space-between}
+.viewport-views button{flex:1;min-width:0;min-height:30px;padding:4px 5px;font-size:11px;white-space:nowrap}
+.viewport-views button[aria-pressed=true]{color:white;border-color:#ffb175;background:linear-gradient(110deg,#cc7654,#663c7c)}
+#workspace .dashboard-top,#workspace .dashboard-bottom{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto;gap:9px;align-items:start}
+#workspace .right-stack{display:contents}
+#workspace .session-frame,#workspace .people-panel,#workspace .permission-panel,#workspace .devices-panel,#workspace .profile-panel{grid-column:auto;scroll-margin-top:calc(var(--ui-header) + 9px)}
+#workspace .session-frame{height:auto}
+#workspace .workspace-foot{display:flex}
+.panel{padding:12px 14px;border-radius:12px}
+.panel-title{gap:8px;margin-bottom:8px}
+.panel-title h2{font-size:16px}
+.session-frame{border-radius:15px;min-height:0}
+.session-inner{border-radius:13px;min-height:0;height:auto}
+.session-head{min-height:36px;margin:6px 6px 0;padding:4px 9px;gap:6px;flex:none}
+.session-head strong{font-size:12px}
+.session-state,.quality-pill{font-size:11px}
+.session-head .quality-pill{display:inline-flex}
+/* The screen box itself is 16:9; header and footer are outside it. */
+#sessionViewport{box-sizing:border-box;display:grid;width:100%;height:auto;aspect-ratio:16 / 9;min-height:0;max-height:none;flex:0 0 auto;margin:0;padding:0;overflow:hidden}
+#sessionViewport #video{width:100%;height:100%;object-fit:contain;max-height:none;aspect-ratio:16 / 9}
+#sessionViewport:fullscreen{width:100%;height:100%;aspect-ratio:auto;min-height:0;max-height:none;margin:0;padding:0;background:#050810}
+#sessionViewport:fullscreen #video{inset:50% auto auto 50%;transform:translate(-50%,-50%);width:min(100%,177.777778dvh);height:auto;max-height:100%;aspect-ratio:16 / 9;object-fit:contain}
+.session-footer{padding:5px 9px;min-height:24px;flex:none;font-size:11px}
+.session-toolbar{gap:3px;padding:4px;bottom:9px;border-radius:13px;max-width:calc(100% - 12px);width:max-content;flex-wrap:nowrap;justify-content:center}
+.tool-button{width:32px;height:32px;min-height:0;padding:5px}
+.tool-button .glyph{width:17px;height:17px}
+.end-session{min-height:32px;padding:5px 10px;font-size:11px}
+.idle-message{padding:10px 8px 48px;gap:6px}
+.idle-icon{width:43px;height:42px;border-radius:13px}
+.idle-icon .glyph{width:23px;height:23px}
+.idle-message strong{font-size:20px}
+.quick-actions{gap:8px}
+.quick{min-height:48px;padding:9px 11px;border-radius:12px}
+.quick strong{font-size:13px;white-space:nowrap}
+.quick small{white-space:normal;font-size:10px}
+.quick>.glyph:first-child{width:24px;height:24px}
+.quick>.glyph:last-child{display:block}
+.permission-row{min-height:38px}
+.workspace-foot{gap:9px}
+.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+.intro{flex-direction:row;align-items:center;gap:12px}
+#account #authGuest.auth-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,480px);width:100%;gap:20px;align-items:center}
+#account #authGuest .auth-intro{display:block;min-width:0}
+#account #somnielLoginMount[data-somniel-login]{width:480px;max-width:100%;justify-self:end;margin:0 0 0 auto;zoom:var(--confluence-fit-login-scale,1)}
+@media(max-height:420px) and (min-width:960px){.sidebar .rail-foot{display:none}}
+/* Dialogs remain independently scrollable instead of shrinking indefinitely. */
+dialog{max-width:min(480px,94%);max-height:var(--app-dialog-height,90vh);overflow:auto}
 
 /* One bottom status line. Keep the remote session space, not a second footer. */
 main{padding-bottom:0}
@@ -222,3 +168,8 @@ main:not(:has(>#workspace:not([hidden])))>.bottom-strip #accountStatus{flex:1 1 
 .device-presence[data-online=true]{background:#42d98b;box-shadow:0 0 4px #42d98b44}
 #deviceList{display:flex;flex-wrap:wrap;align-content:flex-start;gap:4px;margin:0;padding:0;list-style:none}
 #deviceList li{display:flex;min-width:0;width:auto;margin:0;padding:0;border:0;background:none}
+
+/* Keep the single status strip proportional to the shared canvas. */
+main>.bottom-strip{font-size:10px;gap:6px}
+.bottom-strip #accountStatus{flex-basis:22%}
+.bottom-strip .bottom-brand{flex:0 1 auto}
