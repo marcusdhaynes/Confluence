@@ -43,7 +43,7 @@ try{
  await empty.waitForFunction(()=>document.documentElement.dataset.linkResult==='login-required');
  const login=await signedOut.context.newPage(),pending='c'.repeat(64);
  await login.goto(base+'?host_link='+pending+'#account');
- await login.waitForFunction(()=>!document.querySelector('#accountLogin').disabled&&sessionStorage.getItem('confluence.native-link.pending')!==null);
+ await login.waitForFunction(()=>{const button=document.querySelector('#accountLogin');return !!button&&!button.disabled&&sessionStorage.getItem('confluence.native-link.pending')!==null;},{},{timeout:20000});
  await login.locator('#accountEmail').fill('owner@test.invalid');
  await login.locator('#accountPassword').fill('test-password');
  await login.locator('#accountLogin').click();
