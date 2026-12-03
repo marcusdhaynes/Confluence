@@ -38,10 +38,12 @@ async function setup(who){
    else if(op==='list')data=[...deviceRows.values()].map(({secret,...d})=>d);
    else if(op==='register'){assert.match(body.p_fingerprint,/^[a-f0-9]{64}$/);assert.match(body.p_secret,/^[a-f0-9]{64}$/);const id='33333333-3333-4333-8333-'+String(deviceRows.size+1).padStart(12,'0');deviceRows.set(id,{id,display_name:body.p_name,public_key_fingerprint:body.p_fingerprint,secret:body.p_secret,automatic:true,online:false,revoked_at:null});data=id;}
    else{if(!dev||dev.secret!==body.p_secret||dev.revoked_at)return route.fulfill({status:403,headers,contentType:'application/json',body:JSON.stringify({code:'42501'})});
-    if(op==='online'){dev.online=true;data=true;}
-    else if(op==='offline'){dev.online=false;if(deviceRequest?.host===dev.id)deviceRequest=null;data=true;}
+    if(op==='presence'){dev.online=true;data=true;}
+    else if(op==='leave'){dev.online=false;data=true;}
+    else if(op==='online'){dev.online=true;dev.host_ready=true;data=true;}
+    else if(op==='offline'){dev.host_ready=false;if(deviceRequest?.host===dev.id)deviceRequest=null;data=true;}
     else if(op==='pending')data=deviceRequest?.host===dev.id&&!deviceRequest.offer?[{id:deviceRequest.id,name:'Viewer device'}]:[];
-    else if(op==='create'){const target=deviceRows.get(body.p_target);assert.ok(target?.online&&target.id!==dev.id);deviceRequest={id:'44444444-4444-4444-8444-'+String(++created).padStart(12,'0'),host:target.id,requester:dev.id,offer:null,answer:null};data=deviceRequest.id;}
+    else if(op==='create'){const target=deviceRows.get(body.p_target);assert.ok(target?.host_ready&&target.id!==dev.id);deviceRequest={id:'44444444-4444-4444-8444-'+String(++created).padStart(12,'0'),host:target.id,requester:dev.id,offer:null,answer:null};data=deviceRequest.id;}
     else if(op==='read')data=deviceRequest?.id===body.p_request&&!deviceRows.get(deviceRequest.host).revoked_at&&!deviceRows.get(deviceRequest.requester).revoked_at?{offer:deviceRequest.offer,answer:deviceRequest.answer}:null;
     else if(op==='offer'||op==='answer'){assert.equal(deviceRequest.id,body.p_request);assert.equal(dev.id,deviceRequest[op==='offer'?'host':'requester']);assert.equal(body.p_sdp.match(/a=fingerprint:sha-256 ([0-9A-Fa-f:]+)/)?.[1].replaceAll(':','').toLowerCase(),dev.public_key_fingerprint);deviceRequest[op]=body.p_sdp;data=true;}
     else if(op==='renew'){deviceRenewals++;data=true;}
@@ -50,6 +52,7 @@ async function setup(who){
    }
   }
   else if(action==='confluence_revoke_device'){deviceRows.get(body.p_id).revoked_at=new Date().toISOString();data=true;}
+  else if(action==='confluence_quick_presence')data=[{id:contact,online:true}];
   else if(action==='confluence_profile')data=[{handle:who,display_name:who,discoverable:true}];
   else if(action==='confluence_contacts_v3'&&who==='host'&&hostPermissionsUnavailable)return route.fulfill({status:503,headers,contentType:'application/json',body:JSON.stringify({message:'temporary permissions outage'})});
   else if(action==='confluence_contacts_v3')data=[{id:contact,state:'accepted',handle:who==='host'?'viewer':'host',display_name:who==='host'?'Viewer':'Host',keyboard:false,mouse:false,gamepad:false,screen_access:who==='host'&&granted,can_access:who==='viewer'&&granted,...grants[who]}];
@@ -80,10 +83,10 @@ try{
   await host.evaluate(()=>location.hash='settings');
   await host.locator('#browserAccessEnable').click();
   await host.waitForFunction(()=>document.querySelector('#browserAccessState').textContent.includes('Ready for one-click'));
-  const deadline=Date.now()+12000;while(![...deviceRows.values()].some(d=>d.display_name==='Host device'&&d.online)&&Date.now()<deadline)await new Promise(r=>setTimeout(r,100));
-  assert.ok([...deviceRows.values()].some(d=>d.display_name==='Host device'&&d.online));
+  const deadline=Date.now()+12000;while(![...deviceRows.values()].some(d=>d.display_name==='Host device'&&d.host_ready)&&Date.now()<deadline)await new Promise(r=>setTimeout(r,100));
+  assert.ok([...deviceRows.values()].some(d=>d.display_name==='Host device'&&d.host_ready));
   await viewer.locator('#deviceRefresh').click();
-  await viewer.locator('#deviceList li').filter({hasText:'Host device'}).getByRole('button',{name:'Host device · Online'}).click();
+  await viewer.evaluate(()=>location.hash='workspace');await viewer.locator('#quickConnect').click();await viewer.locator('#quickTargets button').filter({hasText:'Host device'}).click();assert.equal(await viewer.locator('#connectionDialog').isVisible(),false);
   await viewer.waitForFunction(()=>document.querySelector('#connection').textContent==='connected'&&document.querySelector('#video').videoWidth>0,{},{timeout:105000});
   assert.equal(granted,false);assert.equal(await host.evaluate(()=>window.captureCalls),1);assert.equal(await viewer.evaluate(()=>window.captureCalls),0);
   const leaseDeadline=Date.now()+12000;while(!deviceRenewals&&Date.now()<leaseDeadline)await new Promise(r=>setTimeout(r,100));assert.ok(deviceRenewals);

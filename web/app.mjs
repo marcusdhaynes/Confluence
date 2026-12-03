@@ -4,7 +4,7 @@ import {RecoveryBudget,DISCONNECT_GRACE,retrySignalingRead,transientReadError} f
 import {BrowserCollaboration} from './browser-collaboration.mjs?v=7';
 import {FriendSignaling,RequestSignaling} from './friends.mjs?v=20261129-browser-only1';
 import {Adaptive} from './adaptive.mjs?v=4';
-import {account} from './account.mjs?v=20261201-hostlink2';
+import {account} from './account.mjs?v=20261202-quick-connect';
 import {Signaling,validId} from './signaling.mjs';
 import {owned} from './owned-devices.mjs?v=3';
 const signaling=new Signaling(account), friends=new FriendSignaling(account);let activeSignaling=signaling;
@@ -305,7 +305,7 @@ async function accessFriend(id,contactId,name,own=false){
  // The saved grant can change after dashboard rendering; verify at click time.
  if(!own){const contacts=await retrySignalingRead(()=>account.rpc('confluence_contacts_v3'),{active:()=>id===epoch&&account.signedIn});if(id!==epoch)return;if(!contacts.some(r=>r.id===contactId&&r.state==='accepted'&&r.can_access===true))throw Error('This friend has not granted you Access in Privileges.');}
  connectionState('Requesting');status('Connecting to '+name+'\u2019s screen\u2026');
- let requestId;try{requestId=own?validId(await owned.call('create',{p_target:contactId})):await requests.createRequest(contactId);}catch(e){if(!own&&/HTTP 403|42501/.test(e.message))throw Error('Access denied. Ask your friend to open People, select you, and enable Always allow screen access.');throw e;}
+ let requestId;try{requestId=own?validId(await owned.call('create',{p_target:contactId})):await requests.createRequest(contactId);}catch(e){if(own&&/HTTP 403|42501/.test(e.message))throw Error('This device is signed in but its screen host is not ready. No additional guest permission is required.');if(!own&&/HTTP 403|42501/.test(e.message))throw Error('Access denied. Ask your friend to open People, select you, and enable Always allow screen access.');throw e;}
  if(id!==epoch){service.cancel(requestId).catch(()=>{});return;}
  activeSignaling=service;cloud=true;invite=requestId;ownSession=own;sessionContact=own?null:contactId;
  connectionState('Waiting for host');status('Connecting to '+name+'. Waiting for their online host. No additional approval is required.');
@@ -319,7 +319,7 @@ async function accessFriend(id,contactId,name,own=false){
  }
 }
 window.addEventListener('confluence-access',e=>{const d=e.detail||{};if(!d.contactId){status('Choose an accepted friend.');return;}if(!account.signedIn){status('Sign in before connecting.');return;}if(pc||busy){status('End the current session before connecting to another screen.');return;}clearRecovery();recovery={contactId:d.contactId,name:d.name||'your friend',budget:new RecoveryBudget({allowInitial:true})};run(id=>accessFriend(id,d.contactId,d.name||'your friend'));});
-window.addEventListener('confluence-own-access',e=>{const d=e.detail||{};if(!ownReady()||!account.signedIn||!d.deviceId||d.deviceId===owned.local.id)return;if(pc||busy){status('End the current session before accessing another device.');return;}clearRecovery();recovery={own:true,contactId:d.deviceId,name:d.name||'your device',budget:new RecoveryBudget({allowInitial:true})};run(id=>accessFriend(id,d.deviceId,d.name||'your device',true));});
+window.addEventListener('confluence-own-access',e=>{const d=e.detail||{};if(!account.signedIn||!d.deviceId||d.deviceId===owned.local?.id)return;if(pc||busy){status('End the current session before accessing another device.');return;}clearRecovery();recovery={own:true,contactId:d.deviceId,name:d.name||'your device',budget:new RecoveryBudget({allowInitial:true})};run(async id=>{if(!owned.local){status('Preparing secure device identity…');await owned.register((navigator.userAgentData?.platform||navigator.platform||'Browser')+' device');if(id!==epoch)return;window.dispatchEvent(new Event('confluence-refresh-presence'));}await accessFriend(id,d.deviceId,d.name||'your device',true);});});
 window.addEventListener('confluence-local-device',renderBrowserAccess);
 window.addEventListener('confluence-local-host-enable',()=>{if(!navigator.userActivation?.isActive||!ownReady()||!account.signedIn)return;if(persistentHostMode()){location.hash='settings';status('Click the Confluence extension Connect icon to enable this device.');return;}if(!navigator.mediaDevices?.getDisplayMedia){status('This browser cannot share its screen. Native screen hosting is required.');return;}void armBrowserAccess().catch(e=>status(e.message));});
 window.addEventListener('confluence-device-revoked',()=>{if(ownSession)stop();disarmBrowserAccess();});

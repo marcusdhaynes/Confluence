@@ -1,5 +1,5 @@
 import {readUsername} from './account-manager.mjs?v=20261202-shared-view1';
-import {account,oauthURL,SOCIAL_PROVIDERS} from './account.mjs?v=20261201-hostlink2';
+import {account,oauthURL,SOCIAL_PROVIDERS} from './account.mjs?v=20261202-quick-connect';
 import {owned} from './owned-devices.mjs?v=3';
 import {completeHostLink,forgetHostLink,pendingHostLink,clearPendingHostLink} from './native-host-link.mjs?v=3';
 const $=id=>document.getElementById(id);
@@ -33,13 +33,14 @@ let refreshBusy=false;
 async function refresh(){
  if(refreshBusy||!account.signedIn)return;refreshBusy=true;
  try{
+ if(owned.local)await owned.call('presence').catch(()=>{});
  const rows=await owned.list();
  if(!account.signedIn)return;
  if(owned.local&&!rows.some(r=>r.id===owned.local.id&&!r.revoked_at)){window.dispatchEvent(new Event('confluence-device-revoked'));await owned.forget();}
  const active=rows.filter(r=>!r.revoked_at).map(r=>({...r,current:r.id===owned.local?.id}));
  window.dispatchEvent(new CustomEvent('confluence-devices',{detail:active}));
  const list=$('deviceList');$('deviceCount').textContent=String(active.length);
- const signature=JSON.stringify(active.map(r=>[r.id,r.display_name,r.online,r.current,r.automatic,!!owned.local]));
+ const signature=JSON.stringify(active.map(r=>[r.id,r.display_name,r.online,r.host_ready,r.current,r.automatic,!!owned.local]));
  if(list.dataset.signature!==signature){
   list.dataset.signature=signature;list.replaceChildren();
   for(const row of active){
@@ -47,7 +48,7 @@ async function refresh(){
    b.type='button';b.className='device-compact';b.dataset.deviceId=row.id;name.textContent=row.display_name;dot.className='device-presence';dot.dataset.online=String(!!row.online);dot.setAttribute('aria-hidden','true');b.append(name,dot);
    b.setAttribute('aria-label',row.display_name+' · '+(row.online?'Online':'Offline'));
    b.title=row.current?'This device · '+(row.online?'Online':'Click to enable hosting'):row.online?'Access '+row.display_name:'Offline · enable hosting on this device';
-   b.onclick=()=>{if(row.current){if(!row.online)window.dispatchEvent(new Event('confluence-local-host-enable'));else location.hash='settings';return;}if(!row.online){message(row.display_name+' is offline. Enable hosting on that device.');return;}if(!owned.local){message('Register this device before accessing your other devices.');return;}window.dispatchEvent(new CustomEvent('confluence-own-access',{detail:{deviceId:row.id,name:row.display_name}}));location.hash='workspace';};
+   b.onclick=()=>{if(row.current){if(!row.host_ready)window.dispatchEvent(new Event('confluence-local-host-enable'));else location.hash='settings';return;}if(!row.online){message(row.display_name+' is offline. Enable hosting on that device.');return;}window.dispatchEvent(new CustomEvent('confluence-own-access',{detail:{deviceId:row.id,name:row.display_name}}));location.hash='workspace';};
    const revoke=()=>run(async()=>{if(!confirm('Revoke '+row.display_name+'?'))return;await account.revoke(row.id);if(row.current){window.dispatchEvent(new Event('confluence-device-revoked'));await owned.forget();}await refresh();message('Device revoked.');});
    b.addEventListener('contextmenu',e=>{e.preventDefault();void revoke();});b.addEventListener('keydown',e=>{if(e.key==='Delete'){e.preventDefault();void revoke();}});
    li.append(b);list.append(li);
@@ -76,17 +77,23 @@ async function enterWorkspace({navigate=true,name=''}={}){
  syncNativeLink();
  try{await refreshSharedAccount(true);}catch(e){message(e.message);location.hash='account';}
  if(navigate&&sharedName)location.hash='workspace';
- try{await refresh();}catch(e){message('Signed in. Devices could not be loaded: '+e.message);}
+ try{await refresh();}catch(e){message('Signed in. Devices could not be loaded: '+e.message);}void refreshPresence();
 }
 
 $('showLogin').onclick=()=>screen('login');$('showSignup').onclick=()=>screen('signup');$('backToLogin').onclick=()=>{screen('login');$('accountEmail').value=pendingEmail;};
 $('togglePassword').onclick=()=>{const p=$('accountPassword'),show=p.type==='password';p.type=show?'text':'password';$('togglePassword').textContent=show?'Hide':'Show';$('togglePassword').setAttribute('aria-label',show?'Hide password':'Show password');};
 $('authForm').onsubmit=e=>{e.preventDefault();if(mode==='verify')return;run(async()=>{const email=$('accountEmail').value.trim().toLowerCase(),password=$('accountPassword').value;if(mode==='signup'){const name=$('signupName').value.trim();if(email!==$('confirmEmail').value.trim().toLowerCase())throw Error('Email addresses do not match.');if(password!==$('confirmPassword').value)throw Error('Passwords do not match.');if(password.length<8)throw Error('Use at least 8 characters.');if(!name)throw Error('Enter your display name.');pendingEmail=email;pendingName=name;message('Creating your account…');const challenge=await createChallenge(email,name);const signed=await account.signUp(email,password,{redirectTo:redirectTo(),challenge,name});if(signed){clearPending();await enterWorkspace({name});}else{screen('verify');$('verificationText').textContent='We sent a verification link to '+email+'. Open it to finish registration.';}}else{message('Signing in…');await account.signIn(email,password);const p=getPending();clearPending();await enterWorkspace({name:p?.email===email?p.name:''});}});};
 $('resendEmail').onclick=()=>run(async()=>{const p=getPending();if(!pendingEmail&&!p?.email)throw Error('Return to registration and enter your email.');const email=pendingEmail||p.email;await account.request('/auth/v1/resend?redirect_to='+encodeURIComponent(redirectTo()),{type:'signup',email});message('Verification email requested. Check your inbox and spam folder.');});
-$('accountLogout').onclick=()=>run(async()=>{hostLinkSigningOut=true;hostLinkWanted=false;clearPendingHostLink();window.dispatchEvent(new Event('confluence-account-signout'));try{await hostLinkBusy;await forgetHostLink(account).catch(()=>{});await account.signOut();}finally{owned.clear();clearPending();screen('login');$('deviceList').replaceChildren();delete $('deviceList').dataset.signature;$('deviceCount').textContent='—';window.dispatchEvent(new CustomEvent('confluence-devices',{detail:[]}));location.hash='account';message('Signed out.');}});
+$('accountLogout').onclick=()=>run(async()=>{hostLinkSigningOut=true;hostLinkWanted=false;clearPendingHostLink();window.dispatchEvent(new Event('confluence-account-signout'));try{await hostLinkBusy;if(owned.local)await owned.call('leave').catch(()=>{});await forgetHostLink(account).catch(()=>{});await account.signOut();}finally{owned.clear();clearPending();screen('login');$('deviceList').replaceChildren();delete $('deviceList').dataset.signature;$('deviceCount').textContent='—';window.dispatchEvent(new CustomEvent('confluence-devices',{detail:[]}));location.hash='account';message('Signed out.');}});
 $('deviceAdd').onclick=()=>run(async()=>{const name=$('deviceName').value.trim()||((navigator.userAgentData?.platform||navigator.platform||'Browser')+' device');await owned.register(name);syncNativeLink();await refresh();message('This device is registered. Bring it online in Settings to allow Access from your other devices.');});
 $('deviceRefresh').onclick=()=>run(refresh);
-setInterval(()=>{if(account.signedIn&&!busy&&!booting)void refresh().catch(()=>{});},5000);
+let presenceBusy=false;
+async function refreshPresence(){
+ if(!account.signedIn||presenceBusy)return;presenceBusy=true;
+ try{const rows=await account.rpc('confluence_quick_presence',{});if(account.signedIn&&Array.isArray(rows))window.dispatchEvent(new CustomEvent('confluence-presence',{detail:rows}));}catch{}finally{presenceBusy=false;}
+}
+window.addEventListener('confluence-refresh-presence',()=>{void refreshPresence();if(account.signedIn&&!booting)void refresh().catch(()=>{});});
+setInterval(()=>{if(account.signedIn&&!busy&&!booting){void refresh().catch(()=>{});void refreshPresence();}},5000);
 window.addEventListener('focus',()=>{if(account.signedIn&&!booting)void refresh().catch(()=>{});});
 $('deviceName').placeholder=(navigator.userAgentData?.platform||navigator.platform||'Browser')+' device';
 async function boot(){controls();let notice='';const url=new URL(location.href);if(url.searchParams.has('host_link')){pendingHostLink(url.searchParams.get('host_link'));url.searchParams.delete('host_link');history.replaceState(null,'',url.pathname+url.search+url.hash);}const code=url.searchParams.get('code'),fragment=new URLSearchParams(url.hash.slice(1)),callback=!!code||url.searchParams.has('error')||fragment.has('access_token')||fragment.has('error');try{if(callback){history.replaceState(null,'',url.pathname+'#account');const p=getPending();if(code&&p?.verifier){await account.exchangeCode(code,p.verifier);clearPending();booting=false;await enterWorkspace({name:p.name});return;}notice=url.searchParams.has('error')||fragment.has('error')?'Social sign-in could not be completed. Please try again.':'Verification link opened. Sign in to continue.';}if(await account.restore()){booting=false;await enterWorkspace({navigate:callback||!location.hash});return;}}catch(e){notice=callback?'Your sign-in link could not be completed. Please try again.': 'Your session expired. Please sign in again.';}finally{booting=false;controls();}screen('login');const p=getPending();if(p?.email)$('accountEmail').value=p.email;if(callback||!location.hash)location.hash='account';if(notice)message(notice);}

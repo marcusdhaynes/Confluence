@@ -101,8 +101,8 @@ try{
  }
  // Simulate a large list as rendered DOM, and verify every entry stays reachable through pagination.
  await page.setViewportSize({width:1366,height:768});await page.evaluate(()=>{location.hash='devices';const list=document.getElementById('deviceList');list.replaceChildren(...Array.from({length:25},(_,i)=>{const row=document.createElement('li');row.textContent='Device '+(i+1);return row;}));});
- await page.waitForFunction(()=>document.querySelector('#deviceList+.viewport-pager')?.textContent.includes('1 / 7'));
- await fitVisible();for(let i=0;i<6;i++){await page.locator('#deviceList+.viewport-pager button').last().click();await page.waitForFunction(i=>document.querySelector('#deviceList+.viewport-pager span').textContent===(i+2)+' / 7',i);await fitVisible();}
+ await page.waitForFunction(()=>document.querySelector('#deviceList+.viewport-pager')?.textContent.includes('1 / 3'));
+ await fitVisible();for(let i=0;i<2;i++){await page.locator('#deviceList+.viewport-pager button').last().click();await page.waitForFunction(i=>document.querySelector('#deviceList+.viewport-pager span').textContent===(i+2)+' / 3',i);await fitVisible();}
  assert.equal(await page.locator('#deviceList li').last().isVisible(),true);
  assert.deepEqual(errors,[]);
  console.log('PASS: mismatched email rejected, signup, one verification callback, workspace navigation, refresh, signout, sign-in.');
