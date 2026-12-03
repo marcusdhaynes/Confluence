@@ -1,6 +1,6 @@
 import {readUsername} from './account-manager.mjs?v=20261202-shared-view1';
 import {account,oauthURL,SOCIAL_PROVIDERS} from './account.mjs?v=20261202-quick-connect';
-import {owned} from './owned-devices.mjs?v=3';
+import {owned} from './owned-devices.mjs?v=4';
 import {completeHostLink,forgetHostLink,pendingHostLink,clearPendingHostLink} from './native-host-link.mjs?v=3';
 const $=id=>document.getElementById(id);
 const buttons=['accountLogin','accountSignup','accountLogout','deviceAdd','deviceRefresh','resendEmail','showLogin','showSignup','backToLogin'];

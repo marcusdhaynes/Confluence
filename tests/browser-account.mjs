@@ -7,20 +7,24 @@ try{
  const page=await browser.newPage({viewport:{width:1648,height:928},reducedMotion:'reduce'});const errors=[];page.on('pageerror',e=>errors.push(e.message));
  const calls=[];const session={access_token:'test-access',refresh_token:'test-refresh',expires_in:3600};
  await page.route('https://*.supabase.co/**',async route=>{
-  const req=route.request(),url=new URL(req.url()),headers={'access-control-allow-origin':'*','access-control-allow-headers':'apikey,authorization,content-type','access-control-allow-methods':'POST,OPTIONS'};
+  const req=route.request(),url=new URL(req.url()),headers={'access-control-allow-origin':'*','access-control-allow-headers':'apikey,authorization,content-type','access-control-allow-methods':'GET,POST,OPTIONS'};
   if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
-  const body=req.postDataJSON();calls.push({path:url.pathname,grant:url.searchParams.get('grant_type'),body});
+  const body=req.method()==='POST'?req.postDataJSON():null;calls.push({path:url.pathname,grant:url.searchParams.get('grant_type'),body});
   let result=[];
   if(url.pathname==='/auth/v1/settings')result={external:{google:true,github:true,discord:false,facebook:true,'custom:telegram':true,'custom:snapchat':false}};
   else if(url.pathname==='/auth/v1/signup')result={id:'test-user'};
   else if(url.pathname==='/auth/v1/token')result=session;
   else if(url.pathname==='/auth/v1/logout')result={};
+  else if(url.pathname==='/auth/v1/user')result={id:'test-user',email:'test@example.com',identities:[{provider:'email'}]};
+  else if(url.pathname==='/rest/v1/somniel_usernames')result=[{username:'test_user'}];
+  else if(url.pathname.endsWith('/confluence_native_link'))result=true;
   await route.fulfill({status:200,headers,contentType:'application/json',body:JSON.stringify(result)});
  });
  await page.goto('http://localhost:8000/');
  await page.locator('#oauth-google').waitFor({state:'visible'});
  await page.waitForFunction(()=>!document.querySelector('#oauth-google').disabled);
  assert.equal(await page.locator('#somnielLoginMount .social-circle').count(),18);
+ assert.equal(await page.locator('#somnielLoginMount').getAttribute('data-somniel-version'),'1.3.1');
  assert.equal(await page.locator('#oauth-meta').isEnabled(),true);
  assert.equal(await page.locator('#oauth-telegram').isEnabled(),true);
  assert.equal(await page.locator('#oauth-instagram').isDisabled(),true);

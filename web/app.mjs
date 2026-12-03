@@ -6,7 +6,7 @@ import {FriendSignaling,RequestSignaling} from './friends.mjs?v=20261129-browser
 import {Adaptive} from './adaptive.mjs?v=4';
 import {account} from './account.mjs?v=20261202-quick-connect';
 import {Signaling,validId} from './signaling.mjs';
-import {owned} from './owned-devices.mjs?v=3';
+import {owned} from './owned-devices.mjs?v=4';
 const signaling=new Signaling(account), friends=new FriendSignaling(account);let activeSignaling=signaling;
 const requests=new RequestSignaling(account);let pendingHostRequest=null;
 let ownHostSession=false,ownSession=false,ownHeartbeatBusy=false;
