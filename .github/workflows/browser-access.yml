@@ -36,14 +36,9 @@ jobs:
           CONFLUENCE_PERSISTENT_UI=1 node tests/browser-access.mjs
           CONFLUENCE_OWNED_DEVICES=1 node tests/browser-access.mjs
           node tests/native-host-link.mjs
-  extension:
+  extension-manifest:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
       - run: |
-          cd native-access-extension
-          zip -q ../Confluence-Browser-Access.mext manifest.json content.js README.md
-      - uses: actions/upload-artifact@v6
-        with:
-          name: Confluence-Browser-Access
-          path: Confluence-Browser-Access.mext
+          node -e 'const m=require("./native-access-extension/manifest.json");if(m.minternet?.nativeCompanion?.file!=="native/ConfluenceHost.exe")throw Error("Missing native companion descriptor");console.log("Source manifest validated; only the native workflow produces an installable .mext.")'

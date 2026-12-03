@@ -4,6 +4,8 @@ on:
     branches: [main]
     paths:
       - 'native-access-extension/**'
+      - 'web/**'
+      - 'tests/native-one-click.mjs'
       - '.github/workflows/native-access-extension.yml'
   workflow_dispatch:
 permissions:
@@ -27,11 +29,24 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           cargo test --release --manifest-path native-access-extension/host/src-tauri/Cargo.toml
           cargo build --release --manifest-path native-access-extension/host/src-tauri/Cargo.toml
-      - name: Ten real encoder and first-frame checks
+      - name: Twenty real encoder and first-frame checks
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          cargo test --release --manifest-path native-access-extension/host/src-tauri/Cargo.toml real_encoder_preflight_ten_passes -- --ignored --nocapture
+          cargo test --release --manifest-path native-access-extension/host/src-tauri/Cargo.toml real_encoder_preflight_twenty_passes -- --ignored --nocapture
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - name: Install browser acceptance test dependencies
+        shell: pwsh
+        run: |
+          npm install --no-save --package-lock=false playwright@1.56.1
+          npx playwright install chromium
+      - name: Twenty native-to-web one-click video acceptance passes
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          node tests/native-one-click.mjs
       - name: Twenty independent native companion lifecycle checks
         shell: pwsh
         run: |
@@ -61,5 +76,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag="native-access-v2.0.1-build.${{ github.run_number }}"
-          gh release create $tag Confluence-Native-Access.mext --target "${{ github.sha }}" --title "Confluence Native Access 2.0.1" --notes "Independent native extension companion. Includes ten actual native encoder/first-frame checks and twenty process lifecycle checks; real account streaming requires end-to-end verification." --latest=false
+          $tag="native-access-v2.0.2-build.${{ github.run_number }}"
+          gh release create $tag Confluence-Native-Access.mext --target "${{ github.sha }}" --title "Confluence Native Access 2.0.2" --notes "Independent native extension companion. Twenty native-to-browser synthetic media acceptance passes, twenty encoder checks and twenty process lifecycle checks. Real-account, physical-screen and cross-network verification remains separate." --latest=false

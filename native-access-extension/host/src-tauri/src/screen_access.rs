@@ -632,10 +632,13 @@ mod session{
     pub(super) fn prepare_capture_engine(app:&AppHandle)->Result<(),String>{
         verify_capture_encoder(&ffmpeg_path(app)?)
     }
+    const H264_ENCODER_ARGS:&[&str]=&["-c:v","libx264","-preset","ultrafast","-tune","zerolatency","-profile:v","baseline","-level:v","4.0","-pix_fmt","yuv420p","-threads","1","-g","30","-keyint_min","30","-sc_threshold","0","-x264-params","repeat-headers=1:aud=1:slices=1","-f","h264","pipe:1"];
     fn verify_capture_encoder(ffmpeg:&std::ffi::OsStr)->Result<(),String>{
         // Exercise the same encoder and Annex B parser as live capture, using
         // only a synthetic frame. No private desktop content is captured.
-        let mut child=spawn_quiet(ffmpeg,&["-hide_banner","-loglevel","error","-f","lavfi","-i","color=size=64x64:rate=30","-frames:v","3","-c:v","libx264","-preset","ultrafast","-tune","zerolatency","-profile:v","baseline","-level:v","4.0","-pix_fmt","yuv420p","-threads","1","-g","30","-x264-params","repeat-headers=1:aud=1:slices=1","-f","h264","pipe:1"]).map_err(|e|e.to_string())?;
+        let mut args=vec!["-hide_banner","-loglevel","error","-f","lavfi","-i","color=size=64x64:rate=30","-frames:v","3"];
+        args.extend_from_slice(H264_ENCODER_ARGS);
+        let mut child=spawn_quiet(ffmpeg,&args).map_err(|e|e.to_string())?;
         let stdout=child.stdout.take().ok_or("Encoder output unavailable")?;
         let (tx,mut rx)=tokio::sync::mpsc::channel(8);
         annexb_frames(stdout,tx);
@@ -653,12 +656,12 @@ mod session{
     }
     #[test]
     #[ignore = "Requires verified Windows FFmpeg download or installation"]
-    fn real_encoder_preflight_ten_passes(){
+    fn real_encoder_preflight_twenty_passes(){
         let cache=std::env::temp_dir().join("confluence-ci-verified-encoder");
         let executable=super::super::confluence_ensure_ffmpeg(&cache).expect("capture engine installation");
-        for pass in 1..=10{
+        for pass in 1..=20{
             verify_capture_encoder(&executable).expect("real encoder must emit a decodable keyframe");
-            println!("PASS {pass}/10: native encoder produced SPS/PPS/IDR through actual capture parser");
+            println!("PASS {pass}/20: native encoder produced SPS/PPS/IDR through actual capture parser");
         }
     }
     fn spawn_quiet(ffmpeg:&std::ffi::OsStr,args:&[&str])->std::io::Result<Child>{
@@ -813,6 +816,100 @@ mod session{
             }
         });
     }
+    async fn new_media_peer(config:RTCConfiguration)->Result<webrtc::peer_connection::RTCPeerConnection,String>{
+        let mut media=MediaEngine::default();
+        media.register_default_codecs().map_err(|e|e.to_string())?;
+        let registry=register_default_interceptors(Registry::new(),&mut media)
+            .map_err(|e|e.to_string())?;
+        let api=APIBuilder::new().with_media_engine(media)
+            .with_interceptor_registry(registry).build();
+        api.new_peer_connection(config).await.map_err(|e|e.to_string())
+    }
+    fn native_video_track()->Arc<TrackLocalStaticSample>{
+        Arc::new(TrackLocalStaticSample::new(
+            RTCRtpCodecCapability{mime_type:"video/H264".to_owned(),clock_rate:90_000,sdp_fmtp_line:"level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f".to_owned(),..Default::default()},
+            "video".to_owned(),"confluence".to_owned()))
+    }
+    async fn offer_with_candidates(peer:&webrtc::peer_connection::RTCPeerConnection)->Result<String,String>{
+        let offer=peer.create_offer(None).await.map_err(|e|e.to_string())?;
+        let mut gather_rx=peer.gathering_complete_promise().await;
+        peer.set_local_description(offer).await.map_err(|e|e.to_string())?;
+        tokio::time::timeout(std::time::Duration::from_secs(15),gather_rx.recv()).await.map_err(|_|"ICE candidate gathering timed out")?;
+        let local=peer.local_description().await.ok_or("No local description")?;
+        Ok(local.sdp)
+    }
+    fn admit_video_frame(connected:bool,started:&mut bool,data:&[u8])->bool{
+        if !connected{*started=false;return false;}
+        if !*started{
+            if !decodable_keyframe(data){return false;}
+            *started=true;
+        }
+        true
+    }
+
+    // This fixture is compiled ONLY by cargo test, never in the .mext executable.
+    // It uses the production encoder options, Annex-B parser, native WebRTC
+    // peer, track, ICE offer and keyframe admission. Signaling is an isolated
+    // local fixture and the screen source is synthetic. No credentials, no
+    // desktop recording, no alternative production authorization path.
+    #[test]
+    #[ignore = "Requires the paired Playwright one-click acceptance harness"]
+    fn native_sender_twenty_one_click(){
+        let directory=std::path::PathBuf::from(std::env::var_os("CONFLUENCE_NATIVE_FIXTURE_DIR").expect("fixture directory"));
+        let ffmpeg=super::super::confluence_ensure_ffmpeg(&std::env::temp_dir().join("confluence-ci-verified-encoder")).expect("encoder");
+        verify_capture_encoder(&ffmpeg).expect("encoder verified");
+        let runtime=tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+        runtime.block_on(async{
+            async fn wait_for(path:&std::path::Path)->String{
+                let deadline=std::time::Instant::now()+std::time::Duration::from_secs(90);
+                loop{
+                    if let Ok(s)=std::fs::read_to_string(path){return s;}
+                    assert!(std::time::Instant::now()<deadline,"fixture timed out: {}",path.display());
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                }
+            }
+            fn atomic_write(path:&std::path::Path,value:&str){
+                let temp=path.with_extension("partial");
+                std::fs::write(&temp,value).unwrap();
+                std::fs::rename(temp,path).unwrap();
+            }
+            atomic_write(&directory.join("ready"),"ready");
+            for pass in 1..=20{
+                let root=directory.join(format!("pass-{pass}"));
+                let marker=wait_for(&root.join("request")).await;
+                assert_eq!(marker,"authorized-access");
+                let peer=new_media_peer(RTCConfiguration::default()).await.expect("native peer");
+                let track=native_video_track();
+                peer.add_track(Arc::clone(&track) as Arc<dyn TrackLocal+Send+Sync>).await.expect("native video track");
+                let offer=offer_with_candidates(&peer).await.expect("native offer");
+                atomic_write(&root.join("offer"),&offer);
+                let answer=wait_for(&root.join("answer")).await;
+                peer.set_remote_description(RTCSessionDescription::answer(answer).unwrap()).await.expect("browser answer");
+                let mut args=vec!["-hide_banner","-loglevel","error","-re","-f","lavfi","-i","testsrc2=size=320x180:rate=30"];
+                args.extend_from_slice(H264_ENCODER_ARGS);
+                let mut child=spawn_quiet(&ffmpeg,&args).expect("synthetic capture encoder");
+                let stdout=child.stdout.take().expect("capture pipe");
+                let _capture=Capture{child};
+                let (tx,mut rx)=tokio::sync::mpsc::channel::<Vec<u8>>(90);
+                annexb_frames(stdout,tx);
+                let deadline=std::time::Instant::now()+std::time::Duration::from_secs(75);
+                let mut started=false;let mut sent=0;
+                while !root.join("cancel").is_file(){
+                    assert!(std::time::Instant::now()<deadline,"pass {pass}: viewer did not complete");
+                    if let Ok(Some(data))=tokio::time::timeout(std::time::Duration::from_millis(200),rx.recv()).await{
+                        if admit_video_frame(peer.connection_state()==RTCPeerConnectionState::Connected,&mut started,&data){
+                            track.write_sample(&Sample{data:Bytes::from(data),duration:std::time::Duration::from_millis(33),..Default::default()}).await.expect("native RTP video");
+                            sent+=1;
+                        }
+                    }
+                }
+                assert!(sent>=3,"pass {pass}: no native video sent");
+                peer.close().await.expect("close native peer");
+                atomic_write(&root.join("done"),"native video sent");
+                println!("PASS {pass}/20 native sender: authorized browser request, WebRTC, {sent} encoded frames, viewer cancellation");
+            }
+        });
+    }
     struct Capture{child:Child}
     impl Drop for Capture{fn drop(&mut self){let _=self.child.kill();let _=self.child.wait();}}
 
@@ -839,19 +936,16 @@ mod session{
         let mut first_frame:Option<Vec<u8>>=None;
         for attempt in ["ddagrab","gdigrab"]{
             if !local_authorized(app,generation){return Err("Local hosting disabled".into());}
-            let args:Vec<&str>=if attempt=="ddagrab"{
+            let mut args:Vec<&str>=if attempt=="ddagrab"{
                 vec!["-hide_banner","-loglevel","error","-f","lavfi",
                     "-i","ddagrab=output_idx=0:framerate=30",
-                    "-vf","hwdownload,format=bgra,scale='min(1920,iw)':-2,format=yuv420p",
-                    "-c:v","libx264","-preset","ultrafast","-tune","zerolatency",
-                    "-profile:v","baseline","-level:v","4.0","-threads","1","-g","30","-keyint_min","30","-sc_threshold","0","-x264-params","repeat-headers=1:aud=1:slices=1","-f","h264","pipe:1"]
+                    "-vf","hwdownload,format=bgra,scale='min(1920,iw)':-2,format=yuv420p"]
             }else{
                 vec!["-hide_banner","-loglevel","error","-f","gdigrab",
                     "-framerate","30","-i","desktop",
-                    "-vf","scale='min(1920,iw)':-2,format=yuv420p",
-                    "-c:v","libx264","-preset","ultrafast","-tune","zerolatency",
-                    "-profile:v","baseline","-level:v","4.0","-threads","1","-g","30","-keyint_min","30","-sc_threshold","0","-x264-params","repeat-headers=1:aud=1:slices=1","-f","h264","pipe:1"]
+                    "-vf","scale='min(1920,iw)':-2,format=yuv420p"]
             };
+            args.extend_from_slice(H264_ENCODER_ARGS);
             let Ok(mut child)=spawn_quiet(&ffmpeg,&args) else{continue};
             let Some(stdout)=child.stdout.take() else{continue};
             let (tx,mut rx)=tokio::sync::mpsc::channel::<Vec<u8>>(90);
@@ -899,12 +993,7 @@ mod session{
                 true,viewer);
         }
         // WebRTC host peer.
-        let mut media=MediaEngine::default();
-        media.register_default_codecs().map_err(|e|e.to_string())?;
-        let registry=register_default_interceptors(Registry::new(),&mut media)
-            .map_err(|e|e.to_string())?;
-        let api=APIBuilder::new().with_media_engine(media)
-            .with_interceptor_registry(registry).build();
+
         let mut ice_servers=vec![RTCIceServer{
             urls:vec!["stun:stun.cloudflare.com:3478".to_owned(),
                 "stun:stun.l.google.com:19302".to_owned()],
@@ -914,11 +1003,9 @@ mod session{
         }
         // ICE chooses a working route: direct where possible, relay where needed.
         let config=RTCConfiguration{ice_servers,certificates:owned.map(|d|vec![d.certificate.clone()]).unwrap_or_default(),..Default::default()};
-        let peer=api.new_peer_connection(config).await.map_err(|e|e.to_string())?;
+        let peer=new_media_peer(config).await?;
         let result:Result<(),String>=async{
-        let video_track=Arc::new(TrackLocalStaticSample::new(
-            RTCRtpCodecCapability{mime_type:"video/H264".to_owned(),clock_rate:90_000,sdp_fmtp_line:"level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f".to_owned(),..Default::default()},
-            "video".to_owned(),"confluence".to_owned()));
+        let video_track=native_video_track();
         peer.add_track(Arc::clone(&video_track) as Arc<dyn TrackLocal+Send+Sync>)
             .await.map_err(|e|e.to_string())?;
         let audio_track=if audio_live{
@@ -946,16 +1033,12 @@ mod session{
             }
             Box::pin(async{})
         }));
-        let offer=peer.create_offer(None).await.map_err(|e|e.to_string())?;
-        let mut gather_rx=peer.gathering_complete_promise().await;
-        peer.set_local_description(offer).await.map_err(|e|e.to_string())?;
-        tokio::time::timeout(std::time::Duration::from_secs(15),gather_rx.recv()).await.map_err(|_|"ICE candidate gathering timed out")?;
-        let local=peer.local_description().await.ok_or("No local description")?;
+        let local_sdp=offer_with_candidates(&peer).await?;
         session_authorized(app,generation,request_id,contact,owned)?;
         let app2=app.clone();let rid=request_id.to_string();let device=owned.cloned();
         let posted=tokio::task::spawn_blocking(move||{
-            if let Some(device)=device{device.call(&app2,generation,"offer",json!({"p_request":rid,"p_sdp":local.sdp}))}
-            else{host_rpc(&app2,generation,"confluence_browser_request_offer",json!({"p_id":rid,"p_offer":local.sdp}))}
+            if let Some(device)=device{device.call(&app2,generation,"offer",json!({"p_request":rid,"p_sdp":local_sdp}))}
+            else{host_rpc(&app2,generation,"confluence_browser_request_offer",json!({"p_id":rid,"p_offer":local_sdp}))}
         }).await.map_err(|e|e.to_string())??;
         if posted!=Value::Bool(true){
             return Err("The screen request expired before sharing started".into());
@@ -1001,8 +1084,7 @@ mod session{
                     match frame{
                         Some(data)=>{
                             if !local_authorized(app,generation){break;}
-                            if !connected.load(Ordering::Relaxed){video_started=false;continue;}
-                            if !video_started{if !decodable_keyframe(&data){continue;}video_started=true;}
+                            if !admit_video_frame(connected.load(Ordering::Relaxed),&mut video_started,&data){continue;}
                             if video_track.write_sample(&Sample{
                                 data:Bytes::from(data),
                                 duration:std::time::Duration::from_millis(33),
