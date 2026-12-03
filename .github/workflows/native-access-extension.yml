@@ -27,6 +27,11 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           cargo test --release --manifest-path native-access-extension/host/src-tauri/Cargo.toml
           cargo build --release --manifest-path native-access-extension/host/src-tauri/Cargo.toml
+      - name: Ten real encoder and first-frame checks
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo test --release --manifest-path native-access-extension/host/src-tauri/Cargo.toml real_encoder_preflight_ten_passes -- --ignored --nocapture
       - name: Twenty independent native companion lifecycle checks
         shell: pwsh
         run: |
@@ -47,7 +52,7 @@ jobs:
           [IO.File]::WriteAllText("$dir/manifest.json",($manifest | ConvertTo-Json -Depth 20))
           Compress-Archive -Path "$dir/*" -DestinationPath "Confluence-Native-Access.zip" -Force
           Move-Item "Confluence-Native-Access.zip" "Confluence-Native-Access.mext" -Force
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: Confluence-Native-Access
           path: Confluence-Native-Access.mext
@@ -56,5 +61,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag="native-access-v2.0.0-build.${{ github.run_number }}"
-          gh release create $tag Confluence-Native-Access.mext --target "${{ github.sha }}" --title "Confluence Native Access 2.0.0" --notes "Independent native extension companion. Twenty signed-out process lifecycle checks; real account streaming requires end-to-end verification." --latest=false
+          $tag="native-access-v2.0.1-build.${{ github.run_number }}"
+          gh release create $tag Confluence-Native-Access.mext --target "${{ github.sha }}" --title "Confluence Native Access 2.0.1" --notes "Independent native extension companion. Includes ten actual native encoder/first-frame checks and twenty process lifecycle checks; real account streaming requires end-to-end verification." --latest=false
