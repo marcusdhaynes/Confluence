@@ -80,6 +80,7 @@ window.addEventListener('confluence-save-access',e=>{const d=e.detail;if(typeof 
 const deviceService={create:async(_label,sdp)=>{const id=pendingHostRequest;await owned.write('offer',id,sdp);return id;},read:id=>owned.read(id),answer:(id,sdp)=>owned.write('answer',id,sdp),cancel:id=>owned.call('cancel',{p_request:id})};
 const requestService={create:async(label,sdp)=>{if(!pendingHostRequest)throw Error('No screen request selected.');await requests.offer(pendingHostRequest,sdp);return pendingHostRequest;},read:id=>requests.read(id),answer:(id,sdp)=>requests.answer(id,sdp),cancel:id=>requests.cancel(id)};
 import {DEFAULT_ICE_SERVERS, parseIceServers} from './ice.mjs';
+import {gatherUsableCandidates} from './ice-startup.mjs?v=1';
 import {ScreenPlayback} from './screen-playback.mjs?v=1';
 const $=id=>document.getElementById(id);
 const video=$('video'), incoming=$('incoming'), outgoing=$('outgoing');
@@ -117,7 +118,7 @@ function controls(){
  renderBrowserAccess();$('mode').disabled=busy||!!pc;$('copy').disabled=!outgoing.value;$('iceConfig').disabled=busy||!!pc;$('saveIce').disabled=busy||!!pc;$('defaultIce').disabled=busy||!!pc;
 }
 function makePeer(myEpoch){
- const peer=new RTCPeerConnection({iceServers:currentIceServers(),iceCandidatePoolSize:4,bundlePolicy:'max-bundle',...(ownSession&&owned.local?{certificates:[owned.local.certificate]}:{})});
+ const peer=new RTCPeerConnection({iceServers:currentIceServers(),iceCandidatePoolSize:1,bundlePolicy:'max-bundle',...(ownSession&&owned.local?{certificates:[owned.local.certificate]}:{})});
  peer.onconnectionstatechange=()=>{if(epoch!==myEpoch)return;collaboration?.render();const state=peer.connectionState;connectionState(state);
  if(state==='connected'){clearTimeout(disconnectTimer);disconnectTimer=null;if(recovery&&role==='viewer'){if(!viewerFrameSeen)viewerFrameDeadline=Date.now()+FIRST_FRAME_TIMEOUT;status('Network connected. Waiting for screen video…');}}
  if(state==='disconnected'&&!disconnectTimer){status('Network interrupted. Waiting for recovery…');disconnectTimer=setTimeout(()=>{disconnectTimer=null;if(epoch===myEpoch&&peer.connectionState==='disconnected')void connectionLost(myEpoch);},DISCONNECT_GRACE);}
@@ -130,13 +131,8 @@ function makePeer(myEpoch){
 }
 function parse(type){if(incoming.value.length>200000)throw Error('Pairing message is too large');const d=JSON.parse(incoming.value);if(d?.type!==type||typeof d.sdp!=='string'||!d.sdp.startsWith('v=0'))throw Error('Expected a valid '+type);return {type,sdp:d.sdp};}
 async function gather(peer){
- if(peer.iceGatheringState==='complete')return;
- await new Promise((resolve,reject)=>{
-  const cleanup=()=>{clearTimeout(timeout);peer.removeEventListener('icegatheringstatechange',change);};
-  const change=()=>{if(peer.iceGatheringState==='complete'){cleanup();resolve();}};
-  const timeout=setTimeout(()=>{cleanup();reject(Error('ICE gathering timed out; disconnect and retry.'));},15000);
-  peer.addEventListener('icegatheringstatechange',change);change();
- });
+ const relay=currentIceServers().some(s=>(Array.isArray(s.urls)?s.urls:[s.urls]).some(url=>/^turns?:/i.test(url)));
+ return gatherUsableCandidates(peer,{relay});
 }
 async function apply(sender,p){
  const base=sender.track?.getSettings().height||p.height;
@@ -190,7 +186,7 @@ async function sample(peer,myEpoch){
  }catch(e){if(epoch===myEpoch)$('stats').textContent='Metrics/adaptation unavailable: '+e.message;}
  finally{if(epoch===myEpoch)sampling=false;}
 }
-async function run(fn){if(busy){status('A connection is already in progress. Press End Session to cancel.');return;}busy=true;controls();const id=epoch;try{await fn(id);}catch(e){if(id===epoch){const retryHost=role==='host'&&!!browserSessionContact&&activeSignaling===requestService&&/ICE gathering timed out/i.test(e.message);stop(false,{preserveRequest:retryHost});status(retryHost?'Host network setup interrupted; retrying authorized requests.':e.message);}}finally{if(id===epoch){busy=false;controls();}}}
+async function run(fn){if(busy){status('A connection is already in progress. Press End Session to cancel.');return;}busy=true;controls();const id=epoch;try{await fn(id);}catch(e){if(id===epoch){const retryHost=role==='host'&&(!!browserSessionContact||ownHostSession)&&(activeSignaling===requestService||activeSignaling===deviceService)&&/ICE gathering timed out/i.test(e.message);stop(false,{preserveRequest:retryHost});status(retryHost?'Host network setup interrupted; retrying authorized requests.':e.message);}}finally{if(id===epoch){busy=false;controls();}}}
 async function startHost(id,useCloud=false,prepared=null){const service=activeSignaling, recipient=$('shareRecipient').value;
  if(!prepared&&!navigator.mediaDevices?.getDisplayMedia)throw Error('Screen capture requires HTTPS or localhost and a supported browser.');
  const stream=prepared||await navigator.mediaDevices.getDisplayMedia({video:{width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:30,max:60}},audio:true});
@@ -203,12 +199,12 @@ async function startHost(id,useCloud=false,prepared=null){const service=activeSi
  const created=await service.create($('cloudLabel').value,peer.localDescription.sdp,recipient);
  if(id!==epoch){if(account.signedIn)service.cancel(created).catch(()=>{});return;}
  invite=created;outgoing.value='';status(browserSessionContact?'Approved guest invitation published. Waiting for connection…':'Private invitation published. Expires in thirty minutes.');
- pollTimer=setInterval(()=>pollAnswer(peer,id,created,service),1500);
+ pollTimer=setInterval(()=>pollAnswer(peer,id,created,service),750);void pollAnswer(peer,id,created,service);
 }
 async function startViewer(id,offer,inviteId=null){
  role='viewer';pc=makePeer(id);const peer=pc;
- await peer.setRemoteDescription(offer);if(id!==epoch)return;collaboration.viewer(offer);await peer.setLocalDescription(await peer.createAnswer());await gather(peer);if(id!==epoch)return;
- if(inviteId){await activeSignaling.answer(inviteId,peer.localDescription.sdp);if(id!==epoch)return;status('Invitation answered; establishing encrypted connection.');setTimeout(()=>{if(id===epoch&&pc===peer&&peer.connectionState!=='connected')void connectionLost(id)},25000);}
+ status('Applying host offer…');await peer.setRemoteDescription(offer);if(id!==epoch)return;collaboration.viewer(offer);status('Creating secure guest answer…');await peer.setLocalDescription(await peer.createAnswer());status('Finding a usable network route…');await gather(peer);if(id!==epoch)return;
+ if(inviteId){status('Sending guest answer to host…');await activeSignaling.answer(inviteId,peer.localDescription.sdp);if(id!==epoch)return;status('Invitation answered; establishing encrypted connection.');setTimeout(()=>{if(id===epoch&&pc===peer&&peer.connectionState!=='connected')void connectionLost(id)},25000);}
  else{outgoing.value=JSON.stringify(peer.localDescription);status('Send answer privately to host.');}
  timer=setInterval(()=>sample(peer,id),1000);
 }

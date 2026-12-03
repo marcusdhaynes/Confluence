@@ -9,7 +9,7 @@ try{
 }catch{source='recovery';panel=await import('./somniel-login-recovery.mjs?v=20261202-global');}
 const root=document.getElementById('somnielLoginMount');
 panel.mountSomnielLogin(root,{appName:'your Confluence workspace',inlineAccount:true});root.dataset.source=source;root.dataset.somnielVersion=panel.VERSION;window.ConfluenceSomnielPanel=panel;
-await import('./app.mjs?v=20261202-permissions1080');
+await import('./app.mjs?v=20261202-fast-ice1');
 await import('./social-ui.mjs?v=20261202-permissions1080');
 await import('./dashboard.mjs?v=20261202-permissions1080');
 await import('./account-ui.mjs?v=20261202-quick-connect-final');

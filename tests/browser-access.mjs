@@ -13,7 +13,7 @@ async function setup(who){
   sessionStorage.setItem('confluence.session.v1',who+'-refresh');
   // Real local WebRTC with deterministic local ICE, synthetic video instead of a physical display.
   const Native=window.RTCPeerConnection;
-  window.RTCPeerConnection=class extends Native{constructor(config){super({...config,iceServers:[]});window.latestPeer=this;}};
+  window.RTCPeerConnection=class extends Native{constructor(config){super({...config,iceServers:[]});window.latestPeer=this;if(window.simulateStalledIce)Object.defineProperty(this,'iceGatheringState',{get:()=>this.signalingState==='closed'?'complete':'gathering'});}};
   window.captureCalls=0;
   Object.defineProperty(navigator.mediaDevices,'getDisplayMedia',{configurable:true,value:async()=>{
    window.captureCalls++;const canvas=document.createElement('canvas');canvas.width=benchmark?1280:320;canvas.height=benchmark?720:180;const ctx=canvas.getContext('2d');let i=0;
@@ -86,7 +86,7 @@ try{
   const deadline=Date.now()+12000;while(![...deviceRows.values()].some(d=>d.display_name==='Host device'&&d.host_ready)&&Date.now()<deadline)await new Promise(r=>setTimeout(r,100));
   assert.ok([...deviceRows.values()].some(d=>d.display_name==='Host device'&&d.host_ready));
   await viewer.locator('#deviceRefresh').click();
-  await viewer.evaluate(()=>location.hash='workspace');await viewer.locator('#quickConnect').click();await viewer.locator('#quickTargets button').filter({hasText:'Host device'}).click();assert.equal(await viewer.locator('#connectionDialog').isVisible(),false);
+  await viewer.evaluate(()=>location.hash='workspace');await viewer.evaluate(()=>{window.simulateStalledIce=true;});await viewer.locator('#quickConnect').click();await viewer.locator('#quickTargets button').filter({hasText:'Host device'}).click();assert.equal(await viewer.locator('#connectionDialog').isVisible(),false);
   await viewer.waitForFunction(()=>document.querySelector('#connection').textContent==='connected'&&document.querySelector('#video').videoWidth>0,{},{timeout:105000});
   assert.equal(granted,false);assert.equal(await host.evaluate(()=>window.captureCalls),1);assert.equal(await viewer.evaluate(()=>window.captureCalls),0);
   const leaseDeadline=Date.now()+12000;while(!deviceRenewals&&Date.now()<leaseDeadline)await new Promise(r=>setTimeout(r,100));assert.ok(deviceRenewals);
