@@ -20,3 +20,22 @@ export function receiveLoss(current,previous){
 export function screenCapacity(pair,extraKbps=0){
  return Number.isFinite(pair?.availableOutgoingBitrate)?Math.max(0,pair.availableOutgoingBitrate/1000-Math.max(0,extraKbps)):undefined;
 }
+
+/** Only persistent, positive evidence of a muted or undecodable stream is a
+ * stall. A static screen may legitimately produce no new video frames. */
+export class ScreenFrameHealth {
+ constructor(){this.previous=null;this.since=null;this.stalled=false;}
+ observe({report,displayed,muted=false,now,visible=true}={}){
+  const current={id:report?.id,received:report?.framesReceived,decoded:report?.framesDecoded,displayed};
+  const old=this.previous;this.previous=current;
+  if(!visible||!Number.isFinite(now)){this.since=null;this.stalled=false;return false;}
+  const same=!!current.id&&current.id===old?.id;
+  const advanced=(a,b)=>Number.isFinite(a)&&Number.isFinite(b)&&a>b;
+  const progressed=advanced(displayed,old?.displayed);
+  const decoderStuck=same&&advanced(current.received,old.received)&&!advanced(current.decoded,old.decoded);
+  const rendererStuck=same&&advanced(current.decoded,old.decoded)&&Number.isFinite(displayed)&&Number.isFinite(old.displayed)&&!progressed;
+  if(!progressed&&(muted||decoderStuck||rendererStuck)){this.since??=now;this.stalled=now-this.since>=8000;}
+  else{this.since=null;this.stalled=false;}
+  return this.stalled;
+ }
+}

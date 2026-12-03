@@ -2,7 +2,7 @@ name: Browser network impairment benchmark
 on:
   push:
     branches: [main]
-    paths: ['tests/browser-network-benchmark.mjs','tests/browser-access.mjs','.github/workflows/browser-network-benchmark.yml']
+    paths: ['web/**','tests/browser-network-benchmark.mjs','tests/browser-access.mjs','.github/workflows/browser-network-benchmark.yml']
   workflow_dispatch:
 permissions:
   contents: read
