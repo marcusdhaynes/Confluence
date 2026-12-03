@@ -2,7 +2,7 @@ import {chromium} from 'playwright';
 import assert from 'node:assert/strict';
 const browser=await chromium.launch({headless:true,args:['--autoplay-policy=no-user-gesture-required','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']});
 const contact='12345678-1234-1234-1234-123456789abc';let request;
-let row=null,granted=false,created=0,transientReads=0,renewals=0;let nativeCalls=0;const grants={host:{mic:false,camera:false,folder:false},viewer:{mic:false,camera:false,folder:false}};
+let row=null,granted=false,created=0,transientReads=0,renewals=0,hostPermissionsUnavailable=false;let nativeCalls=0;const grants={host:{mic:false,camera:false,folder:false},viewer:{mic:false,camera:false,folder:false}};
 const errors=[];const trace=[];const ownMode=process.env.CONFLUENCE_OWNED_DEVICES==='1';const deviceRows=new Map();let deviceRequest=null,deviceRenewals=0;
 // A pass requires actual connected video within the bounded recovery window.
 const ACCESS_DEADLINE=105000;
@@ -30,6 +30,8 @@ async function setup(who){
   if(action==='settings')data={external:{google:true}};
   else if(action==='token')data={access_token:who+'-access',refresh_token:who+'-refresh',expires_in:3600};
   else if(action==='user')data={id:ownMode?'same-account-owner':who,email:who+'@test.invalid'};
+  else if(action==='somniel_usernames')data=[{username:ownMode?'same_owner':who}];
+  else if(action==='confluence_native_link'||action==='confluence_native_link_device')data=true;
   else if(action==='confluence_owned_device'){
    const op=body.p_action,dev=deviceRows.get(body.p_device);
    if(!ownMode)data=[];
@@ -49,6 +51,7 @@ async function setup(who){
   }
   else if(action==='confluence_revoke_device'){deviceRows.get(body.p_id).revoked_at=new Date().toISOString();data=true;}
   else if(action==='confluence_profile')data=[{handle:who,display_name:who,discoverable:true}];
+  else if(action==='confluence_contacts_v3'&&who==='host'&&hostPermissionsUnavailable)return route.fulfill({status:503,headers,contentType:'application/json',body:JSON.stringify({message:'temporary permissions outage'})});
   else if(action==='confluence_contacts_v3')data=[{id:contact,state:'accepted',handle:who==='host'?'viewer':'host',display_name:who==='host'?'Viewer':'Host',keyboard:false,mouse:false,gamepad:false,screen_access:who==='host'&&granted,can_access:who==='viewer'&&granted,...grants[who]}];
   else if(action==='confluence_save_permissions_v3'){assert.equal(body.p_id,contact);if(who==='host')granted=body.p_screen;grants[who]={mic:body.p_mic,camera:body.p_camera,folder:body.p_folder};data=true;}
   else if(action==='confluence_save_screen_access'){assert.equal(who,'host');assert.equal(body.p_id,contact);granted=body.p_enabled;data=true;}
@@ -104,6 +107,14 @@ try{
  assert.equal(await host.evaluate(()=>window.captureCalls),1,'saving host privilege starts capture directly without Settings');
  assert.equal(await host.locator('#browserAccessContact').count(),0);
  console.log('PASS: host privilege save alone brings capture online');
+ if(process.env.CONFLUENCE_NETEM!=='1'){
+  hostPermissionsUnavailable=true;
+  await host.waitForFunction(()=>document.querySelector('#browserAccessState').textContent.includes('temporarily suspended'),{},{timeout:15000});
+  hostPermissionsUnavailable=false;
+  await host.waitForFunction(()=>document.querySelector('#browserAccessState').textContent.includes('Ready for one-click'),{},{timeout:15000});
+  assert.equal(await host.evaluate(()=>window.captureCalls),1,'revalidated host must not require another screen selection');
+  console.log('PASS: browser host automatically resumed after permission-service outage, without another host action');
+ }
  await viewer.evaluate(()=>location.hash='settings');await viewer.locator('#diagnosticsOpen[data-ready="true"]').click();await viewer.locator('#diagnosticsStart').click();await viewer.locator('#diagnosticsClose').click();
  const simulateInitialFailure=process.env.CONFLUENCE_NETEM!=='1';
  if(simulateInitialFailure)transientReads=1;

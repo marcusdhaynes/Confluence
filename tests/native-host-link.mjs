@@ -14,6 +14,7 @@ async function setup(){
   if(action==='settings')data={external:{google:true}};
   else if(action==='token')data=account;
   else if(action==='user')data={id:'host-link-test-owner',email:'owner@test.invalid'};
+  else if(action==='somniel_usernames')data=[{username:'host_link_owner'}];
   else if(action==='confluence_native_link'){
    if(body.p_action==='remember'){assert.equal(req.headers().authorization,'Bearer test-access');assert.match(body.p_proof,/^[a-f0-9]{64}$/);proofs.add(body.p_proof);data=true;}
    else if(body.p_action==='link'){assert.equal(req.headers().authorization,undefined);assert.match(body.p_challenge,/^[a-f0-9]{64}$/);data=proofs.has(body.p_proof);if(data)links.add(body.p_challenge);}

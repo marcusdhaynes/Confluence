@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       repeat_ten:
-        description: Run ten independent browser-access test passes
+        description: Run twenty independent browser-access test passes
         type: boolean
         default: false
 permissions:
@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        pass: ${{ fromJSON((inputs.repeat_ten || contains(github.event.head_commit.message, '[verify access 10x]')) && '[1,2,3,4,5,6,7,8,9,10]' || '[1]') }}
+        pass: ${{ fromJSON((inputs.repeat_ten || contains(github.event.head_commit.message, '[verify access 10x]') || contains(github.event.head_commit.message, '[verify access 20x]')) && '[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20]' || '[1]') }}
     name: browser-access (pass ${{ matrix.pass }})
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -31,6 +31,7 @@ jobs:
           python3 -m http.server 8000 --directory web &
           SERVER=$!
           trap 'kill "$SERVER" || true' EXIT
+          set -euo pipefail
           node tests/browser-access.mjs
           CONFLUENCE_PERSISTENT_UI=1 node tests/browser-access.mjs
           CONFLUENCE_OWNED_DEVICES=1 node tests/browser-access.mjs
