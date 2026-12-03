@@ -56,7 +56,7 @@ async function checkBrowserPermission(){
 async function loadBrowserContacts(){if(!account.signedIn)return;const g=browserCaptureGeneration;try{const rows=await account.rpc('confluence_contacts_v3');if(account.signedIn&&g===browserCaptureGeneration){approvedCount=grantedCount(rows);renderBrowserAccess();}}catch{}}
 async function armBrowserAccess(save=null,explicitBrowser=false){if(persistentHostMode()&&!explicitBrowser){if(save)await save();return false;}if(!account.signedIn||browserCapturePending||pc||busy)return false;if(captureLive()){if(save)await save();await checkBrowserPermission();return true;}if(!save&&!approvedCount&&!ownReady())return false;
  if(!navigator.mediaDevices?.getDisplayMedia){if(save)await save();status('This device cannot host its screen in this browser. Native screen hosting is required.');return false;}
- const g=++browserCaptureGeneration;browserCapturePending=true;renderBrowserAccess();let stream=null;
+ const g=++browserCaptureGeneration;lastHostLease=0;browserCapturePending=true;renderBrowserAccess();let stream=null;
  try{
   // Invoke the browser picker directly from the host's explicit privilege-save click.
   // No remote request can invoke this path.
@@ -80,7 +80,7 @@ window.addEventListener('confluence-save-access',e=>{const d=e.detail;if(typeof 
 const deviceService={create:async(_label,sdp)=>{const id=pendingHostRequest;await owned.write('offer',id,sdp);return id;},read:id=>owned.read(id),answer:(id,sdp)=>owned.write('answer',id,sdp),cancel:id=>owned.call('cancel',{p_request:id})};
 const requestService={create:async(label,sdp)=>{if(!pendingHostRequest)throw Error('No screen request selected.');await requests.offer(pendingHostRequest,sdp);return pendingHostRequest;},read:id=>requests.read(id),answer:(id,sdp)=>requests.answer(id,sdp),cancel:id=>requests.cancel(id)};
 import {DEFAULT_ICE_SERVERS, parseIceServers} from './ice.mjs';
-import {gatherUsableCandidates} from './ice-startup.mjs?v=1';
+import {gatherUsableCandidates} from './ice-startup.mjs?v=2';
 import {ScreenPlayback} from './screen-playback.mjs?v=1';
 const $=id=>document.getElementById(id);
 const video=$('video'), incoming=$('incoming'), outgoing=$('outgoing');
@@ -92,8 +92,16 @@ let mediaSample=null,playout=new ScreenPlayout();
 let cloud=false,invite=null,pollTimer=null,polling=false;
 let recovery=null,recoveryTimer=null,disconnectTimer=null,recovering=false,viewerHealthTimer=null,viewerHealthBusy=false;
 let viewerFrameSeen=false,viewerFrameDeadline=0,screenPlayback=null;
+const HOST_REQUEST_POLL_MS=400,NEGOTIATION_POLL_MS=250,HOST_LEASE_REFRESH_MS=5000;
+let lastHostLease=0;
 const viewerHasFrame=()=>!!video.srcObject&&video.readyState>=2&&video.videoWidth>0;
 const FIRST_FRAME_TIMEOUT=12000;
+function acknowledgeFirstFrame(){
+ if(role!=='viewer'||!recovery||recovering||viewerFrameSeen||pc?.connectionState!=='connected'||!viewerHasFrame())return false;
+ viewerFrameSeen=true;lastDecodedAt=Date.now();lastDecodedFrames=video.getVideoPlaybackQuality?.().totalVideoFrames||0;recovery.budget.connected(lastDecodedAt);connectionState('connected');status('Browser connection established.');reportConnectionStage('video');
+ window.dispatchEvent(new CustomEvent('confluence-first-frame',{detail:{elapsedMs:Math.max(0,performance.now()-recovery.startedAt)}}));return true;
+}
+for(const event of ['loadeddata','playing','canplay'])video.addEventListener(event,acknowledgeFirstFrame);
 let lastDecodedFrames=0,lastDecodedAt=0;
 function reportConnectionStage(stage){
  const target=recovery;if(!target?.own||!target.trace||!owned.local||!account.signedIn)return;
@@ -131,7 +139,7 @@ function controls(){
 function makePeer(myEpoch){
  const peer=new RTCPeerConnection({iceServers:currentIceServers(),iceCandidatePoolSize:1,bundlePolicy:'max-bundle',...(ownSession&&owned.local?{certificates:[owned.local.certificate]}:{})});
  peer.onconnectionstatechange=()=>{if(epoch!==myEpoch)return;collaboration?.render();const state=peer.connectionState;connectionState(state==='connected'&&role==='viewer'&&recovery&&!viewerFrameSeen?'Waiting for video':state);
- if(state==='connected'){if(role==='viewer')reportConnectionStage('connected');clearTimeout(disconnectTimer);disconnectTimer=null;if(recovery&&role==='viewer'){if(!viewerFrameSeen)viewerFrameDeadline=Date.now()+FIRST_FRAME_TIMEOUT;status('Network connected. Waiting for screen video…');}}
+ if(state==='connected'){if(role==='viewer')reportConnectionStage('connected');clearTimeout(disconnectTimer);disconnectTimer=null;if(recovery&&role==='viewer'){if(!viewerFrameSeen){viewerFrameDeadline=Date.now()+FIRST_FRAME_TIMEOUT;if(!acknowledgeFirstFrame())status('Network connected. Waiting for screen video…');}}}
  if(state==='disconnected'&&!disconnectTimer){status('Network interrupted. Waiting for recovery…');disconnectTimer=setTimeout(()=>{disconnectTimer=null;if(epoch===myEpoch&&peer.connectionState==='disconnected')void connectionLost(myEpoch);},DISCONNECT_GRACE);}
  if(state==='failed')void connectionLost(myEpoch);
  if(state==='closed'&&(browserSessionContact||ownHostSession))stop();
@@ -210,12 +218,12 @@ async function startHost(id,useCloud=false,prepared=null){const service=activeSi
  const created=await service.create($('cloudLabel').value,peer.localDescription.sdp,recipient);
  if(id!==epoch){if(account.signedIn)service.cancel(created).catch(()=>{});return;}
  invite=created;outgoing.value='';status(browserSessionContact?'Approved guest invitation published. Waiting for connection…':'Private invitation published. Expires in thirty minutes.');
- pollTimer=setInterval(()=>pollAnswer(peer,id,created,service),750);void pollAnswer(peer,id,created,service);
+ pollTimer=setInterval(()=>pollAnswer(peer,id,created,service),NEGOTIATION_POLL_MS);void pollAnswer(peer,id,created,service);
 }
 async function startViewer(id,offer,inviteId=null){
  role='viewer';pc=makePeer(id);const peer=pc;
  status('Applying host offer…');await negotiationStep('host offer',()=>peer.setRemoteDescription(offer));if(id!==epoch)return;collaboration.viewer(offer);status('Creating secure guest answer…');const answer=await negotiationStep('create guest answer',()=>peer.createAnswer());if(id!==epoch)return;await negotiationStep('apply guest answer',()=>peer.setLocalDescription(answer));if(id!==epoch)return;reportConnectionStage('answer-created');status('Finding a usable network route…');await gather(peer);if(id!==epoch)return;
- if(inviteId){status('Sending guest answer to host…');await activeSignaling.answer(inviteId,peer.localDescription.sdp);if(id!==epoch)return;reportConnectionStage('answer-sent');status('Invitation answered; establishing encrypted connection.');setTimeout(()=>{if(id===epoch&&pc===peer&&peer.connectionState!=='connected')void connectionLost(id)},25000);}
+ if(inviteId){status('Sending guest answer to host…');await activeSignaling.answer(inviteId,peer.localDescription.sdp);if(id!==epoch)return;reportConnectionStage('answer-sent');if(!viewerFrameSeen)status('Invitation answered; establishing encrypted connection.');setTimeout(()=>{if(id===epoch&&pc===peer&&peer.connectionState!=='connected')void connectionLost(id)},25000);}
  else{outgoing.value=JSON.stringify(peer.localDescription);status('Send answer privately to host.');}
  timer=setInterval(()=>sample(peer,id),1000);
 }
@@ -281,7 +289,7 @@ async function checkViewerSession(id,code){
  if(id!==epoch||viewerHealthBusy||recovering||!pc||pc.connectionState!=='connected')return;
  if(!viewerFrameSeen){
   screenPlayback?.ensurePlaying();
-  if(viewerHasFrame()){reportConnectionStage('video');viewerFrameSeen=true;lastDecodedAt=Date.now();lastDecodedFrames=video.getVideoPlaybackQuality?.().totalVideoFrames||0;recovery?.budget.connected(Date.now());connectionState('connected');status('Browser connection established.');}
+  if(acknowledgeFirstFrame()){}
   else if(viewerFrameDeadline&&Date.now()>=viewerFrameDeadline){await connectionLost(id,{missingFrame:true});return;}
  }
  if(viewerFrameSeen){const n=video.getVideoPlaybackQuality?.().totalVideoFrames;if(Number.isFinite(n)){if(n>lastDecodedFrames){lastDecodedFrames=n;lastDecodedAt=Date.now();}else if(!document.hidden&&lastDecodedAt&&Date.now()-lastDecodedAt>12000){await connectionLost(id,{missingFrame:true,stalledFrame:true});return;}}}
@@ -322,9 +330,9 @@ async function accessFriend(id,contactId,name,own=false){
  while(id===epoch){
   const row=await retrySignalingRead(()=>service.read(requestId),{active:()=>id===epoch&&account.signedIn,onRetry:()=>status('Temporary signaling interruption. Retrying without additional approval…')});if(id!==epoch)return;
   if(!row){invite=null;stop();status('The host declined, disconnected, or the request expired. Press Access to retry.');return;}
-  if(row.offer){reportConnectionStage('offer-received');connectionState('Connecting');status('Host responded. Establishing browser video connection…');try{await startViewer(id,row.offer,requestId);}catch(e){if(id!==epoch||recovering)return;if(/ICE gathering timed out/i.test(e.message)){await connectionLost(id);return;}throw e;}if(id===epoch&&!recovering){viewerHealthTimer=setInterval(()=>void checkViewerSession(id,requestId),4000);}return;}
+  if(row.offer){reportConnectionStage('offer-received');connectionState('Connecting');status('Host responded. Establishing browser video connection…');try{await startViewer(id,row.offer,requestId);}catch(e){if(id!==epoch||recovering)return;if(/ICE gathering timed out/i.test(e.message)){await connectionLost(id);return;}throw e;}if(id===epoch&&!recovering){acknowledgeFirstFrame();viewerHealthTimer=setInterval(()=>void checkViewerSession(id,requestId),4000);}return;}
   if(Date.now()>deadline){await connectionLost(id);return;}
-  await new Promise(r=>setTimeout(r,750));
+  await new Promise(r=>setTimeout(r,NEGOTIATION_POLL_MS));
  }
 }
 function beginDirectAccess(contactId,name,own=false){
@@ -338,7 +346,7 @@ function beginDirectAccess(contactId,name,own=false){
   if(role==='viewer'&&recovery?.contactId===contactId&&!!recovery?.own===own&&pc?.connectionState==='connected'&&viewerHasFrame()&&(!lastDecodedAt||Date.now()-lastDecodedAt<12000))return;
   reportConnectionStage('cancelled');void stop();
  }
- clearRecovery();recovery={own,contactId,name,trace:crypto.randomUUID(),budget:new RecoveryBudget({allowInitial:true})};
+ clearRecovery();recovery={own,contactId,name,trace:crypto.randomUUID(),startedAt:performance.now(),budget:new RecoveryBudget({allowInitial:true})};
  run(async id=>{
   if(own&&!owned.local){status('Preparing secure device identity…');await owned.register((navigator.userAgentData?.platform||navigator.platform||'Browser')+' device');if(id!==epoch)return;window.dispatchEvent(new Event('confluence-refresh-presence'));}
   reportConnectionStage('click');await accessFriend(id,contactId,name,own);
@@ -351,15 +359,17 @@ window.addEventListener('confluence-local-host-enable',()=>{if(!navigator.userAc
 window.addEventListener('confluence-device-revoked',()=>{if(ownSession)stop();disarmBrowserAccess();});
 const promptedRequests=new Set();let requestPoll=null;
 async function pollRequests(){
- if(account.signedIn&&captureLive()&&browserPermissionVerified&&ownReady()&&!ownHeartbeatBusy){const g=browserCaptureGeneration;ownHeartbeatBusy=true;try{await owned.call('online');if(g!==browserCaptureGeneration||!captureLive())await owned.call('offline');}catch{if(ownHostSession)stop();}finally{ownHeartbeatBusy=false;}}
+ if(account.signedIn&&captureLive()&&browserPermissionVerified&&ownReady()&&!ownHeartbeatBusy&&Date.now()-lastHostLease>=HOST_LEASE_REFRESH_MS){const g=browserCaptureGeneration;ownHeartbeatBusy=true;try{if(await owned.call('online')!==true)throw Error('Host lease unavailable');lastHostLease=Date.now();if(g!==browserCaptureGeneration||!captureLive())await owned.call('offline');}catch{if(ownHostSession)stop();}finally{ownHeartbeatBusy=false;}}
  if(!account.signedIn||pc||busy||browserCapturePending||browserRequestPollBusy||!captureLive()||!browserPermissionVerified)return;
  browserRequestPollBusy=true;const g=browserCaptureGeneration;
  try{if(ownReady()){const pending=await owned.call('pending');if(g!==browserCaptureGeneration||pc||busy||!captureLive()||!browserPermissionVerified||!account.signedIn)return;const incoming=Array.isArray(pending)&&pending[0];if(incoming){pendingHostRequest=validId(incoming.id);ownHostSession=true;ownSession=true;await run(async id=>{activeSignaling=deviceService;cloud=true;invite=pendingHostRequest;connectionState('Preparing');status('Connecting your device…');await startHost(id,true,browserCapture.clone());});return;}}
+ if(!approvedCount)return;
  const rows=await requests.list();for(const old of promptedRequests)if(!rows.some(r=>r.id===old))promptedRequests.delete(old);if(!account.signedIn||pc||busy||g!==browserCaptureGeneration)return;if(!captureLive()||!browserPermissionVerified)return;
+ if(!rows.some(r=>r.incoming&&!r.hasOffer&&!promptedRequests.has(r.id)))return;
  const allowed=await account.rpc('confluence_contacts_v3');if(g!==browserCaptureGeneration||pc||busy||!account.signedIn)return;const incoming=rows.find(r=>r.incoming&&!r.hasOffer&&!promptedRequests.has(r.id)&&grantedContact(allowed,r.contact_id));if(!incoming)return;
- if(!await canShareWith(incoming.contact_id)||!account.signedIn||pc||busy||!browserPermissionVerified||g!==browserCaptureGeneration)return;
+ if(!account.signedIn||pc||busy||!browserPermissionVerified||g!==browserCaptureGeneration)return;
  promptedRequests.add(incoming.id);
  if(captureLive()){pendingHostRequest=incoming.id;browserSessionContact=incoming.contact_id;sessionContact=incoming.contact_id;await run(async id=>{activeSignaling=requestService;cloud=true;invite=incoming.id;connectionState('Preparing');status('Preparing your authorized browser stream for '+incoming.name+'…');await startHost(id,true,browserCapture.clone());});}
  }catch(e){if(account.signedIn&&!pc&&!busy){$('browserAccessState').textContent='Screen request check failed: '+e.message;}}finally{browserRequestPollBusy=false;}
 }
-window.addEventListener('confluence-account-state',()=>{if(account.signedIn&&!requestPoll){requestPoll=setInterval(pollRequests,1500);pollRequests();}if(!account.signedIn&&requestPoll){clearInterval(requestPoll);requestPoll=null;}});
+window.addEventListener('confluence-account-state',()=>{if(account.signedIn&&!requestPoll){requestPoll=setInterval(pollRequests,HOST_REQUEST_POLL_MS);pollRequests();}if(!account.signedIn&&requestPoll){clearInterval(requestPoll);requestPoll=null;}});

@@ -3,7 +3,7 @@
 export function candidateKinds(sdp=''){
  return new Set([...sdp.matchAll(/^a=candidate:[^\r\n]+\btyp\s+(host|srflx|prflx|relay)\b/gm)].map(m=>m[1]));
 }
-export function gatherUsableCandidates(peer,{relay=false,softMs=5000,hardMs=15000,settleMs=700,pollMs=100}={}){
+export function gatherUsableCandidates(peer,{relay=false,softMs=2500,hardMs=15000,settleMs=200,pollMs=50}={}){
  return new Promise((resolve,reject)=>{
   const started=Date.now();let firstPublic=0,lastSignature='',lastChange=started,done=false,timer;
   const finish=(error)=>{if(done)return;done=true;clearInterval(timer);peer.removeEventListener('icegatheringstatechange',check);peer.removeEventListener('icecandidate',check);error?reject(error):resolve();};
