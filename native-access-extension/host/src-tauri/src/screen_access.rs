@@ -620,7 +620,8 @@ mod session{
     use webrtc::peer_connection::configuration::RTCConfiguration;
     use webrtc::peer_connection::peer_connection_state::RTCPeerConnectionState;
     use webrtc::peer_connection::sdp::session_description::RTCSessionDescription;
-    use webrtc::rtp_transceiver::rtp_codec::RTCRtpCodecCapability;
+    use webrtc::rtp_transceiver::rtp_codec::{RTCRtpCodecCapability,RTCRtpCodecParameters,RTPCodecType};
+    use webrtc::rtp_transceiver::RTCPFeedback;
     use webrtc::track::track_local::track_local_static_sample::TrackLocalStaticSample;
     use webrtc::track::track_local::TrackLocal;
 
@@ -632,24 +633,26 @@ mod session{
     pub(super) fn prepare_capture_engine(app:&AppHandle)->Result<(),String>{
         verify_capture_encoder(&ffmpeg_path(app)?)
     }
-    const H264_ENCODER_ARGS:&[&str]=&["-c:v","libx264","-preset","ultrafast","-tune","zerolatency","-profile:v","baseline","-level:v","4.0","-pix_fmt","yuv420p","-threads","1","-g","30","-keyint_min","30","-sc_threshold","0","-x264-params","repeat-headers=1:aud=1:slices=1","-f","h264","pipe:1"];
+    // VP8 is a mandatory WebRTC browser codec. Offer only what we actually
+    // encode; do not negotiate H.264 or VP9 while transmitting a different codec.
+    const VP8_ENCODER_ARGS:&[&str]=&["-c:v","libvpx","-deadline","realtime","-cpu-used","8","-lag-in-frames","0","-auto-alt-ref","0","-pix_fmt","yuv420p","-threads","4","-g","15","-b:v","5M","-crf","12","-maxrate","8M","-bufsize","2M","-f","ivf","pipe:1"];
     fn verify_capture_encoder(ffmpeg:&std::ffi::OsStr)->Result<(),String>{
-        // Exercise the same encoder and Annex B parser as live capture, using
+        // Exercise the same encoder and IVF parser as live capture, using
         // only a synthetic frame. No private desktop content is captured.
         let mut args=vec!["-hide_banner","-loglevel","error","-f","lavfi","-i","color=size=64x64:rate=30","-frames:v","3"];
-        args.extend_from_slice(H264_ENCODER_ARGS);
+        args.extend_from_slice(VP8_ENCODER_ARGS);
         let mut child=spawn_quiet(ffmpeg,&args).map_err(|e|e.to_string())?;
         let stdout=child.stdout.take().ok_or("Encoder output unavailable")?;
         let (tx,mut rx)=tokio::sync::mpsc::channel(8);
-        annexb_frames(stdout,tx);
+        ivf_frames(stdout,tx);
         let deadline=std::time::Instant::now()+std::time::Duration::from_secs(10);
         let mut keyframe=false;
         loop{
             while let Ok(frame)=rx.try_recv(){keyframe|=decodable_keyframe(&frame);}
             match child.try_wait().map_err(|e|e.to_string())?{
-                Some(status) if !status.success()=>return Err("H.264 encoder self-test failed".into()),
+                Some(status) if !status.success()=>return Err("VP8 encoder self-test failed".into()),
                 Some(_) if keyframe=>return Ok(()),
-                _ if std::time::Instant::now()>=deadline=>{let _=child.kill();let _=child.wait();return Err("H.264 encoder produced no decodable frame".into());},
+                _ if std::time::Instant::now()>=deadline=>{let _=child.kill();let _=child.wait();return Err("VP8 encoder produced no decodable frame".into());},
                 _=>std::thread::sleep(std::time::Duration::from_millis(25)),
             }
         }
@@ -661,7 +664,7 @@ mod session{
         let executable=super::super::confluence_ensure_ffmpeg(&cache).expect("capture engine installation");
         for pass in 1..=20{
             verify_capture_encoder(&executable).expect("real encoder must emit a decodable keyframe");
-            println!("PASS {pass}/20: native encoder produced SPS/PPS/IDR through actual capture parser");
+            println!("PASS {pass}/20: native encoder produced a VP8 keyframe through actual capture parser");
         }
     }
     fn spawn_quiet(ffmpeg:&std::ffi::OsStr,args:&[&str])->std::io::Result<Child>{
@@ -675,83 +678,36 @@ mod session{
         }
         cmd.spawn()
     }
-    // Split an Annex B byte stream into access units (one video frame each).
-    // Emitted units are normalized to 4-byte start codes.
-    fn annexb_frames(mut read:impl Read+Send+'static,
-        tx:tokio::sync::mpsc::Sender<Vec<u8>>){
+    // IVF provides explicit frame boundaries. Preserve entire predictive
+    // frames and limit buffering rather than accumulating seconds of stale video.
+    fn ivf_frames(mut read:impl Read+Send+'static,tx:tokio::sync::mpsc::Sender<Vec<u8>>){
         std::thread::spawn(move||{
-            let mut buffer:Vec<u8>=Vec::with_capacity(1<<18);
-            let mut chunk=[0u8;64*1024];
-            let mut au:Vec<u8>=Vec::new();
-            let mut has_vcl=false;
-            let mut handle_nal=|payload:&[u8],
-                au:&mut Vec<u8>,has_vcl:&mut bool|->bool{
-                let kind=payload.first().map(|b|b&0x1f).unwrap_or(0);
-                if kind==1||kind==5{
-                    if *has_vcl&&!au.is_empty(){
-                        if tx.blocking_send(std::mem::take(au)).is_err(){return false;}
-                    }
-                    *has_vcl=true;
-                }else if *has_vcl&&!au.is_empty(){
-                    if tx.blocking_send(std::mem::take(au)).is_err(){return false;}
-                    *has_vcl=false;
-                }
-                au.extend_from_slice(&[0,0,0,1]);
-                au.extend_from_slice(payload);
-                true
-            };
+            let mut header=[0u8;32];
+            if read.read_exact(&mut header).is_err()||&header[..4]!=b"DKIF"||&header[8..12]!=b"VP80"||u16::from_le_bytes([header[6],header[7]])!=32{return;}
             loop{
-                match read.read(&mut chunk){
-                    Ok(0)|Err(_)=>break,
-                    Ok(n)=>{
-                        buffer.extend_from_slice(&chunk[..n]);
-                        loop{
-                            // Buffer must start with a start code; find the next one.
-                            let Some((code_len,_))=start_code_at(&buffer,0) else{
-                                // Resync: drop bytes until a start code appears.
-                                match find_start(&buffer,1){
-                                    Some(pos)=>{buffer.drain(..pos);continue;},
-                                    None=>{buffer.clear();break;},
-                                }
-                            };
-                            let Some(next)=find_start(&buffer,code_len) else{break};
-                            let payload:Vec<u8>=buffer[code_len..next].to_vec();
-                            buffer.drain(..next);
-                            if !handle_nal(&payload,&mut au,&mut has_vcl){return;}
-                        }
-                    }
-                }
+                let mut frame_header=[0u8;12];if read.read_exact(&mut frame_header).is_err(){return;}
+                let size=u32::from_le_bytes(frame_header[..4].try_into().unwrap()) as usize;
+                if size==0||size>16*1024*1024{return;}
+                let mut frame=vec![0;size];if read.read_exact(&mut frame).is_err(){return;}
+                if tx.blocking_send(frame).is_err(){return;}
             }
-            if !au.is_empty(){let _=tx.blocking_send(au);}
         });
     }
     fn decodable_keyframe(data:&[u8])->bool{
-        let mut sps=false;let mut pps=false;let mut idr=false;let mut i=0;
-        while let Some(at)=find_start(data,i){
-            let Some((len,_))=start_code_at(data,at)else{break;};
-            let next=at+len;
-            if next>=data.len(){break;}
-            match data[next]&31{7=>sps=true,8=>pps=true,5=>idr=true,_=>{}}
-            i=next+1;
-        }
-        sps&&pps&&idr
+        data.len()>=10&&data[0]&1==0&&data[3..6]==[0x9d,0x01,0x2a]
     }
     #[test]
-    fn first_video_requires_decoder_configuration_and_idr(){
-        assert!(!decodable_keyframe(&[0,0,1,0x65,1]));
-        assert!(!decodable_keyframe(&[0,0,1,0x67,1,0,0,1,0x68,1,0,0,1,0x41,1]));
-        assert!(decodable_keyframe(&[0,0,1,0x67,1,0,0,0,1,0x68,1,0,0,1,0x65,1]));
+    fn first_video_requires_vp8_keyframe(){
+        assert!(!decodable_keyframe(&[1;10]));
+        assert!(!decodable_keyframe(&[0;10]));
+        assert!(decodable_keyframe(&[0,0,0,0x9d,0x01,0x2a,0x40,0x01,0xb4,0]));
     }
-    fn start_code_at(buffer:&[u8],at:usize)->Option<(usize,usize)>{
-        if buffer.len()>=at+4&&buffer[at]==0&&buffer[at+1]==0&&
-            buffer[at+2]==0&&buffer[at+3]==1{return Some((4,at));}
-        if buffer.len()>=at+3&&buffer[at]==0&&buffer[at+1]==0&&
-            buffer[at+2]==1{return Some((3,at));}
-        None
-    }
-    fn find_start(buffer:&[u8],from:usize)->Option<usize>{
-        if buffer.len()<3||from>=buffer.len(){return None;}
-        (from..buffer.len()).find(|&i|start_code_at(buffer,i).is_some())
+    #[test]
+    fn ivf_parser_preserves_whole_frames(){
+        let mut input=vec![0u8;32];input[..4].copy_from_slice(b"DKIF");input[6]=32;input[8..12].copy_from_slice(b"VP80");
+        for frame in [vec![1,2,3],vec![4,5,6,7]]{input.extend_from_slice(&(frame.len() as u32).to_le_bytes());input.extend_from_slice(&[0;8]);input.extend_from_slice(&frame);}
+        let (tx,mut rx)=tokio::sync::mpsc::channel(2);ivf_frames(std::io::Cursor::new(input),tx);
+        assert_eq!(rx.blocking_recv(),Some(vec![1,2,3]));assert_eq!(rx.blocking_recv(),Some(vec![4,5,6,7]));assert_eq!(rx.blocking_recv(),None);
     }
     // ogg::PacketReader requires Read + Seek, but a live FFmpeg pipe is not
     // seekable. This adapter caches bytes as they are read so the reader's
@@ -818,7 +774,9 @@ mod session{
     }
     async fn new_media_peer(config:RTCConfiguration)->Result<webrtc::peer_connection::RTCPeerConnection,String>{
         let mut media=MediaEngine::default();
-        media.register_default_codecs().map_err(|e|e.to_string())?;
+        let feedback=vec![RTCPFeedback{typ:"nack".into(),parameter:"".into()},RTCPFeedback{typ:"nack".into(),parameter:"pli".into()},RTCPFeedback{typ:"ccm".into(),parameter:"fir".into()}];
+        media.register_codec(RTCRtpCodecParameters{capability:RTCRtpCodecCapability{mime_type:"video/VP8".into(),clock_rate:90_000,rtcp_feedback:feedback,..Default::default()},payload_type:96,..Default::default()},RTPCodecType::Video).map_err(|e|e.to_string())?;
+        media.register_codec(RTCRtpCodecParameters{capability:RTCRtpCodecCapability{mime_type:"audio/opus".into(),clock_rate:48_000,channels:2,sdp_fmtp_line:"minptime=10;useinbandfec=1".into(),..Default::default()},payload_type:111,..Default::default()},RTPCodecType::Audio).map_err(|e|e.to_string())?;
         let registry=register_default_interceptors(Registry::new(),&mut media)
             .map_err(|e|e.to_string())?;
         let api=APIBuilder::new().with_media_engine(media)
@@ -827,7 +785,7 @@ mod session{
     }
     fn native_video_track()->Arc<TrackLocalStaticSample>{
         Arc::new(TrackLocalStaticSample::new(
-            RTCRtpCodecCapability{mime_type:"video/H264".to_owned(),clock_rate:90_000,sdp_fmtp_line:"level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f".to_owned(),..Default::default()},
+            RTCRtpCodecCapability{mime_type:"video/VP8".to_owned(),clock_rate:90_000,..Default::default()},
             "video".to_owned(),"confluence".to_owned()))
     }
     async fn offer_with_candidates(peer:&webrtc::peer_connection::RTCPeerConnection)->Result<String,String>{
@@ -848,7 +806,7 @@ mod session{
     }
 
     // This fixture is compiled ONLY by cargo test, never in the .mext executable.
-    // It uses the production encoder options, Annex-B parser, native WebRTC
+    // It uses the production encoder options, IVF parser, native WebRTC
     // peer, track, ICE offer and keyframe admission. Signaling is an isolated
     // local fixture and the screen source is synthetic. No credentials, no
     // desktop recording, no alternative production authorization path.
@@ -885,13 +843,13 @@ mod session{
                 atomic_write(&root.join("offer"),&offer);
                 let answer=wait_for(&root.join("answer")).await;
                 peer.set_remote_description(RTCSessionDescription::answer(answer).unwrap()).await.expect("browser answer");
-                let mut args=vec!["-hide_banner","-loglevel","error","-re","-f","lavfi","-i","testsrc2=size=320x180:rate=30"];
-                args.extend_from_slice(H264_ENCODER_ARGS);
+                let mut args=vec!["-hide_banner","-loglevel","error","-re","-f","lavfi","-i","testsrc2=size=1280x720:rate=30"];
+                args.extend_from_slice(VP8_ENCODER_ARGS);
                 let mut child=spawn_quiet(&ffmpeg,&args).expect("synthetic capture encoder");
                 let stdout=child.stdout.take().expect("capture pipe");
                 let _capture=Capture{child};
-                let (tx,mut rx)=tokio::sync::mpsc::channel::<Vec<u8>>(90);
-                annexb_frames(stdout,tx);
+                let (tx,mut rx)=tokio::sync::mpsc::channel::<Vec<u8>>(4);
+                ivf_frames(stdout,tx);
                 let deadline=std::time::Instant::now()+std::time::Duration::from_secs(75);
                 let mut started=false;let mut sent=0;
                 while !root.join("cancel").is_file(){
@@ -945,11 +903,11 @@ mod session{
                     "-framerate","30","-i","desktop",
                     "-vf","scale='min(1920,iw)':-2,format=yuv420p"]
             };
-            args.extend_from_slice(H264_ENCODER_ARGS);
+            args.extend_from_slice(VP8_ENCODER_ARGS);
             let Ok(mut child)=spawn_quiet(&ffmpeg,&args) else{continue};
             let Some(stdout)=child.stdout.take() else{continue};
-            let (tx,mut rx)=tokio::sync::mpsc::channel::<Vec<u8>>(90);
-            annexb_frames(stdout,tx);
+            let (tx,mut rx)=tokio::sync::mpsc::channel::<Vec<u8>>(4);
+            ivf_frames(stdout,tx);
             let got=tokio::time::timeout(
                 std::time::Duration::from_millis(3500),rx.recv()).await;
             match got{
@@ -1010,7 +968,7 @@ mod session{
             .await.map_err(|e|e.to_string())?;
         let audio_track=if audio_live{
             let track=Arc::new(TrackLocalStaticSample::new(
-                RTCRtpCodecCapability{mime_type:"audio/opus".to_owned(),..Default::default()},
+                RTCRtpCodecCapability{mime_type:"audio/opus".to_owned(),clock_rate:48_000,channels:2,sdp_fmtp_line:"minptime=10;useinbandfec=1".into(),..Default::default()},
                 "audio".to_owned(),"confluence".to_owned()));
             peer.add_track(Arc::clone(&track) as Arc<dyn TrackLocal+Send+Sync>)
                 .await.map_err(|e|e.to_string())?;
@@ -1059,15 +1017,17 @@ mod session{
                 answered=true;
                 break;
             }
-            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         }
         if !answered{return Err("The viewer did not answer in time".into());}
         session_authorized(app,generation,request_id,contact,owned)?;
         session_status(app,generation,&format!("{viewer} is viewing this screen."),true,viewer);
         if !local_authorized(app,generation){return Err("Local hosting stopped".into());}
         // Frames queued before DTLS connects cannot be decoded by the guest.
-        // Drain while connecting and start only at a fresh IDR with SPS/PPS.
+        // Drain while connecting and start only at a fresh VP8 keyframe.
         drop(first_frame.take());
+        // Drop pre-handshake backlog; the next periodic keyframe starts playback.
+        while video_rx.try_recv().is_ok(){}
         let mut video_started=false;
         drop(first_packet.take());
         let mut audio_rx=audio_rx;

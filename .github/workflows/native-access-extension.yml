@@ -76,5 +76,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag="native-access-v2.0.2-build.${{ github.run_number }}"
-          gh release create $tag Confluence-Native-Access.mext --target "${{ github.sha }}" --title "Confluence Native Access 2.0.2" --notes "Independent native extension companion. Twenty native-to-browser synthetic media acceptance passes, twenty encoder checks and twenty process lifecycle checks. Real-account, physical-screen and cross-network verification remains separate." --latest=false
+          $tag="native-access-v2.0.3-build.${{ github.run_number }}"
+          gh release create $tag Confluence-Native-Access.mext --target "${{ github.sha }}" --title "Confluence Native Access 2.0.3" --notes "Independent native extension companion. Twenty native-to-browser synthetic media acceptance passes, twenty encoder checks and twenty process lifecycle checks. Real-account, physical-screen and cross-network verification remains separate." --latest=false

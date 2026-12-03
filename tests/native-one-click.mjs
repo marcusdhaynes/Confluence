@@ -67,7 +67,7 @@ try{
  assert.equal(created,0);granted=true; // grant is server-side; dashboard still has old cached state
  for(let pass=1;pass<=20;pass++){
   const started=Date.now();await access.click();
-  await page.waitForFunction(()=>{const v=document.querySelector('#video');return document.querySelector('#connection').textContent==='connected'&&!v.paused&&v.readyState>=2&&v.videoWidth===320&&v.getVideoPlaybackQuality().totalVideoFrames>=3;},{},{timeout:60000}).catch(async e=>{console.error('Native viewer failed',pass,await page.locator('#status').textContent(),errors);throw e;});
+  await page.waitForFunction(()=>{const v=document.querySelector('#video');return document.querySelector('#connection').textContent==='connected'&&!v.paused&&v.readyState>=2&&v.videoWidth===1280&&v.videoHeight===720&&v.getVideoPlaybackQuality().totalVideoFrames>=3;},{},{timeout:60000}).catch(async e=>{console.error('Native viewer failed',pass,await page.locator('#status').textContent(),errors);throw e;});
   const frames=await page.locator('#video').evaluate(v=>v.getVideoPlaybackQuality().totalVideoFrames);
   await page.waitForFunction(n=>document.querySelector('#video').getVideoPlaybackQuality().totalVideoFrames>n+2,frames,{timeout:15000});
   assert.equal(created,pass,'exactly one guest Access request per pass');
