@@ -527,6 +527,8 @@ fn poll_loop(app:AppHandle){
     let mut owned:Option<OwnedHost>=None;
     let mut owned_generation=u64::MAX;
     let mut next_registration=std::time::Instant::now();
+    let mut prepared_generation=None;
+    let mut next_prepare=std::time::Instant::now();
     loop{
         std::thread::sleep(std::time::Duration::from_secs(2));
         retry_after.retain(|_,until|*until>std::time::Instant::now());
@@ -535,9 +537,24 @@ fn poll_loop(app:AppHandle){
             let locked=state.0.lock();
             match locked{Ok(g)=>(g.enabled,g.hosting,g.generation),Err(_)=>continue}
         };
-        if owned_generation!=generation{owned=None;owned_generation=generation;next_registration=std::time::Instant::now();}
+        if owned_generation!=generation{owned=None;owned_generation=generation;next_registration=std::time::Instant::now();prepared_generation=None;next_prepare=std::time::Instant::now();}
         if !enabled||hosting{continue;}
         if !signed_in(){update_ready(&app,generation,false,"Host offline: local credentials unavailable.");continue;}
+        // Never publish an available host before the required encoder is installed
+        // and able to run. No desktop is captured during this preparation.
+        if prepared_generation!=Some(generation){
+            if std::time::Instant::now()<next_prepare{continue;}
+            update_ready(&app,generation,false,"Preparing screen capture engine automatically…");
+            match session::prepare_capture_engine(&app){
+                Ok(()) if local_authorized(&app,generation)=>prepared_generation=Some(generation),
+                Ok(())=>continue,
+                Err(error)=>{
+                    update_ready(&app,generation,false,&format!("Capture engine unavailable; retrying automatically: {error}"));
+                    next_prepare=std::time::Instant::now()+std::time::Duration::from_secs(15);
+                    continue;
+                }
+            }
+        }
         if owned.is_none()&&std::time::Instant::now()>=next_registration{
             match OwnedHost::load_or_register(&app,generation){Ok(device)=>owned=Some(device),Err(error)=>update_ready(&app,generation,false,&format!("Device registration unavailable: {error}"))}
             next_registration=std::time::Instant::now()+std::time::Duration::from_secs(20);
@@ -612,6 +629,20 @@ mod session{
             .join("codec-engine");
         super::super::confluence_ensure_ffmpeg(&cache)
     }
+    pub(super) fn prepare_capture_engine(app:&AppHandle)->Result<(),String>{
+        let ffmpeg=ffmpeg_path(app)?;
+        // Verify the actual encoder with a synthetic frame, not private desktop
+        // content. The same encoding options are used for real guest sessions.
+        let mut child=spawn_quiet(&ffmpeg,&["-hide_banner","-loglevel","error","-f","lavfi","-i","color=size=64x64:rate=30","-frames:v","2","-c:v","libx264","-profile:v","baseline","-level:v","4.0","-pix_fmt","yuv420p","-f","null","-"]).map_err(|e|e.to_string())?;
+        let deadline=std::time::Instant::now()+std::time::Duration::from_secs(10);
+        loop{
+            match child.try_wait().map_err(|e|e.to_string())?{
+                Some(status)=>return if status.success(){Ok(())}else{Err("H.264 encoder self-test failed".into())},
+                None if std::time::Instant::now()>=deadline=>{let _=child.kill();let _=child.wait();return Err("H.264 encoder self-test timed out".into());},
+                None=>std::thread::sleep(std::time::Duration::from_millis(100)),
+            }
+        }
+    }
     fn spawn_quiet(ffmpeg:&std::ffi::OsStr,args:&[&str])->std::io::Result<Child>{
         let mut cmd=Command::new(ffmpeg);
         cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped())
@@ -672,6 +703,23 @@ mod session{
             }
             if !au.is_empty(){let _=tx.blocking_send(au);}
         });
+    }
+    fn decodable_keyframe(data:&[u8])->bool{
+        let mut sps=false;let mut pps=false;let mut idr=false;let mut i=0;
+        while let Some(at)=find_start(data,i){
+            let Some((len,_))=start_code_at(data,at)else{break;};
+            let next=at+len;
+            if next>=data.len(){break;}
+            match data[next]&31{7=>sps=true,8=>pps=true,5=>idr=true,_=>{}}
+            i=next+1;
+        }
+        sps&&pps&&idr
+    }
+    #[test]
+    fn first_video_requires_decoder_configuration_and_idr(){
+        assert!(!decodable_keyframe(&[0,0,1,0x65,1]));
+        assert!(!decodable_keyframe(&[0,0,1,0x67,1,0,0,1,0x68,1,0,0,1,0x41,1]));
+        assert!(decodable_keyframe(&[0,0,1,0x67,1,0,0,0,1,0x68,1,0,0,1,0x65,1]));
     }
     fn start_code_at(buffer:&[u8],at:usize)->Option<(usize,usize)>{
         if buffer.len()>=at+4&&buffer[at]==0&&buffer[at+1]==0&&
@@ -778,13 +826,13 @@ mod session{
                     "-i","ddagrab=output_idx=0:framerate=30",
                     "-vf","hwdownload,format=bgra,scale='min(1920,iw)':-2,format=yuv420p",
                     "-c:v","libx264","-preset","ultrafast","-tune","zerolatency",
-                    "-g","30","-f","h264","pipe:1"]
+                    "-profile:v","baseline","-level:v","4.0","-threads","1","-g","30","-keyint_min","30","-sc_threshold","0","-x264-params","repeat-headers=1:aud=1:slices=1","-f","h264","pipe:1"]
             }else{
                 vec!["-hide_banner","-loglevel","error","-f","gdigrab",
                     "-framerate","30","-i","desktop",
                     "-vf","scale='min(1920,iw)':-2,format=yuv420p",
                     "-c:v","libx264","-preset","ultrafast","-tune","zerolatency",
-                    "-g","30","-f","h264","pipe:1"]
+                    "-profile:v","baseline","-level:v","4.0","-threads","1","-g","30","-keyint_min","30","-sc_threshold","0","-x264-params","repeat-headers=1:aud=1:slices=1","-f","h264","pipe:1"]
             };
             let Ok(mut child)=spawn_quiet(&ffmpeg,&args) else{continue};
             let Some(stdout)=child.stdout.take() else{continue};
@@ -851,7 +899,7 @@ mod session{
         let peer=api.new_peer_connection(config).await.map_err(|e|e.to_string())?;
         let result:Result<(),String>=async{
         let video_track=Arc::new(TrackLocalStaticSample::new(
-            RTCRtpCodecCapability{mime_type:"video/H264".to_owned(),..Default::default()},
+            RTCRtpCodecCapability{mime_type:"video/H264".to_owned(),clock_rate:90_000,sdp_fmtp_line:"level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f".to_owned(),..Default::default()},
             "video".to_owned(),"confluence".to_owned()));
         peer.add_track(Arc::clone(&video_track) as Arc<dyn TrackLocal+Send+Sync>)
             .await.map_err(|e|e.to_string())?;
@@ -881,10 +929,9 @@ mod session{
             Box::pin(async{})
         }));
         let offer=peer.create_offer(None).await.map_err(|e|e.to_string())?;
-        peer.set_local_description(offer).await.map_err(|e|e.to_string())?;
         let mut gather_rx=peer.gathering_complete_promise().await;
-        let _=tokio::time::timeout(std::time::Duration::from_secs(10),
-            gather_rx.recv()).await;
+        peer.set_local_description(offer).await.map_err(|e|e.to_string())?;
+        tokio::time::timeout(std::time::Duration::from_secs(15),gather_rx.recv()).await.map_err(|_|"ICE candidate gathering timed out")?;
         let local=peer.local_description().await.ok_or("No local description")?;
         session_authorized(app,generation,request_id,contact,owned)?;
         let app2=app.clone();let rid=request_id.to_string();let device=owned.cloned();
@@ -917,18 +964,11 @@ mod session{
         session_authorized(app,generation,request_id,contact,owned)?;
         session_status(app,generation,&format!("{viewer} is viewing this screen."),true,viewer);
         if !local_authorized(app,generation){return Err("Local hosting stopped".into());}
-        if let Some(frame)=first_frame.take(){
-            let _=video_track.write_sample(&Sample{
-                data:Bytes::from(frame),
-                duration:std::time::Duration::from_millis(33),
-                ..Default::default()}).await;
-        }
-        if let (Some(track),Some(packet))=(audio_track.clone(),first_packet.take()){
-            let _=track.write_sample(&Sample{
-                data:Bytes::from(packet),
-                duration:std::time::Duration::from_millis(20),
-                ..Default::default()}).await;
-        }
+        // Frames queued before DTLS connects cannot be decoded by the guest.
+        // Drain while connecting and start only at a fresh IDR with SPS/PPS.
+        drop(first_frame.take());
+        let mut video_started=false;
+        drop(first_packet.take());
         let mut audio_rx=audio_rx;
         // Only an established, continuously authorized peer renews its lease.
         // No fixed total session duration; a failed initial handshake still times out.
@@ -943,6 +983,8 @@ mod session{
                     match frame{
                         Some(data)=>{
                             if !local_authorized(app,generation){break;}
+                            if !connected.load(Ordering::Relaxed){video_started=false;continue;}
+                            if !video_started{if !decodable_keyframe(&data){continue;}video_started=true;}
                             if video_track.write_sample(&Sample{
                                 data:Bytes::from(data),
                                 duration:std::time::Duration::from_millis(33),
@@ -959,6 +1001,7 @@ mod session{
                 }=>{
                     if packet.is_none(){audio_rx=None;continue;}
                     if !local_authorized(app,generation){break;}
+                    if !connected.load(Ordering::Relaxed){continue;}
                     if let (Some(data),Some(track))=(packet,&audio_track){
                         if track.write_sample(&Sample{
                             data:Bytes::from(data),
