@@ -52,6 +52,8 @@ jobs:
           - browser: firefox
             os: ubuntu-24.04
           - browser: webkit
+            os: ubuntu-24.04
+          - browser: webkit
             os: macos-14
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
@@ -68,3 +70,25 @@ jobs:
           trap 'kill "$SERVER" || true' EXIT
           set -euo pipefail
           CONFLUENCE_OWNED_DEVICES=1 CONFLUENCE_GUEST_BROWSER=${{ matrix.browser }} node tests/browser-access.mjs
+
+  startup-distribution:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps chromium firefox
+      - run: |
+          python3 -m http.server 8000 --directory web &
+          SERVER=$!
+          trap 'kill "$SERVER" || true' EXIT
+          set -euo pipefail
+          for browser in chromium firefox; do
+            for pass in 1 2 3 4 5; do
+              CONFLUENCE_OWNED_DEVICES=1 CONFLUENCE_GUEST_BROWSER="$browser" node tests/browser-access.mjs | tee -a startup-samples.log
+            done
+          done
+          node --input-type=module -e 'import fs from "node:fs";const rows=fs.readFileSync("startup-samples.log","utf8").split("\n").filter(l=>l.startsWith("FIRST_FRAME ")).map(l=>JSON.parse(l.slice(12)));for(const browser of ["chromium","firefox"]){const a=rows.filter(r=>r.browser===browser).map(r=>r.elapsedMs).sort((a,b)=>a-b);if(a.length!==5)throw Error("Missing samples");console.log("STARTUP_DISTRIBUTION",JSON.stringify({browser,n:a.length,minMs:a[0],medianMs:a[2],maxMs:a.at(-1)}));}'

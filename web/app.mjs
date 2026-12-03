@@ -3,7 +3,7 @@ import {screenReport,receiveLoss,screenCapacity,ScreenFrameHealth} from './scree
 import {RecoveryBudget,DISCONNECT_GRACE,retrySignalingRead,transientReadError} from './browser-recovery.mjs?v=5';
 import {BrowserCollaboration} from './browser-collaboration.mjs?v=7';
 import {FriendSignaling,RequestSignaling} from './friends.mjs?v=20261129-browser-only1';
-import {Adaptive} from './adaptive.mjs?v=4';
+import {Adaptive} from './adaptive.mjs?v=5';
 import {account} from './account.mjs?v=20261202-quick-connect';
 import {Signaling,validId} from './signaling.mjs';
 import {owned} from './owned-devices.mjs?v=6';
@@ -95,7 +95,7 @@ let mediaSample=null,playout=new ScreenPlayout();
 let cloud=false,invite=null,pollTimer=null,polling=false;
 let recovery=null,recoveryTimer=null,disconnectTimer=null,recovering=false,viewerHealthTimer=null,viewerHealthBusy=false;
 let viewerFrameSeen=false,viewerFrameDeadline=0,screenPlayback=null;
-const HOST_REQUEST_POLL_MS=200,NEGOTIATION_POLL_MS=100,HOST_LEASE_REFRESH_MS=5000;
+const HOST_REQUEST_POLL_MS=125,NEGOTIATION_POLL_MS=75,HOST_LEASE_REFRESH_MS=5000;
 let warmHost=null;
 const WARM_HOST_MAX_AGE=60000;
 let frameHealth=new ScreenFrameHealth(),presentationCallback=null;
@@ -187,6 +187,8 @@ async function apply(sender,p){
  if(applied===key)return;
  const params=sender.getParameters();if(!params.encodings?.length)return;
  params.encodings[0].maxBitrate=p.kbps*1000;params.encodings[0].maxFramerate=p.fps;
+ // Favor resolution reduction over motion loss on weak networks where supported.
+ if('degradationPreference' in params)params.degradationPreference='maintain-framerate';
  params.encodings[0].scaleResolutionDownBy=Math.max(1,base/p.height);
  await sender.setParameters(params);applied=key;
 }
