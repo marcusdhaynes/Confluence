@@ -117,10 +117,17 @@ pub(crate) fn confluence_ensure_ffmpeg(cache:&std::path::Path)->Result<std::ffi:
     const SHA256:&str="60f467265b1e312373dbcd92200c2618a74850f98d3d078e94296bb3fa2047ba";
     let archive=cache.join("ffmpeg-package.download");
     let outcome=(|| ->Result<std::ffi::OsString,String>{
-        let response=ureq::get(URL)
-            .set("User-Agent","ConfluenceNativeHost/2.0 local-codec-support")
-            .timeout(std::time::Duration::from_secs(180))
-            .call().map_err(|e|format!("Codec download failed: {e}"))?;
+        // Independent upstream mirror, same pinned bytes. No TLS/checksum bypass.
+        const MIRROR:&str="https://github.com/GyanD/codexffmpeg/releases/download/9.0.2/ffmpeg-9.0.2-essentials_build.zip";
+        let mut response=None;
+        for url in [URL,MIRROR]{
+            if let Ok(r)=ureq::get(url)
+                .set("User-Agent","ConfluenceNativeHost/2.0 local-codec-support")
+                .timeout(std::time::Duration::from_secs(180)).call(){
+                response=Some(r);break;
+            }
+        }
+        let response=response.ok_or("Both verified codec download sources are unavailable")?;
         let mut source=response.into_reader();
         let mut target=std::fs::File::create(&archive).map_err(|e|e.to_string())?;
         let mut digest=Sha256::new();
