@@ -630,17 +630,35 @@ mod session{
         super::super::confluence_ensure_ffmpeg(&cache)
     }
     pub(super) fn prepare_capture_engine(app:&AppHandle)->Result<(),String>{
-        let ffmpeg=ffmpeg_path(app)?;
-        // Verify the actual encoder with a synthetic frame, not private desktop
-        // content. The same encoding options are used for real guest sessions.
-        let mut child=spawn_quiet(&ffmpeg,&["-hide_banner","-loglevel","error","-f","lavfi","-i","color=size=64x64:rate=30","-frames:v","2","-c:v","libx264","-profile:v","baseline","-level:v","4.0","-pix_fmt","yuv420p","-f","null","-"]).map_err(|e|e.to_string())?;
+        verify_capture_encoder(&ffmpeg_path(app)?)
+    }
+    fn verify_capture_encoder(ffmpeg:&std::ffi::OsStr)->Result<(),String>{
+        // Exercise the same encoder and Annex B parser as live capture, using
+        // only a synthetic frame. No private desktop content is captured.
+        let mut child=spawn_quiet(ffmpeg,&["-hide_banner","-loglevel","error","-f","lavfi","-i","color=size=64x64:rate=30","-frames:v","3","-c:v","libx264","-preset","ultrafast","-tune","zerolatency","-profile:v","baseline","-level:v","4.0","-pix_fmt","yuv420p","-threads","1","-g","30","-x264-params","repeat-headers=1:aud=1:slices=1","-f","h264","pipe:1"]).map_err(|e|e.to_string())?;
+        let stdout=child.stdout.take().ok_or("Encoder output unavailable")?;
+        let (tx,mut rx)=tokio::sync::mpsc::channel(8);
+        annexb_frames(stdout,tx);
         let deadline=std::time::Instant::now()+std::time::Duration::from_secs(10);
+        let mut keyframe=false;
         loop{
+            while let Ok(frame)=rx.try_recv(){keyframe|=decodable_keyframe(&frame);}
             match child.try_wait().map_err(|e|e.to_string())?{
-                Some(status)=>return if status.success(){Ok(())}else{Err("H.264 encoder self-test failed".into())},
-                None if std::time::Instant::now()>=deadline=>{let _=child.kill();let _=child.wait();return Err("H.264 encoder self-test timed out".into());},
-                None=>std::thread::sleep(std::time::Duration::from_millis(100)),
+                Some(status) if !status.success()=>return Err("H.264 encoder self-test failed".into()),
+                Some(_) if keyframe=>return Ok(()),
+                _ if std::time::Instant::now()>=deadline=>{let _=child.kill();let _=child.wait();return Err("H.264 encoder produced no decodable frame".into());},
+                _=>std::thread::sleep(std::time::Duration::from_millis(25)),
             }
+        }
+    }
+    #[test]
+    #[ignore = "Requires verified Windows FFmpeg download or installation"]
+    fn real_encoder_preflight_ten_passes(){
+        let cache=std::env::temp_dir().join("confluence-ci-verified-encoder");
+        let executable=super::super::confluence_ensure_ffmpeg(&cache).expect("capture engine installation");
+        for pass in 1..=10{
+            verify_capture_encoder(&executable).expect("real encoder must emit a decodable keyframe");
+            println!("PASS {pass}/10: native encoder produced SPS/PPS/IDR through actual capture parser");
         }
     }
     fn spawn_quiet(ffmpeg:&std::ffi::OsStr,args:&[&str])->std::io::Result<Child>{
