@@ -1,4 +1,4 @@
-import {ScreenPlayout,playoutMetrics,applyPlayout} from './playout.mjs?v=3';
+import {ScreenPlayout,playoutMetrics,applyPlayout} from './playout.mjs?v=4';
 import {screenReport,receiveLoss,screenCapacity,ScreenFrameHealth} from './screen-metrics.mjs?v=2';
 import {RecoveryBudget,DISCONNECT_GRACE,retrySignalingRead,transientReadError} from './browser-recovery.mjs?v=5';
 import {BrowserCollaboration} from './browser-collaboration.mjs?v=7';
@@ -20,7 +20,7 @@ const grantedContact=(rows,id)=>Array.isArray(rows)&&rows.some(r=>r.id===id&&r.s
 const grantedCount=rows=>Array.isArray(rows)?rows.filter(r=>r.state==='accepted'&&r.screen_access===true).length:0;
 async function canShareWith(contact){return account.signedIn&&grantedContact(await account.rpc('confluence_contacts_v3'),contact);}
 function renderBrowserAccess(){const ready=captureLive();if(persistentHostMode()&&!ready){$('browserAccessEnable').disabled=!account.signedIn||browserCapturePending||busy||!!pc||(!approvedCount&&!ownReady());$('browserAccessDisable').disabled=true;$('privilegeCaptureResume').hidden=!approvedCount;$('privilegeCaptureResume').disabled=$('browserAccessEnable').disabled;const message=approvedCount?'Access privileges saved. Persistent Minternet hosting is managed in the browser toolbar; browser hosting is also available here.':'Grant Access in Privileges or bring this browser host online.';$('browserAccessState').textContent=message;$('privilegeCaptureState').textContent=message;return;}$('browserAccessEnable').disabled=!account.signedIn||browserCapturePending||ready||busy||!!pc||(!approvedCount&&!ownReady());$('browserAccessDisable').disabled=!ready&&!browserCapturePending;const message=ready&&!browserPermissionVerified?'Hosting temporarily suspended while permissions are revalidated. Retrying automatically.':ready?'Ready for one-click access · '+approvedCount+' approved friend(s)'+(ownReady()?' and your devices':'')+'. No connection approval needed.':browserCapturePending?'Waiting for the browser screen picker…':(approvedCount||ownReady())?'Privileges saved. Browser capture is offline. Select a screen once to bring this device online.':'Browser capture is off. Grant Access in Privileges to a friend.';$('browserAccessState').textContent=message;$('privilegeCaptureState').textContent=message;$('privilegeCaptureResume').hidden=ready||!approvedCount;$('privilegeCaptureResume').disabled=$('browserAccessEnable').disabled;}
-function disarmBrowserAccess(){browserCaptureGeneration++;browserCapturePending=false;browserPermissionVerified=false;browserPermissionCheck=null;const stream=browserCapture;browserCapture=null;clearInterval(browserMonitor);browserMonitor=null;stream?.getTracks().forEach(t=>t.stop());if(browserSessionContact||ownHostSession){browserSessionContact=null;stop();}if(ownReady()&&account.signedIn)void owned.call('offline').catch(()=>{});renderBrowserAccess();}
+function disarmBrowserAccess(){clearWarmHost();browserCaptureGeneration++;browserCapturePending=false;browserPermissionVerified=false;browserPermissionCheck=null;const stream=browserCapture;browserCapture=null;clearInterval(browserMonitor);browserMonitor=null;stream?.getTracks().forEach(t=>t.stop());if(browserSessionContact||ownHostSession){browserSessionContact=null;stop();}if(ownReady()&&account.signedIn)void owned.call('offline').catch(()=>{});renderBrowserAccess();}
 async function checkBrowserPermission(){
  const g=browserCaptureGeneration;
  if(browserPermissionCheck?.generation===g)return browserPermissionCheck.promise;
@@ -39,7 +39,7 @@ async function checkBrowserPermission(){
    renderBrowserAccess();
   }catch(error){
    if(g!==browserCaptureGeneration||!captureLive())return;
-   browserPermissionVerified=false;
+   browserPermissionVerified=false;clearWarmHost();
    if(!account.signedIn||!transientReadError(error)){
     disarmBrowserAccess();status('Browser access stopped: permissions could not be verified.');return;
    }
@@ -92,7 +92,9 @@ let mediaSample=null,playout=new ScreenPlayout();
 let cloud=false,invite=null,pollTimer=null,polling=false;
 let recovery=null,recoveryTimer=null,disconnectTimer=null,recovering=false,viewerHealthTimer=null,viewerHealthBusy=false;
 let viewerFrameSeen=false,viewerFrameDeadline=0,screenPlayback=null;
-const HOST_REQUEST_POLL_MS=300,NEGOTIATION_POLL_MS=100,HOST_LEASE_REFRESH_MS=5000;
+const HOST_REQUEST_POLL_MS=200,NEGOTIATION_POLL_MS=100,HOST_LEASE_REFRESH_MS=5000;
+let warmHost=null;
+const WARM_HOST_MAX_AGE=60000;
 let frameHealth=new ScreenFrameHealth(),presentationCallback=null;
 let lastHostLease=0;
 const viewerHasFrame=()=>!!video.srcObject&&video.readyState>=2&&video.videoWidth>0;
@@ -130,7 +132,7 @@ function stop(keepRecovery=false,{preserveRequest=false}={}){
  // Only an involuntary host transport failure leaves the row readable for reauthorization.
  const cancellation=cancelled&&account.signedIn&&!preserveRequest?service.cancel(cancelled).catch(()=>false):Promise.resolve(true);
  browserSessionContact=null;sessionContact=null;ownSession=false;ownHostSession=false;clearInterval(permissionTimer);permissionTimer=null;clearInterval(timer);timer=null;capture?.getTracks().forEach(t=>t.stop());capture=null;
- warmViewerPeer?.close();warmViewerPeer=null;
+ warmViewerPeer?.close();warmViewerPeer=null;clearWarmHost();
  const oldCollaboration=collaboration,oldPeer=pc;collaboration=null;pc=null;role=null;oldCollaboration?.close();oldPeer?.close();video.srcObject=null;video.muted=false;window.dispatchEvent(new Event('confluence-media'));incoming.value='';outgoing.value='';
  $('connection').textContent='Disconnected';$('stats').textContent='No metrics yet';previous=null;applied=null;mediaSample=null;playout=new ScreenPlayout();sampling=false;busy=false;controls();status('Disconnected.');return cancellation;
 }
@@ -141,10 +143,25 @@ function controls(){
  renderBrowserAccess();$('mode').disabled=busy||!!pc;$('copy').disabled=!outgoing.value;$('iceConfig').disabled=busy||!!pc;$('saveIce').disabled=busy||!!pc;$('defaultIce').disabled=busy||!!pc;
 }
 function createPeer(own=ownSession){return new RTCPeerConnection({iceServers:currentIceServers(),iceCandidatePoolSize:1,bundlePolicy:'max-bundle',...(own&&owned.local?{certificates:[owned.local.certificate]}:{})});}
+function clearWarmHost(){warmHost?.peer.close();warmHost=null;}
+function warmHostKey(own){return JSON.stringify([browserCaptureGeneration,own?owned.local?.id:null,currentIceServers()]);}
+function prepareWarmHost(){
+ if(!account.signedIn||!captureLive()||!browserPermissionVerified||pc||busy||browserCapturePending){clearWarmHost();return;}
+ const own=ownReady(),key=warmHostKey(own),now=Date.now();
+ if(warmHost?.key===key&&warmHost.peer.signalingState!=='closed'&&now-warmHost.at<WARM_HOST_MAX_AGE)return;
+ clearWarmHost();
+ // Only prepare ICE on a locally enabled host. No screen tracks, SDP or
+ // data channels are attached until the server authorizes an actual request.
+ try{warmHost={key,at:now,peer:createPeer(own)};}catch{}
+}
+function takeWarmHost(){const w=warmHost;if(!w)return null;warmHost=null;
+ if(w.key===warmHostKey(ownSession)&&w.peer.signalingState!=='closed'&&Date.now()-w.at<WARM_HOST_MAX_AGE)return w.peer;
+ w.peer.close();return null;
+}
 function makePeer(myEpoch){
  // Gather pooled candidates while waiting for the authorized host offer.
  // Do not attach capture, data channels or remote media until the offer is read.
- const peer=role==='viewer'&&warmViewerPeer?warmViewerPeer:createPeer();
+ const peer=role==='viewer'&&warmViewerPeer?warmViewerPeer:role==='host'&&(ownHostSession||browserSessionContact)?takeWarmHost()||createPeer():createPeer();
  warmViewerPeer=null;
  peer.onconnectionstatechange=()=>{if(epoch!==myEpoch)return;collaboration?.render();const state=peer.connectionState;connectionState(state==='connected'&&role==='viewer'&&recovery&&!viewerFrameSeen?'Waiting for video':state);
  if(state==='connected'){if(role==='viewer')reportConnectionStage('connected');clearTimeout(disconnectTimer);disconnectTimer=null;if(recovery&&role==='viewer'){if(!viewerFrameSeen){viewerFrameDeadline=Date.now()+FIRST_FRAME_TIMEOUT;if(!acknowledgeFirstFrame())status('Network connected. Waiting for screen video…');}}}
@@ -153,7 +170,7 @@ function makePeer(myEpoch){
  if(state==='closed'&&(browserSessionContact||ownHostSession))stop();
  };
  peer.oniceconnectionstatechange=()=>{if(epoch!==myEpoch)return;if(peer.iceConnectionState==='checking')status('Checking direct and relay routes…');if(peer.iceConnectionState==='connected'||peer.iceConnectionState==='completed')status('Network path established.');if(peer.iceConnectionState==='disconnected')status('Network path interrupted; attempting recovery.');};
- collaboration=new BrowserCollaboration(peer,status);if(sessionContact){void refreshSessionPermissions();permissionTimer=setInterval(refreshSessionPermissions,2500);}collaboration.onScreen=e=>{if(epoch!==myEpoch||role!=='viewer'||pc!==peer)return;if(!screenPlayback)screenPlayback=new ScreenPlayback(video,{active:()=>epoch===myEpoch&&pc===peer&&role==='viewer',onMedia:()=>window.dispatchEvent(new Event('confluence-media')),onBlocked:()=>status('Screen playback blocked. Use the video play control.')});if(e.track.kind==='video'){applyPlayout(e.transceiver?.receiver,playout.target);if(recovery&&typeof video.requestVideoFrameCallback==='function'&&presentationCallback===null){presentationCallback=video.requestVideoFrameCallback(()=>{presentationCallback=null;if(epoch!==myEpoch||pc!==peer||role!=='viewer')return;acknowledgeFirstFrame();window.dispatchEvent(new CustomEvent('confluence-first-presented',{detail:{elapsedMs:Math.max(0,performance.now()-recovery.startedAt)}}));});}}screenPlayback.add(e.track);};peer.ontrack=e=>{if(epoch===myEpoch)collaboration?.track(e);};peer.ondatachannel=e=>{if(epoch===myEpoch)collaboration?.attach(e.channel);else e.channel.close();};
+ collaboration=new BrowserCollaboration(peer,status);if(sessionContact){void refreshSessionPermissions();permissionTimer=setInterval(refreshSessionPermissions,2500);}collaboration.onScreen=e=>{if(epoch!==myEpoch||role!=='viewer'||pc!==peer)return;if(!screenPlayback)screenPlayback=new ScreenPlayback(video,{active:()=>epoch===myEpoch&&pc===peer&&role==='viewer',onMedia:()=>window.dispatchEvent(new Event('confluence-media')),onBlocked:()=>status('Screen playback blocked. Use the video play control.')});if(e.track.kind==='video'){applyPlayout(e.transceiver?.receiver,playout.target);if(recovery&&typeof video.requestVideoFrameCallback==='function'&&presentationCallback===null){presentationCallback=video.requestVideoFrameCallback(()=>{presentationCallback=null;if(epoch!==myEpoch||pc!==peer||role!=='viewer'||!recovery)return;acknowledgeFirstFrame();window.dispatchEvent(new CustomEvent('confluence-first-presented',{detail:{elapsedMs:Math.max(0,performance.now()-recovery.startedAt)}}));});}}screenPlayback.add(e.track);};peer.ontrack=e=>{if(epoch===myEpoch)collaboration?.track(e);};peer.ondatachannel=e=>{if(epoch===myEpoch)collaboration?.attach(e.channel);else e.channel.close();};
  return peer;
 }
 function parse(type){if(incoming.value.length>200000)throw Error('Pairing message is too large');const d=JSON.parse(incoming.value);if(d?.type!==type||typeof d.sdp!=='string'||!d.sdp.startsWith('v=0'))throw Error('Expected a valid '+type);return {type,sdp:d.sdp};}
@@ -192,7 +209,7 @@ async function sample(peer,myEpoch){
   const priorScreen=previous;previous=stream||null;
   const byteKey=role==='host'?'bytesSent':'bytesReceived',elapsed=stream&&priorScreen&&stream.id===priorScreen.id?stream.timestamp-priorScreen.timestamp:0;
   const screenKbps=elapsed>0&&Number.isFinite(stream[byteKey])&&Number.isFinite(priorScreen[byteKey])&&stream[byteKey]>=priorScreen[byteKey]?8*(stream[byteKey]-priorScreen[byteKey])/elapsed:undefined;
-  let playoutText='';if(role==='viewer'){const target=playout.update({jitterMs:jitter*1000,loss,rttMs:rtt*1000,freezes:playback.freezes,dropPct:playback.dropPct});const supported=applyPlayout(tr?.receiver,target);const metric=(v,s)=>Number.isFinite(v)?v.toFixed(1)+s:'—';playoutText=' · FPS '+metric(playback.fps,'')+' · Buffer '+metric(playback.bufferMs,' ms')+' · Decode '+metric(playback.decodeMs,' ms')+' · Playout '+(supported?target+' ms target':'browser-managed');}
+  let playoutText='';if(role==='viewer'){const target=playout.update({jitterMs:jitter*1000,loss,rttMs:rtt*1000,freezes:playback.freezes,dropPct:playback.dropPct,bufferMs:playback.bufferMs});const supported=applyPlayout(tr?.receiver,target);const metric=(v,s)=>Number.isFinite(v)?v.toFixed(1)+s:'—';playoutText=' · FPS '+metric(playback.fps,'')+' · Buffer '+metric(playback.bufferMs,' ms')+' · Decode '+metric(playback.decodeMs,' ms')+' · Playout '+(supported?target+' ms target':'browser-managed');}
   const extraKbps=role==='host'?peer.getSenders().filter(s=>s.track?.readyState==='live'&&s.track!==track).reduce((n,s)=>n+(s.track.kind==='video'?800:96),0):0;
   const availableKbps=role==='host'?screenCapacity(pair,extraKbps):undefined;
   const fmt=(v,suffix)=>Number.isFinite(v)?v.toFixed(1)+suffix:'—';
@@ -220,7 +237,7 @@ async function startHost(id,useCloud=false,prepared=null){const service=activeSi
  const stream=prepared||await navigator.mediaDevices.getDisplayMedia({video:{width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:30,max:60}},audio:true});
  if(id!==epoch){stream.getTracks().forEach(t=>t.stop());return;}
  capture=stream;role='host';policy=new Adaptive(Number($('mode').value));pc=makePeer(id);const peer=pc;collaboration.host();
- video.muted=true;video.srcObject=stream;window.dispatchEvent(new Event('confluence-media'));for(const track of stream.getTracks()){if(track.kind==='video')try{track.contentHint='detail';}catch{}peer.addTransceiver(track,{direction:'sendonly',streams:[stream]});if(track.kind==='video')track.onended=()=>{if(id===epoch)stop();};}
+ video.muted=true;video.srcObject=stream;window.dispatchEvent(new Event('confluence-media'));for(const track of stream.getTracks()){if(track.kind==='video')try{track.contentHint='detail';}catch{}const init={direction:'sendonly',streams:[stream]};if(track.kind==='video'){const profile=policy.profile;const height=track.getSettings().height||profile.height;init.sendEncodings=[{maxBitrate:profile.kbps*1000,maxFramerate:profile.fps,scaleResolutionDownBy:Math.max(1,height/profile.height)}];}try{peer.addTransceiver(track,init);}catch(error){if(!init.sendEncodings)throw error;delete init.sendEncodings;peer.addTransceiver(track,init);}if(track.kind==='video')track.onended=()=>{if(id===epoch)stop();};}
  await peer.setLocalDescription(await peer.createOffer());await gather(peer);if(id!==epoch)return;
  outgoing.value=JSON.stringify(peer.localDescription);timer=setInterval(()=>sample(peer,id),1000);
  if(!useCloud){status('Send offer privately to viewer, then paste their answer.');return;}
@@ -288,8 +305,8 @@ window.addEventListener('confluence-contacts',()=>{void loadBrowserContacts();vo
 window.addEventListener('confluence-account-signout',()=>{disarmBrowserAccess();if(cloud||recovery)stop();});
 $('answer').onclick=()=>run(async id=>{const peer=pc;if(!peer||role!=='host')throw Error('No active host session');await peer.setRemoteDescription(parse('answer'));if(id===epoch)status('Answer applied; establishing connection.');});
 $('copy').onclick=async()=>{try{await navigator.clipboard.writeText(outgoing.value);status('Copied. Exchange privately.');}catch{outgoing.select();status('Select and copy the message manually.');}};
-$('saveIce').onclick=()=>{try{const servers=parseIceServers($('iceConfig').value);sessionStorage.setItem(ICE_KEY,JSON.stringify(servers));status('Connection settings saved. Disconnect and reconnect to apply them.');}catch(e){status('Invalid connection settings: '+e.message);}};
-$('defaultIce').onclick=()=>{sessionStorage.removeItem(ICE_KEY);loadIceSettings();status('Default STUN servers restored. Add a TURN server for relay fallback.');};
+$('saveIce').onclick=()=>{try{const servers=parseIceServers($('iceConfig').value);sessionStorage.setItem(ICE_KEY,JSON.stringify(servers));clearWarmHost();status('Connection settings saved. Disconnect and reconnect to apply them.');}catch(e){status('Invalid connection settings: '+e.message);}};
+$('defaultIce').onclick=()=>{sessionStorage.removeItem(ICE_KEY);clearWarmHost();loadIceSettings();status('Default STUN servers restored. Add a TURN server for relay fallback.');};
 $('sessionMic').onclick=()=>void collaboration?.toggle('mic');$('sessionCamera').onclick=()=>void collaboration?.toggle('camera');$('sessionFiles').onclick=()=>{if(!$('fileDialog').open)$('fileDialog').showModal();};$('fileClose').onclick=()=>$('fileDialog').close();$('fileChoose').onchange=e=>{const file=e.target.files?.[0];e.target.value='';if(file)void collaboration?.offer(file);};$('fileAccept').onclick=()=>collaboration?.accept();$('fileDecline').onclick=()=>collaboration?.decline();$('fileCancel').onclick=()=>collaboration?.cancel();$('playRemoteMedia').onclick=()=>{for(const id of ['remoteMic','remoteCamera'])if($(id).srcObject)$(id).play().catch(()=>{});$('playRemoteMedia').hidden=true;};$('stop').onclick=stop;$('browserAccessEnable').onclick=()=>void armBrowserAccess(null,true).catch(()=>{});$('privilegeCaptureResume').onclick=()=>void armBrowserAccess(null,true).catch(()=>{});$('browserAccessDisable').onclick=()=>{disarmBrowserAccess();status('Browser access disabled.');};$('accessSetupLink').onclick=()=>{location.hash='permissions';void loadBrowserContacts();};window.addEventListener('pagehide',()=>{disarmBrowserAccess();stop();});loadIceSettings();controls();
 
 // Permission-based direct access. Recovery never invokes native hosting, never
@@ -370,6 +387,7 @@ window.addEventListener('confluence-local-host-enable',()=>{if(!navigator.userAc
 window.addEventListener('confluence-device-revoked',()=>{if(ownSession)stop();disarmBrowserAccess();});
 const promptedRequests=new Set();let requestPoll=null;
 async function pollRequests(){
+ prepareWarmHost();
  if(account.signedIn&&captureLive()&&browserPermissionVerified&&ownReady()&&!ownHeartbeatBusy&&Date.now()-lastHostLease>=HOST_LEASE_REFRESH_MS){const g=browserCaptureGeneration;ownHeartbeatBusy=true;try{if(await owned.call('online')!==true)throw Error('Host lease unavailable');lastHostLease=Date.now();if(g!==browserCaptureGeneration||!captureLive())await owned.call('offline');}catch{if(ownHostSession)stop();}finally{ownHeartbeatBusy=false;}}
  if(!account.signedIn||pc||busy||browserCapturePending||browserRequestPollBusy||!captureLive()||!browserPermissionVerified)return;
  browserRequestPollBusy=true;const g=browserCaptureGeneration;

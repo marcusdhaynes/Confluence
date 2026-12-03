@@ -8,3 +8,6 @@ test('residual moderate jitter does not hold severe buffer forever',()=>{const p
 test('continued loss prevents buffer contraction',()=>{const p=new ScreenPlayout();p.update({jitterMs:200,loss:9});for(let i=0;i<20;i++)p.update({jitterMs:30,loss:2,freezes:0});assert.equal(p.target,160);});
 
 test('first-frame playout is low-delay and raises buffer immediately when needed',()=>{const p=new ScreenPlayout();assert.equal(p.target,20);assert.equal(p.update({jitterMs:60,loss:3,freezes:0}),120);});
+
+test('healthy link drains measured excess buffer faster',()=>{const p=new ScreenPlayout();p.update({jitterMs:200,loss:9});const healthy={jitterMs:5,loss:0,freezes:0,dropPct:0,rttMs:10,bufferMs:200};for(let i=0;i<8;i++)p.update(healthy);assert.equal(p.target,20);});
+test('high actual buffering never forces contraction during loss',()=>{const p=new ScreenPlayout();p.update({jitterMs:200,loss:9});for(let i=0;i<20;i++)p.update({jitterMs:30,loss:2,freezes:0,rttMs:10,bufferMs:200});assert.equal(p.target,160);});

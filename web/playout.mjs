@@ -9,14 +9,17 @@ export function playoutMetrics(current,previous){
 }
 export class ScreenPlayout{
  constructor(){this.target=20;this.good=0;}
- update({jitterMs,loss,freezes,dropPct,rttMs}={}){
+ update({jitterMs,loss,freezes,dropPct,rttMs,bufferMs}={}){
   const complete=[jitterMs,loss,freezes].every(finite);
   const severe=(finite(freezes)&&freezes>0)||(finite(loss)&&loss>=3)||(finite(jitterMs)&&jitterMs>=80);
   const demand=Math.min(160,Math.max(severe?100:20,finite(jitterMs)?Math.ceil(jitterMs*2/10)*10:20,finite(loss)&&loss>=1?60:20));
   if(demand>this.target){this.target=demand;this.good=0;}
   else if(complete&&loss<.5&&freezes===0&&(!finite(dropPct)||dropPct<2)&&(!finite(rttMs)||rttMs<150)&&demand<this.target){
    // Even with residual moderate jitter, shed obsolete buffer progressively.
-   if(++this.good>=3){this.target=Math.max(demand,this.target-20);this.good=0;}
+   // A confirmed excess queue on a healthy link should drain faster, rather
+   // than carrying an obsolete high target for another 20 seconds.
+   const excess=finite(bufferMs)&&bufferMs>demand+60&&finite(rttMs)&&rttMs<100&&jitterMs<45;
+   if(++this.good>=(excess?2:3)){this.target=Math.max(demand,this.target-(excess?40:20));this.good=0;}
   }else this.good=0;
   return this.target;
  }
