@@ -16,6 +16,9 @@ let browserPermissionVerified=false,browserPermissionCheck=null;
 // This marker selects presentation only. It never grants native privileges or invokes browser chrome.
 const persistentHostMode=()=>document.documentElement.dataset.confluenceBrowserAccessExtension==='4'&&document.documentElement.dataset.confluenceNativeHostAvailable!=='false';
 const captureLive=()=>!!browserCapture?.getVideoTracks().some(t=>t.readyState==='live');
+// Request higher source cadence only for the selected motion-capable profiles;
+// WebRTC sender adaptation continues to enforce network and quality limits.
+function screenCaptureOptions(){const high=Number(document.getElementById('mode')?.value)>=3;return {video:{width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:high?60:30,max:60}},audio:true};}
 const grantedContact=(rows,id)=>Array.isArray(rows)&&rows.some(r=>r.id===id&&r.state==='accepted'&&r.screen_access===true);
 const grantedCount=rows=>Array.isArray(rows)?rows.filter(r=>r.state==='accepted'&&r.screen_access===true).length:0;
 async function canShareWith(contact){return account.signedIn&&grantedContact(await account.rpc('confluence_contacts_v3'),contact);}
@@ -60,7 +63,7 @@ async function armBrowserAccess(save=null,explicitBrowser=false){if(persistentHo
  try{
   // Invoke the browser picker directly from the host's explicit privilege-save click.
   // No remote request can invoke this path.
-  let selection;try{selection=Promise.resolve(navigator.mediaDevices.getDisplayMedia({video:{width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:30,max:60}},audio:true})).catch(()=>null);}catch{selection=Promise.resolve(null);}
+  let selection;try{selection=Promise.resolve(navigator.mediaDevices.getDisplayMedia(screenCaptureOptions())).catch(()=>null);}catch{selection=Promise.resolve(null);}
   if(save){try{await save();}catch(e){(await selection)?.getTracks().forEach(t=>t.stop());throw e;}}
   stream=await selection;
   if(g!==browserCaptureGeneration||!account.signedIn){stream?.getTracks().forEach(t=>t.stop());return false;}
@@ -180,7 +183,7 @@ async function gather(peer){
 }
 async function apply(sender,p){
  const base=sender.track?.getSettings().height||p.height;
- const key=p.kbps+':'+p.fps+':'+base;
+ const key=p.kbps+':'+p.fps+':'+p.height+':'+base;
  if(applied===key)return;
  const params=sender.getParameters();if(!params.encodings?.length)return;
  params.encodings[0].maxBitrate=p.kbps*1000;params.encodings[0].maxFramerate=p.fps;
@@ -234,7 +237,7 @@ async function sample(peer,myEpoch){
 async function run(fn){if(busy){status('A connection is already in progress. Press End Session to cancel.');return;}busy=true;controls();const id=epoch;try{await fn(id);}catch(e){if(id===epoch){reportConnectionStage('failed');const retryHost=role==='host'&&(!!browserSessionContact||ownHostSession)&&(activeSignaling===requestService||activeSignaling===deviceService)&&/ICE gathering timed out/i.test(e.message);stop(false,{preserveRequest:retryHost});status(retryHost?'Host network setup interrupted; retrying authorized requests.':e.message);}}finally{if(id===epoch){busy=false;controls();}}}
 async function startHost(id,useCloud=false,prepared=null){const service=activeSignaling, recipient=$('shareRecipient').value;
  if(!prepared&&!navigator.mediaDevices?.getDisplayMedia)throw Error('Screen capture requires HTTPS or localhost and a supported browser.');
- const stream=prepared||await navigator.mediaDevices.getDisplayMedia({video:{width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:30,max:60}},audio:true});
+ const stream=prepared||await navigator.mediaDevices.getDisplayMedia(screenCaptureOptions());
  if(id!==epoch){stream.getTracks().forEach(t=>t.stop());return;}
  capture=stream;role='host';policy=new Adaptive(Number($('mode').value));pc=makePeer(id);const peer=pc;collaboration.host();
  video.muted=true;video.srcObject=stream;window.dispatchEvent(new Event('confluence-media'));for(const track of stream.getTracks()){if(track.kind==='video')try{track.contentHint='detail';}catch{}const init={direction:'sendonly',streams:[stream]};if(track.kind==='video'){const profile=policy.profile;const height=track.getSettings().height||profile.height;init.sendEncodings=[{maxBitrate:profile.kbps*1000,maxFramerate:profile.fps,scaleResolutionDownBy:Math.max(1,height/profile.height)}];}try{peer.addTransceiver(track,init);}catch(error){if(!init.sendEncodings)throw error;delete init.sendEncodings;peer.addTransceiver(track,init);}if(track.kind==='video')track.onended=()=>{if(id===epoch)stop();};}
@@ -386,14 +389,24 @@ window.addEventListener('confluence-local-device',renderBrowserAccess);
 window.addEventListener('confluence-local-host-enable',()=>{if(!navigator.userActivation?.isActive||!ownReady()||!account.signedIn)return;if(!navigator.mediaDevices?.getDisplayMedia){status('This browser cannot share its screen. Native screen hosting is required.');return;}void armBrowserAccess(null,true).catch(e=>status(e.message));});
 window.addEventListener('confluence-device-revoked',()=>{if(ownSession)stop();disarmBrowserAccess();});
 const promptedRequests=new Set();let requestPoll=null;
+async function refreshHostLease(){
+ if(!account.signedIn||!captureLive()||!browserPermissionVerified||!ownReady()||ownHeartbeatBusy||Date.now()-lastHostLease<HOST_LEASE_REFRESH_MS)return;
+ const g=browserCaptureGeneration;ownHeartbeatBusy=true;
+ try{if(await owned.call('online')!==true)throw Error('Host lease unavailable');if(g===browserCaptureGeneration)lastHostLease=Date.now();if(!captureLive()&&account.signedIn)await owned.call('offline');}catch{if(g===browserCaptureGeneration&&ownHostSession)stop();}finally{ownHeartbeatBusy=false;}
+}
 async function pollRequests(){
  prepareWarmHost();
- if(account.signedIn&&captureLive()&&browserPermissionVerified&&ownReady()&&!ownHeartbeatBusy&&Date.now()-lastHostLease>=HOST_LEASE_REFRESH_MS){const g=browserCaptureGeneration;ownHeartbeatBusy=true;try{if(await owned.call('online')!==true)throw Error('Host lease unavailable');lastHostLease=Date.now();if(g!==browserCaptureGeneration||!captureLive())await owned.call('offline');}catch{if(ownHostSession)stop();}finally{ownHeartbeatBusy=false;}}
+ // Lease renewal is independent of request discovery; server authorization remains authoritative.
+ void refreshHostLease();
  if(!account.signedIn||pc||busy||browserCapturePending||browserRequestPollBusy||!captureLive()||!browserPermissionVerified)return;
  browserRequestPollBusy=true;const g=browserCaptureGeneration;
- try{if(ownReady()){const pending=await owned.call('pending');if(g!==browserCaptureGeneration||pc||busy||!captureLive()||!browserPermissionVerified||!account.signedIn)return;const incoming=Array.isArray(pending)&&pending[0];if(incoming){pendingHostRequest=validId(incoming.id);ownHostSession=true;ownSession=true;await run(async id=>{activeSignaling=deviceService;cloud=true;invite=pendingHostRequest;connectionState('Preparing');status('Connecting your device…');await startHost(id,true,browserCapture.clone());});return;}}
+ try{
+ const [ownResult,friendResult]=await Promise.allSettled([ownReady()?owned.call('pending'):[],approvedCount?requests.list():[]]);
+ if(g!==browserCaptureGeneration||pc||busy||!captureLive()||!browserPermissionVerified||!account.signedIn)return;
+ if(ownResult.status==='fulfilled'&&ownReady()){const pending=ownResult.value;if(g!==browserCaptureGeneration||pc||busy||!captureLive()||!browserPermissionVerified||!account.signedIn)return;const incoming=Array.isArray(pending)&&pending[0];if(incoming){pendingHostRequest=validId(incoming.id);ownHostSession=true;ownSession=true;await run(async id=>{activeSignaling=deviceService;cloud=true;invite=pendingHostRequest;connectionState('Preparing');status('Connecting your device…');await startHost(id,true,browserCapture.clone());});return;}}
  if(!approvedCount)return;
- const rows=await requests.list();for(const old of promptedRequests)if(!rows.some(r=>r.id===old))promptedRequests.delete(old);if(!account.signedIn||pc||busy||g!==browserCaptureGeneration)return;if(!captureLive()||!browserPermissionVerified)return;
+ if(friendResult.status==='rejected')throw friendResult.reason;
+ const rows=friendResult.value;for(const old of promptedRequests)if(!rows.some(r=>r.id===old))promptedRequests.delete(old);if(!account.signedIn||pc||busy||g!==browserCaptureGeneration)return;if(!captureLive()||!browserPermissionVerified)return;
  if(!rows.some(r=>r.incoming&&!r.hasOffer&&!promptedRequests.has(r.id)))return;
  const allowed=await account.rpc('confluence_contacts_v3');if(g!==browserCaptureGeneration||pc||busy||!account.signedIn)return;const incoming=rows.find(r=>r.incoming&&!r.hasOffer&&!promptedRequests.has(r.id)&&grantedContact(allowed,r.contact_id));if(!incoming)return;
  if(!account.signedIn||pc||busy||!browserPermissionVerified||g!==browserCaptureGeneration)return;
