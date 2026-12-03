@@ -42,7 +42,7 @@ jobs:
         run: |
           npm install --no-save --package-lock=false playwright@1.56.1
           npx playwright install chromium
-      - name: Twenty native-to-web one-click video acceptance passes
+      - name: Twenty friend and twenty saved-device 1080p video acceptance passes
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
@@ -76,5 +76,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag="native-access-v2.0.3-build.${{ github.run_number }}"
-          gh release create $tag Confluence-Native-Access.mext --target "${{ github.sha }}" --title "Confluence Native Access 2.0.3" --notes "Independent native extension companion. Twenty native-to-browser synthetic media acceptance passes, twenty encoder checks and twenty process lifecycle checks. Real-account, physical-screen and cross-network verification remains separate." --latest=false
+          $tag="native-access-v2.0.4-build.${{ github.run_number }}"
+          gh release create $tag Confluence-Native-Access.mext --target "${{ github.sha }}" --title "Confluence Native Access 2.0.4" --notes "Independent native extension companion. Forty native-to-browser synthetic 1080p media acceptance passes (20 friend, 20 owned device), twenty encoder checks and twenty process lifecycle checks. Real-account, physical-screen and cross-network verification remains separate." --latest=false

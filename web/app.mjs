@@ -60,7 +60,7 @@ async function armBrowserAccess(save=null){if(persistentHostMode()){if(save)awai
  try{
   // Invoke the browser picker directly from the host's explicit privilege-save click.
   // No remote request can invoke this path.
-  let selection;try{selection=Promise.resolve(navigator.mediaDevices.getDisplayMedia({video:{frameRate:{ideal:60}},audio:true})).catch(()=>null);}catch{selection=Promise.resolve(null);}
+  let selection;try{selection=Promise.resolve(navigator.mediaDevices.getDisplayMedia({video:{width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:30,max:60}},audio:true})).catch(()=>null);}catch{selection=Promise.resolve(null);}
   if(save){try{await save();}catch(e){(await selection)?.getTracks().forEach(t=>t.stop());throw e;}}
   stream=await selection;
   if(g!==browserCaptureGeneration||!account.signedIn){stream?.getTracks().forEach(t=>t.stop());return false;}
@@ -193,7 +193,7 @@ async function sample(peer,myEpoch){
 async function run(fn){if(busy){status('A connection is already in progress. Press End Session to cancel.');return;}busy=true;controls();const id=epoch;try{await fn(id);}catch(e){if(id===epoch){const retryHost=role==='host'&&!!browserSessionContact&&activeSignaling===requestService&&/ICE gathering timed out/i.test(e.message);stop(false,{preserveRequest:retryHost});status(retryHost?'Host network setup interrupted; retrying authorized requests.':e.message);}}finally{if(id===epoch){busy=false;controls();}}}
 async function startHost(id,useCloud=false,prepared=null){const service=activeSignaling, recipient=$('shareRecipient').value;
  if(!prepared&&!navigator.mediaDevices?.getDisplayMedia)throw Error('Screen capture requires HTTPS or localhost and a supported browser.');
- const stream=prepared||await navigator.mediaDevices.getDisplayMedia({video:{frameRate:{ideal:60}},audio:true});
+ const stream=prepared||await navigator.mediaDevices.getDisplayMedia({video:{width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:30,max:60}},audio:true});
  if(id!==epoch){stream.getTracks().forEach(t=>t.stop());return;}
  capture=stream;role='host';policy=new Adaptive(Number($('mode').value));pc=makePeer(id);const peer=pc;collaboration.host();
  video.muted=true;video.srcObject=stream;window.dispatchEvent(new Event('confluence-media'));for(const track of stream.getTracks()){if(track.kind==='video')try{track.contentHint='detail';}catch{}peer.addTransceiver(track,{direction:'sendonly',streams:[stream]});if(track.kind==='video')track.onended=()=>{if(id===epoch)stop();};}

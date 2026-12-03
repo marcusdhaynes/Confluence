@@ -1,6 +1,7 @@
 function saveWithAccess(screen,save){if(!screen)return save();return new Promise((resolve,reject)=>{let handled=false;window.dispatchEvent(new CustomEvent('confluence-save-access',{detail:{save,complete:p=>{handled=true;Promise.resolve(p).then(resolve,reject);}}}));if(!handled)Promise.resolve().then(save).then(resolve,reject);});}
 import {account} from './account.mjs?v=20261202-quick-connect';
 const $=id=>document.getElementById(id), rpc=(n,a)=>account.rpc('confluence_'+n,a);
+let permissionScope='devices',editingFriend=null,permissionDirty=new Set();
 let contacts=[],devices=[],presence=new Map(),profile=null,history=[],current=null,latency=[],saving=false;
 const node=(tag,text,cls)=>{const n=document.createElement(tag);if(text)n.textContent=text;if(cls)n.className=cls;return n;};
 function initials(name){return String(name||'C').trim().split(/\s+/).slice(0,2).map(x=>x[0]?.toUpperCase()||'').join('')||'C';}
@@ -27,12 +28,43 @@ $('sessionMute').onclick=()=>{const v=$('video');v.muted=!v.muted;updateMedia();
 function updateMedia(){const v=$('video'),active=!!v.srcObject;$('sessionViewport').classList.toggle('has-media',active);$('idleMessage').hidden=active;$('sessionMute').setAttribute('aria-pressed',String(v.muted));$('sessionMute').title=v.muted?'Unmute playback':'Mute playback';$('sessionMute').disabled=!active;}
 window.addEventListener('confluence-media',updateMedia);$('video').addEventListener('volumechange',updateMedia);updateMedia();
 $('mode').onchange=()=>{$('qualityLabel').textContent=$('mode').selectedOptions[0]?.textContent||'Gaming';};
-function drawContacts(){const root=$('dashboardContacts');root.replaceChildren();const count=contacts.filter(r=>r.state==='accepted').length;$('profileFriendCount').textContent=account.signedIn?String(count):'—';$('notificationDot').hidden=!contacts.some(r=>r.incoming&&r.state==='pending');const sel=$('dashContact'),selected=sel.value;sel.replaceChildren(new Option('Choose a friend',''));for(const r of contacts){if(r.state==='accepted')sel.add(new Option(r.display_name,r.id));const row=node('div',null,'person-row'),avatar=node('span',initials(r.display_name),'person-avatar'),text=node('span',null,'person-text');text.append(node('strong',r.display_name),node('small',r.state==='accepted'?'@'+r.handle:r.incoming?'Incoming request':'Request sent'));row.append(avatar,text);if(r.state==='accepted'){const access=action('Access',()=>{window.dispatchEvent(new CustomEvent('confluence-access',{detail:{contactId:r.id,name:r.display_name}}));go('workspace');});access.title=r.can_access?'Connect directly using saved privilege':'Access has not been granted by this friend';row.append(access);row.append(action('Permissions',()=>{$('dashContact').value=r.id;syncPermissions();go('permissions');}));}else row.append(action(r.incoming?'Review':'View',()=>go('people')));root.append(row);}
+function drawContacts(){const root=$('dashboardContacts');root.replaceChildren();const count=contacts.filter(r=>r.state==='accepted').length;$('profileFriendCount').textContent=account.signedIn?String(count):'—';$('notificationDot').hidden=!contacts.some(r=>r.incoming&&r.state==='pending');const sel=$('dashContact');sel.replaceChildren();for(const r of contacts){const row=node('div',null,'person-row'),avatar=node('span',initials(r.display_name),'person-avatar'),text=node('span',null,'person-text');text.append(node('strong',r.display_name),node('small',r.state==='accepted'?'@'+r.handle:r.incoming?'Incoming request':'Request sent'));row.append(avatar,text);if(r.state==='accepted'){const access=action('Access',()=>{window.dispatchEvent(new CustomEvent('confluence-access',{detail:{contactId:r.id,name:r.display_name}}));go('workspace');});access.title=r.can_access?'Connect directly using saved privilege':'Access has not been granted by this friend';row.append(access);row.append(action('Permissions',()=>editFriend(r.id)));}else row.append(action(r.incoming?'Review':'View',()=>go('people')));root.append(row);}
 if(!contacts.length){const empty=node('div',null,'empty-state');empty.append(node('strong',account.signedIn?'No friends yet':'Your people live here'),node('small',account.signedIn?'Add someone by their username.':'Sign in to connect with friends.'),action(account.signedIn?'Find a friend':'Sign in',()=>go(account.signedIn?'people':'account')));root.append(empty);}
-if(contacts.some(r=>r.id===selected&&r.state==='accepted'))sel.value=selected;syncPermissions();}
-function syncPermissions(){const r=contacts.find(r=>r.id===$('dashContact').value&&r.state==='accepted');for(const k of ['screen_access','keyboard','mouse','gamepad','mic','camera','folder']){const e=$('dashPerm-'+k);e.checked=!!r?.[k];e.disabled=!r||saving||!account.signedIn;}$('dashSavePermissions').disabled=!r||saving||!account.signedIn;}
-$('dashContact').onchange=syncPermissions;
-$('dashSavePermissions').onclick=async()=>{const r=contacts.find(r=>r.id===$('dashContact').value&&r.state==='accepted');if(!r||saving)return;saving=true;const values=Object.fromEntries(['keyboard','mouse','gamepad','mic','camera','folder'].map(k=>[k,$('dashPerm-'+k).checked]));const screen=$('dashPerm-screen_access').checked;$('dashSavePermissions').disabled=true;try{await saveWithAccess(screen,()=>rpc('save_permissions_v3',{p_id:r.id,p_screen:screen,...Object.fromEntries(Object.entries(values).map(([k,v])=>['p_'+k,v]))}));Object.assign(r,values,{screen_access:screen});window.dispatchEvent(new CustomEvent('confluence-contacts',{detail:contacts}));$('status').textContent='Permissions saved until revoked.';$('contactsRefresh').click();}catch(e){$('status').textContent=e.message;}finally{saving=false;syncPermissions();}};
+syncPermissions();}
+const permissionKeys=['screen_access','keyboard','mouse','gamepad','mic','camera','folder'];
+function editFriend(id){const r=contacts.find(x=>x.id===id&&x.state==='accepted');if(!r)return;editingFriend=id;permissionScope='friend';permissionDirty.clear();go('permissions');syncPermissions();requestAnimationFrame(()=>$('permissionPanel').scrollIntoView({block:'start'}));}
+window.addEventListener('confluence-edit-permissions',e=>editFriend(e.detail?.contactId));
+function chooseScope(scope){permissionScope=scope;editingFriend=null;permissionDirty.clear();syncPermissions();}
+$('permissionsDevices').onclick=()=>chooseScope('devices');$('permissionsUniversal').onclick=()=>chooseScope('universal');$('permissionsBack').onclick=()=>chooseScope('devices');
+document.querySelector('nav a[href="#permissions"]')?.addEventListener('click',()=>chooseScope('devices'));
+function syncPermissions(){
+ const r=contacts.find(r=>r.id===editingFriend&&r.state==='accepted'),accepted=contacts.filter(r=>r.state==='accepted');
+ if(permissionScope==='friend'&&!r){permissionScope='devices';editingFriend=null;permissionDirty.clear();}
+ const individual=permissionScope==='friend',universal=permissionScope==='universal';
+ $('permissionScopeTabs').hidden=individual;$('permissionsBack').hidden=!individual;
+ $('permissionTitle').textContent=individual?'Permissions · '+r.display_name:'Permissions';
+ $('permissionSubtitle').textContent=individual?'Edit this friend’s standing permissions':universal?'Apply changes to all currently accepted friends':'Manage access to your own devices';
+ $('permissionsDevices').setAttribute('aria-pressed',String(!universal));$('permissionsUniversal').setAttribute('aria-pressed',String(universal));
+ $('devicePermissionScope').hidden=individual||universal;$('permissionEditor').hidden=!individual&&!universal;
+ $('dashSavePermissions').textContent=universal?'Apply to All Friends':'Save';
+ for(const k of permissionKeys){const e=$('dashPerm-'+k);if(!permissionDirty.has(k)){const values=universal?accepted.map(x=>x[k]===true):[r?.[k]===true];e.checked=values.length>0&&values.every(Boolean);e.indeterminate=universal&&values.some(Boolean)&&!values.every(Boolean);}e.disabled=saving||!account.signedIn||(!r&&!accepted.length);}
+ $('dashSavePermissions').disabled=saving||!account.signedIn||(!individual&&!accepted.length)||(universal&&!permissionDirty.size);
+}
+for(const k of permissionKeys)$('dashPerm-'+k).addEventListener('change',()=>{permissionDirty.add(k);$('dashSavePermissions').disabled=saving||!account.signedIn;});
+$('dashSavePermissions').onclick=async()=>{
+ const universal=permissionScope==='universal',targets=contacts.filter(r=>r.state==='accepted'&&(universal||r.id===editingFriend));if(!targets.length||saving)return;
+ const keys=universal?[...permissionDirty]:permissionKeys;if(!keys.length)return;
+ if(universal&&keys.includes('screen_access')&&$('dashPerm-screen_access').checked&&!confirm('Grant standing screen access to all '+targets.length+' accepted friends?'))return;
+ saving=true;$('dashSavePermissions').disabled=true;
+ const plans=targets.map(r=>({r,values:Object.fromEntries(permissionKeys.map(k=>[k,keys.includes(k)?$('dashPerm-'+k).checked:r[k]===true]))}));
+ try{
+  await saveWithAccess(plans.some(p=>p.values.screen_access&&!p.r.screen_access),async()=>{
+   const results=await Promise.allSettled(plans.map(async({r,values})=>{const ok=await rpc('save_permissions_v3',{p_id:r.id,p_screen:values.screen_access,...Object.fromEntries(permissionKeys.slice(1).map(k=>['p_'+k,values[k]]))});if(ok!==true)throw Error('Save rejected');Object.assign(r,values);}));
+   const failed=results.filter(x=>x.status==='rejected').length;if(failed)throw Error(failed+' of '+plans.length+' permission updates failed; refresh before retrying.');
+  });
+  permissionDirty.clear();window.dispatchEvent(new CustomEvent('confluence-contacts',{detail:contacts}));$('status').textContent='Permissions saved until revoked.';$('contactsRefresh').click();
+ }catch(e){$('status').textContent=e.message;$('contactsRefresh').click();}finally{saving=false;syncPermissions();}
+};
 window.addEventListener('confluence-contacts',e=>{contacts=e.detail||[];drawContacts();drawQuickConnect();});
 function directDevice(d){if($('connectionDialog').open)$('connectionDialog').close();go('workspace');window.dispatchEvent(new CustomEvent('confluence-own-access',{detail:{deviceId:d.id,name:d.display_name}}));}
 function drawQuickConnect(){
@@ -60,10 +92,10 @@ function drawDevices(){
  }
  if(!active.length)root.append(node('div',account.signedIn?'No registered devices.':'Sign in to see your devices.','device-empty'));
 }
-window.addEventListener('confluence-devices',e=>{devices=e.detail||[];drawDevices();drawQuickConnect();});
+window.addEventListener('confluence-devices',e=>{devices=e.detail||[];drawDevices();drawQuickConnect();const local=devices.find(d=>d.current);$('devicePermissionStatus').textContent=local?(local.host_ready?'This device is ready for direct access.':'This device is signed in; hosting is not active.'):'Register this device to enable hosting.';});
 function drawProfile(){const name=profile?.display_name||(account.signedIn?'My account':'Welcome to Confluence');$('dashboardName').textContent=name;$('dashboardHandle').textContent=profile?.handle?'@'+profile.handle:account.signedIn?'Choose your username':'Sign in to personalize';$('dashboardAvatar').textContent=initials(name);$('topAvatar').textContent=initials(name);$('dashboardAccountAction').textContent=account.signedIn?'Manage account':'Sign in / Create account';}
 window.addEventListener('confluence-profile',e=>{profile=e.detail;drawProfile();});
-window.addEventListener('confluence-account-state',()=>{if(!account.signedIn){contacts=[];devices=[];presence.clear();profile=null;drawContacts();drawDevices();drawQuickConnect();drawProfile();}else{drawProfile();}});
+window.addEventListener('confluence-account-state',()=>{if(!account.signedIn){contacts=[];devices=[];presence.clear();profile=null;editingFriend=null;permissionScope='devices';permissionDirty.clear();drawContacts();drawDevices();drawQuickConnect();drawProfile();}else{drawProfile();}});
 function drawHistory(){const el=$('dashboardSessions');el.replaceChildren();$('profileSessionCount').textContent=String(history.length+(current?1:0));for(const item of [...(current?[current]:[]),...history].slice(0,4)){const row=node('div',null,'session-row'),txt=node('span',null,'person-text');txt.append(node('strong','Remote screen session'),node('small',new Date(item.start).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})+(item.end?' · '+Math.max(0,Math.round((item.end-item.start)/1000))+'s':'')));row.append(node('span','▣','device-symbol'),txt,node('span',item.end?'Completed':'Active',item.end?'tiny-pill':'live-pill'));el.append(row);}if(!el.children.length)el.append(node('div','No sessions yet.','session-empty'));}
 $('clearSessionHistory').onclick=()=>{history=[];drawHistory();};
 function connection(){const s=$('connection').textContent.toLowerCase(),connected=s==='connected';$('topConnection').replaceChildren(node('i'),document.createTextNode(s[0].toUpperCase()+s.slice(1)));$('topConnection').classList.toggle('live',connected);$('connection').classList.toggle('live',connected);$('sessionTitle').textContent=connected?'REMOTE DESKTOP':'REMOTE DESKTOP';if(connected&&!current){current={start:Date.now()};if($('connectionDialog').open)$('connectionDialog').close();}else if(!connected&&current&&['disconnected','failed','closed'].includes(s)){history.unshift({...current,end:Date.now()});current=null;}drawHistory();if(!connected){latency=[];$('latencyValue').textContent='— ms';$('topLatency').querySelector('span').textContent='— ms';$('latencyChart').setAttribute('points','');}}

@@ -635,7 +635,7 @@ mod session{
     }
     // VP8 is a mandatory WebRTC browser codec. Offer only what we actually
     // encode; do not negotiate H.264 or VP9 while transmitting a different codec.
-    const VP8_ENCODER_ARGS:&[&str]=&["-c:v","libvpx","-deadline","realtime","-cpu-used","8","-lag-in-frames","0","-auto-alt-ref","0","-pix_fmt","yuv420p","-threads","4","-g","15","-b:v","5M","-crf","12","-maxrate","8M","-bufsize","2M","-f","ivf","pipe:1"];
+    const VP8_ENCODER_ARGS:&[&str]=&["-c:v","libvpx","-deadline","realtime","-cpu-used","8","-lag-in-frames","0","-auto-alt-ref","0","-pix_fmt","yuv420p","-threads","4","-g","15","-b:v","8M","-crf","12","-maxrate","12M","-bufsize","3M","-f","ivf","pipe:1"];
     fn verify_capture_encoder(ffmpeg:&std::ffi::OsStr)->Result<(),String>{
         // Exercise the same encoder and IVF parser as live capture, using
         // only a synthetic frame. No private desktop content is captured.
@@ -832,18 +832,22 @@ mod session{
                 std::fs::rename(temp,path).unwrap();
             }
             atomic_write(&directory.join("ready"),"ready");
-            for pass in 1..=20{
+            let certificate=webrtc::peer_connection::certificate::RTCCertificate::from_key_pair(rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap()).unwrap();
+            let fingerprint=certificate.get_fingerprints()[0].value.replace(':',"").to_lowercase();
+            atomic_write(&directory.join("host-fingerprint"),&fingerprint);
+            for pass in 1..=40{
                 let root=directory.join(format!("pass-{pass}"));
                 let marker=wait_for(&root.join("request")).await;
-                assert_eq!(marker,"authorized-access");
-                let peer=new_media_peer(RTCConfiguration::default()).await.expect("native peer");
+                assert_eq!(marker,if pass<=20{"authorized-access"}else{"owned-access"});
+                let config=if pass<=20{RTCConfiguration::default()}else{RTCConfiguration{certificates:vec![certificate.clone()],..Default::default()}};
+                let peer=new_media_peer(config).await.expect("native peer");
                 let track=native_video_track();
                 peer.add_track(Arc::clone(&track) as Arc<dyn TrackLocal+Send+Sync>).await.expect("native video track");
                 let offer=offer_with_candidates(&peer).await.expect("native offer");
                 atomic_write(&root.join("offer"),&offer);
                 let answer=wait_for(&root.join("answer")).await;
                 peer.set_remote_description(RTCSessionDescription::answer(answer).unwrap()).await.expect("browser answer");
-                let mut args=vec!["-hide_banner","-loglevel","error","-re","-f","lavfi","-i","testsrc2=size=1280x720:rate=30"];
+                let mut args=vec!["-hide_banner","-loglevel","error","-re","-f","lavfi","-i","testsrc2=size=1920x1080:rate=30"];
                 args.extend_from_slice(VP8_ENCODER_ARGS);
                 let mut child=spawn_quiet(&ffmpeg,&args).expect("synthetic capture encoder");
                 let stdout=child.stdout.take().expect("capture pipe");
@@ -864,7 +868,7 @@ mod session{
                 assert!(sent>=3,"pass {pass}: no native video sent");
                 peer.close().await.expect("close native peer");
                 atomic_write(&root.join("done"),"native video sent");
-                println!("PASS {pass}/20 native sender: authorized browser request, WebRTC, {sent} encoded frames, viewer cancellation");
+                println!("PASS {pass}/40 native sender: authorized browser request, WebRTC, {sent} encoded frames, viewer cancellation");
             }
         });
     }
@@ -897,11 +901,11 @@ mod session{
             let mut args:Vec<&str>=if attempt=="ddagrab"{
                 vec!["-hide_banner","-loglevel","error","-f","lavfi",
                     "-i","ddagrab=output_idx=0:framerate=30",
-                    "-vf","hwdownload,format=bgra,scale='min(1920,iw)':-2,format=yuv420p"]
+                    "-vf","hwdownload,format=bgra,scale=1920:1080:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,format=yuv420p"]
             }else{
                 vec!["-hide_banner","-loglevel","error","-f","gdigrab",
                     "-framerate","30","-i","desktop",
-                    "-vf","scale='min(1920,iw)':-2,format=yuv420p"]
+                    "-vf","scale=1920:1080:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,format=yuv420p"]
             };
             args.extend_from_slice(VP8_ENCODER_ARGS);
             let Ok(mut child)=spawn_quiet(&ffmpeg,&args) else{continue};

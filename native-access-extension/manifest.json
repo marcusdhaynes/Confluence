@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Confluence Native Access",
-  "version": "2.0.3",
+  "version": "2.0.4",
   "description": "Persistent authorized device access via the independently packaged Windows native companion.",
   "content_scripts": [
     {
