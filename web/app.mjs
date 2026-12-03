@@ -6,7 +6,7 @@ import {FriendSignaling,RequestSignaling} from './friends.mjs?v=20261129-browser
 import {Adaptive} from './adaptive.mjs?v=4';
 import {account} from './account.mjs?v=20261202-quick-connect';
 import {Signaling,validId} from './signaling.mjs';
-import {owned} from './owned-devices.mjs?v=4';
+import {owned} from './owned-devices.mjs?v=5';
 const signaling=new Signaling(account), friends=new FriendSignaling(account);let activeSignaling=signaling;
 const requests=new RequestSignaling(account);let pendingHostRequest=null;
 let ownHostSession=false,ownSession=false,ownHeartbeatBusy=false;
@@ -95,6 +95,17 @@ let viewerFrameSeen=false,viewerFrameDeadline=0,screenPlayback=null;
 const viewerHasFrame=()=>!!video.srcObject&&video.readyState>=2&&video.videoWidth>0;
 const FIRST_FRAME_TIMEOUT=12000;
 let lastDecodedFrames=0,lastDecodedAt=0;
+function reportConnectionStage(stage){
+ const target=recovery;if(!target?.own||!target.trace||!owned.local||!account.signedIn)return;
+ target.reported??=new Set();if(target.reported.has(stage))return;target.reported.add(stage);
+ // Diagnostics never delay negotiation and contain only an opaque attempt ID
+ // and a fixed stage code, not screen data, SDP, addresses or credentials.
+ void owned.call('trace',{p_name:stage,p_request:target.trace}).catch(()=>{});
+}
+async function negotiationStep(label,work,timeoutMs=8000){
+ let timer;try{return await Promise.race([Promise.resolve().then(work),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('ICE gathering timed out: '+label)),timeoutMs);})]);}
+ finally{clearTimeout(timer);}
+}
 function clearRecovery(){clearTimeout(recoveryTimer);recoveryTimer=null;recovery=null;recovering=false;}
 
 const ICE_KEY='confluence.iceServers.v1';
@@ -120,7 +131,7 @@ function controls(){
 function makePeer(myEpoch){
  const peer=new RTCPeerConnection({iceServers:currentIceServers(),iceCandidatePoolSize:1,bundlePolicy:'max-bundle',...(ownSession&&owned.local?{certificates:[owned.local.certificate]}:{})});
  peer.onconnectionstatechange=()=>{if(epoch!==myEpoch)return;collaboration?.render();const state=peer.connectionState;connectionState(state);
- if(state==='connected'){clearTimeout(disconnectTimer);disconnectTimer=null;if(recovery&&role==='viewer'){if(!viewerFrameSeen)viewerFrameDeadline=Date.now()+FIRST_FRAME_TIMEOUT;status('Network connected. Waiting for screen video…');}}
+ if(state==='connected'){if(role==='viewer')reportConnectionStage('connected');clearTimeout(disconnectTimer);disconnectTimer=null;if(recovery&&role==='viewer'){if(!viewerFrameSeen)viewerFrameDeadline=Date.now()+FIRST_FRAME_TIMEOUT;status('Network connected. Waiting for screen video…');}}
  if(state==='disconnected'&&!disconnectTimer){status('Network interrupted. Waiting for recovery…');disconnectTimer=setTimeout(()=>{disconnectTimer=null;if(epoch===myEpoch&&peer.connectionState==='disconnected')void connectionLost(myEpoch);},DISCONNECT_GRACE);}
  if(state==='failed')void connectionLost(myEpoch);
  if(state==='closed'&&(browserSessionContact||ownHostSession))stop();
@@ -186,7 +197,7 @@ async function sample(peer,myEpoch){
  }catch(e){if(epoch===myEpoch)$('stats').textContent='Metrics/adaptation unavailable: '+e.message;}
  finally{if(epoch===myEpoch)sampling=false;}
 }
-async function run(fn){if(busy){status('A connection is already in progress. Press End Session to cancel.');return;}busy=true;controls();const id=epoch;try{await fn(id);}catch(e){if(id===epoch){const retryHost=role==='host'&&(!!browserSessionContact||ownHostSession)&&(activeSignaling===requestService||activeSignaling===deviceService)&&/ICE gathering timed out/i.test(e.message);stop(false,{preserveRequest:retryHost});status(retryHost?'Host network setup interrupted; retrying authorized requests.':e.message);}}finally{if(id===epoch){busy=false;controls();}}}
+async function run(fn){if(busy){status('A connection is already in progress. Press End Session to cancel.');return;}busy=true;controls();const id=epoch;try{await fn(id);}catch(e){if(id===epoch){reportConnectionStage('failed');const retryHost=role==='host'&&(!!browserSessionContact||ownHostSession)&&(activeSignaling===requestService||activeSignaling===deviceService)&&/ICE gathering timed out/i.test(e.message);stop(false,{preserveRequest:retryHost});status(retryHost?'Host network setup interrupted; retrying authorized requests.':e.message);}}finally{if(id===epoch){busy=false;controls();}}}
 async function startHost(id,useCloud=false,prepared=null){const service=activeSignaling, recipient=$('shareRecipient').value;
  if(!prepared&&!navigator.mediaDevices?.getDisplayMedia)throw Error('Screen capture requires HTTPS or localhost and a supported browser.');
  const stream=prepared||await navigator.mediaDevices.getDisplayMedia({video:{width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:30,max:60}},audio:true});
@@ -203,8 +214,8 @@ async function startHost(id,useCloud=false,prepared=null){const service=activeSi
 }
 async function startViewer(id,offer,inviteId=null){
  role='viewer';pc=makePeer(id);const peer=pc;
- status('Applying host offer…');await peer.setRemoteDescription(offer);if(id!==epoch)return;collaboration.viewer(offer);status('Creating secure guest answer…');await peer.setLocalDescription(await peer.createAnswer());status('Finding a usable network route…');await gather(peer);if(id!==epoch)return;
- if(inviteId){status('Sending guest answer to host…');await activeSignaling.answer(inviteId,peer.localDescription.sdp);if(id!==epoch)return;status('Invitation answered; establishing encrypted connection.');setTimeout(()=>{if(id===epoch&&pc===peer&&peer.connectionState!=='connected')void connectionLost(id)},25000);}
+ status('Applying host offer…');await negotiationStep('host offer',()=>peer.setRemoteDescription(offer));if(id!==epoch)return;collaboration.viewer(offer);status('Creating secure guest answer…');const answer=await negotiationStep('create guest answer',()=>peer.createAnswer());if(id!==epoch)return;await negotiationStep('apply guest answer',()=>peer.setLocalDescription(answer));if(id!==epoch)return;reportConnectionStage('answer-created');status('Finding a usable network route…');await gather(peer);if(id!==epoch)return;
+ if(inviteId){status('Sending guest answer to host…');await activeSignaling.answer(inviteId,peer.localDescription.sdp);if(id!==epoch)return;reportConnectionStage('answer-sent');status('Invitation answered; establishing encrypted connection.');setTimeout(()=>{if(id===epoch&&pc===peer&&peer.connectionState!=='connected')void connectionLost(id)},25000);}
  else{outgoing.value=JSON.stringify(peer.localDescription);status('Send answer privately to host.');}
  timer=setInterval(()=>sample(peer,id),1000);
 }
@@ -270,7 +281,7 @@ async function checkViewerSession(id,code){
  if(id!==epoch||viewerHealthBusy||recovering||!pc||pc.connectionState!=='connected')return;
  if(!viewerFrameSeen){
   screenPlayback?.ensurePlaying();
-  if(viewerHasFrame()){viewerFrameSeen=true;lastDecodedAt=Date.now();lastDecodedFrames=video.getVideoPlaybackQuality?.().totalVideoFrames||0;recovery?.budget.connected(Date.now());status('Browser connection established.');}
+  if(viewerHasFrame()){reportConnectionStage('video');viewerFrameSeen=true;lastDecodedAt=Date.now();lastDecodedFrames=video.getVideoPlaybackQuality?.().totalVideoFrames||0;recovery?.budget.connected(Date.now());status('Browser connection established.');}
   else if(viewerFrameDeadline&&Date.now()>=viewerFrameDeadline){await connectionLost(id,{missingFrame:true});return;}
  }
  if(viewerFrameSeen){const n=video.getVideoPlaybackQuality?.().totalVideoFrames;if(Number.isFinite(n)){if(n>lastDecodedFrames){lastDecodedFrames=n;lastDecodedAt=Date.now();}else if(!document.hidden&&lastDecodedAt&&Date.now()-lastDecodedAt>12000){await connectionLost(id,{missingFrame:true,stalledFrame:true});return;}}}
@@ -283,7 +294,7 @@ async function connectionLost(id,{missingFrame=false,stalledFrame=false}={}){
  }
  if((role!==null&&role!=='viewer')||!recovery||!invite||(activeSignaling!==requestService&&activeSignaling!==deviceService)){stop();status('Connection failed. Browser host is ready if capture remains active.');return;}
  const target=recovery,code=invite,service=activeSignaling;const delay=target.budget.next(Date.now());
- if(delay===null){stop();status('Could not reach the host after automatic retries. Saved Access remains active; press Access to try again.');return;}
+ if(delay===null){reportConnectionStage('failed');stop();status('Could not reach the host after automatic retries. Saved Access remains active; press Access to try again.');return;}
  recovering=true;connectionState('Recovering');status('Connection lost. Checking authorization before reconnecting…');
  try{
   const [row,contacts]=await Promise.all([retrySignalingRead(()=>service.read(code),{active:()=>id===epoch&&recovery===target&&account.signedIn}),retrySignalingRead(()=>target.own?owned.list():account.rpc('confluence_contacts_v3'),{active:()=>id===epoch&&recovery===target&&account.signedIn})]);
@@ -305,19 +316,35 @@ async function accessFriend(id,contactId,name,own=false){
  connectionState('Requesting');status('Connecting to '+name+'\u2019s screen\u2026');
  let requestId;try{requestId=own?validId(await owned.call('create',{p_target:contactId})):await requests.createRequest(contactId);}catch(e){if(own&&/HTTP 403|42501/.test(e.message))throw Error('This device is signed in but its screen host is not ready. No additional guest permission is required.');if(!own&&/HTTP 403|42501/.test(e.message))throw Error('Access denied. Ask your friend to open People, select you, and enable Always allow screen access.');throw e;}
  if(id!==epoch){service.cancel(requestId).catch(()=>{});return;}
- activeSignaling=service;cloud=true;invite=requestId;ownSession=own;sessionContact=own?null:contactId;
+ activeSignaling=service;cloud=true;invite=requestId;ownSession=own;reportConnectionStage('request-created');sessionContact=own?null:contactId;
  connectionState('Waiting for host');status('Connecting to '+name+'. Waiting for their online host. No additional approval is required.');
  const deadline=Date.now()+45000;
  while(id===epoch){
   const row=await retrySignalingRead(()=>service.read(requestId),{active:()=>id===epoch&&account.signedIn,onRetry:()=>status('Temporary signaling interruption. Retrying without additional approval…')});if(id!==epoch)return;
   if(!row){invite=null;stop();status('The host declined, disconnected, or the request expired. Press Access to retry.');return;}
-  if(row.offer){connectionState('Connecting');status('Host responded. Establishing browser video connection…');try{await startViewer(id,row.offer,requestId);}catch(e){if(id!==epoch||recovering)return;if(/ICE gathering timed out/i.test(e.message)){await connectionLost(id);return;}throw e;}if(id===epoch&&!recovering){viewerHealthTimer=setInterval(()=>void checkViewerSession(id,requestId),4000);}return;}
+  if(row.offer){reportConnectionStage('offer-received');connectionState('Connecting');status('Host responded. Establishing browser video connection…');try{await startViewer(id,row.offer,requestId);}catch(e){if(id!==epoch||recovering)return;if(/ICE gathering timed out/i.test(e.message)){await connectionLost(id);return;}throw e;}if(id===epoch&&!recovering){viewerHealthTimer=setInterval(()=>void checkViewerSession(id,requestId),4000);}return;}
   if(Date.now()>deadline){await connectionLost(id);return;}
   await new Promise(r=>setTimeout(r,750));
  }
 }
-window.addEventListener('confluence-access',e=>{const d=e.detail||{};if(!d.contactId){status('Choose an accepted friend.');return;}if(!account.signedIn){status('Sign in before connecting.');return;}if(pc||busy){status('End the current session before connecting to another screen.');return;}clearRecovery();recovery={contactId:d.contactId,name:d.name||'your friend',budget:new RecoveryBudget({allowInitial:true})};run(id=>accessFriend(id,d.contactId,d.name||'your friend'));});
-window.addEventListener('confluence-own-access',e=>{const d=e.detail||{};if(!account.signedIn||!d.deviceId||d.deviceId===owned.local?.id)return;if(pc||busy){status('End the current session before accessing another device.');return;}clearRecovery();recovery={own:true,contactId:d.deviceId,name:d.name||'your device',budget:new RecoveryBudget({allowInitial:true})};run(async id=>{if(!owned.local){status('Preparing secure device identity…');await owned.register((navigator.userAgentData?.platform||navigator.platform||'Browser')+' device');if(id!==epoch)return;window.dispatchEvent(new Event('confluence-refresh-presence'));}await accessFriend(id,d.deviceId,d.name||'your device',true);});});
+function beginDirectAccess(contactId,name,own=false){
+ if(!account.signedIn){status('Sign in before connecting.');return;}
+ if(role==='host'||browserCapturePending||(busy&&!recovery)){status('End the current hosting or manual session before connecting.');return;}
+ // Clicking a saved target must not be swallowed by a stuck prior viewer.
+ // The old request ID is cancelled independently; the epoch invalidates its
+ // callbacks so they cannot overwrite or cancel the new request.
+ if(pc||busy||recovering){
+  if(role==='viewer'&&recovery?.contactId===contactId&&!!recovery?.own===own&&pc?.connectionState==='connected'&&viewerHasFrame()&&(!lastDecodedAt||Date.now()-lastDecodedAt<12000))return;
+  reportConnectionStage('cancelled');void stop();
+ }
+ clearRecovery();recovery={own,contactId,name,trace:crypto.randomUUID(),budget:new RecoveryBudget({allowInitial:true})};
+ run(async id=>{
+  if(own&&!owned.local){status('Preparing secure device identity…');await owned.register((navigator.userAgentData?.platform||navigator.platform||'Browser')+' device');if(id!==epoch)return;window.dispatchEvent(new Event('confluence-refresh-presence'));}
+  reportConnectionStage('click');await accessFriend(id,contactId,name,own);
+ });
+}
+window.addEventListener('confluence-access',e=>{const d=e.detail||{};if(!d.contactId){status('Choose an accepted friend.');return;}beginDirectAccess(d.contactId,d.name||'your friend');});
+window.addEventListener('confluence-own-access',e=>{const d=e.detail||{};if(!d.deviceId||d.deviceId===owned.local?.id)return;beginDirectAccess(d.deviceId,d.name||'your device',true);});
 window.addEventListener('confluence-local-device',renderBrowserAccess);
 window.addEventListener('confluence-local-host-enable',()=>{if(!navigator.userActivation?.isActive||!ownReady()||!account.signedIn)return;if(persistentHostMode()){location.hash='settings';status('Click the Confluence extension Connect icon to enable this device.');return;}if(!navigator.mediaDevices?.getDisplayMedia){status('This browser cannot share its screen. Native screen hosting is required.');return;}void armBrowserAccess().catch(e=>status(e.message));});
 window.addEventListener('confluence-device-revoked',()=>{if(ownSession)stop();disarmBrowserAccess();});

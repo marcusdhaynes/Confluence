@@ -38,7 +38,8 @@ async function setup(who){
    else if(op==='list')data=[...deviceRows.values()].map(({secret,...d})=>d);
    else if(op==='register'){assert.match(body.p_fingerprint,/^[a-f0-9]{64}$/);assert.match(body.p_secret,/^[a-f0-9]{64}$/);const id='33333333-3333-4333-8333-'+String(deviceRows.size+1).padStart(12,'0');deviceRows.set(id,{id,display_name:body.p_name,public_key_fingerprint:body.p_fingerprint,secret:body.p_secret,automatic:true,online:false,revoked_at:null});data=id;}
    else{if(!dev||dev.secret!==body.p_secret||dev.revoked_at)return route.fulfill({status:403,headers,contentType:'application/json',body:JSON.stringify({code:'42501'})});
-    if(op==='presence'){dev.online=true;data=true;}
+    if(op==='trace'){assert.match(body.p_name,/^(click|request-created|offer-received|answer-created|answer-sent|connected|video|failed|cancelled)$/);data=true;}
+    else if(op==='presence'){dev.online=true;data=true;}
     else if(op==='leave'){dev.online=false;data=true;}
     else if(op==='online'){dev.online=true;dev.host_ready=true;data=true;}
     else if(op==='offline'){dev.host_ready=false;if(deviceRequest?.host===dev.id)deviceRequest=null;data=true;}

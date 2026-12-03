@@ -7,11 +7,16 @@ async function storage(owner,value){
 }
 const hex=bytes=>Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
 export class OwnedDevices{
- constructor(){this.local=null;this.owner=null;this.generation=0;}
+ constructor(){this.local=null;this.owner=null;this.generation=0;this.registering=null;}
  async load(){const gen=++this.generation;this.local=null;this.owner=null;if(!account.signedIn)return;const user=await account.getUser();const record=await storage(user.id);if(gen!==this.generation||!account.signedIn)return;this.owner=user.id;this.local=record?.id&&record.certificate?.expires>Date.now()?record:null;}
- clear(){this.generation++;this.local=null;this.owner=null;}
+ clear(){this.generation++;this.local=null;this.owner=null;this.registering=null;}
  async list(){const rows=[];for(let offset=0;;offset+=200){const page=await account.rpc('confluence_owned_device',{p_action:'list',p_offset:offset});if(!Array.isArray(page))throw Error('Invalid device list');rows.push(...page);if(page.length<200)return rows;}}
  async register(name){
+  if(this.registering)return this.registering;
+  const job=this.registerOnce(name);this.registering=job;
+  try{return await job;}finally{if(this.registering===job)this.registering=null;}
+ }
+ async registerOnce(name){
   if(!this.owner)await this.load();if(!this.owner||!account.signedIn)throw Error('Sign in first.');
   if(this.local)return this.local.id;
   const owner=this.owner,gen=this.generation;
