@@ -1,0 +1,96 @@
+name: Independent artifact and dependency audit
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/evidence-audit.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: evidence-audit-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  rust-candidate-audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47246936210
+          name: rust-lock-candidates-1480513f672e13cdad321689069a2d640f881600
+          path: candidate-a
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47249038456
+          name: rust-lock-candidates-c050c6946ce17f22d70d528ca4ec269f452701e0
+          path: candidate-b
+      - name: Validate candidates and scan exact registry versions
+        run: |
+          set -euo pipefail
+          python3 docs/cicd/audit_candidates.py --self-test
+          (cd candidate-a && sha256sum -c SHA256SUMS.txt)
+          (cd candidate-b && sha256sum -c SHA256SUMS.txt)
+          python3 docs/cicd/audit_candidates.py candidate-a candidate-b rust-audit.json
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: rust-candidate-security-audit
+          path: rust-audit.json
+          if-no-files-found: error
+  desktop-readback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47249816883
+          pattern: Confluence-*
+          path: desktop-packages
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47249816883
+          pattern: desktop-provenance-*
+          path: desktop-proofs
+      - name: Independently verify transferred package inventory and digests
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, sys
+          sys.path.insert(0, 'docs/cicd')
+          from package_provenance import inventory
+          targets = {'windows-x64', 'linux-x64', 'macos-x64', 'macos-arm64'}
+          packages, proofs = pathlib.Path('desktop-packages'), pathlib.Path('desktop-proofs')
+          assert {p.name for p in packages.iterdir()} == {'Confluence-'+t for t in targets}
+          assert {p.name for p in proofs.iterdir()} == {'desktop-provenance-'+t for t in targets}
+          for target in sorted(targets):
+              proof=json.loads((proofs/('desktop-provenance-'+target)/'package-provenance.json').read_text())
+              assert proof['source_sha']=='266cf1489f729e3e76f79bc201f481400f145495'
+              assert str(proof['run_id'])=='47249816883' and proof['target']==target
+              actual=inventory(packages/('Confluence-'+target),target)
+              assert actual==proof['packages'], 'Uploaded package bytes differ from builder proof'
+              print('PASS: '+target, json.dumps(actual))
+          PY
+  public-extension-readback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Verify existing last-known-good release without publishing
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --retry 3 --retry-max-time 60 --max-time 30 --output Confluence-Native-Access.mext https://github.com/marcusdhaynes/Confluence/releases/download/native-access-v2.0.4-build.22/Confluence-Native-Access.mext
+          test "$(wc -c < Confluence-Native-Access.mext)" -eq 7342096
+          python3 docs/cicd/verify_extension.py --self-test
+          python3 docs/cicd/verify_extension.py Confluence-Native-Access.mext 6e5fb729bdd59f74eb55beb339c0ea823533394fa30f790128d09666b4dcc814
