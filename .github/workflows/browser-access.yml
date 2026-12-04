@@ -25,6 +25,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5, verified in successful run
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: '22'
@@ -42,8 +44,11 @@ jobs:
           node tests/native-host-link.mjs
   extension-manifest:
     runs-on: ubuntu-24.04
+    timeout-minutes: 3
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5, verified in successful run
+        with:
+          persist-credentials: false
       - run: |
           node -e 'const m=require("./native-access-extension/manifest.json");if(m.minternet?.nativeCompanion?.file!=="native/ConfluenceHost.exe")throw Error("Missing native companion descriptor");console.log("Source manifest validated; only the native workflow produces an installable .mext.")'
 
@@ -62,6 +67,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5, verified in successful run
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: '22'
@@ -72,6 +79,12 @@ jobs:
           SERVER=$!
           trap 'kill "$SERVER" || true' EXIT
           set -euo pipefail
+          # Establish HTTP readiness before attempting the existing WebRTC acceptance.
+          for attempt in {1..15}; do
+            if curl -fsS --max-time 2 http://127.0.0.1:8000/ >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS --max-time 2 http://127.0.0.1:8000/ >/dev/null
           CONFLUENCE_OWNED_DEVICES=1 CONFLUENCE_GUEST_BROWSER=${{ matrix.browser }} node tests/browser-access.mjs
 
   startup-distribution:
@@ -79,6 +92,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5, verified in successful run
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: '22'
