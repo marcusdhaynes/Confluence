@@ -1,0 +1,155 @@
+name: Dependency paths and remaining artifact readback
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/followup-evidence.yml', 'docs/cicd/trace_candidates.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: followup-evidence-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  rust-advisory-paths:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47251327515
+          name: rust-candidate-security-audit
+          path: prior-audit
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47249038456
+          name: rust-lock-candidates-c050c6946ce17f22d70d528ca4ec269f452701e0
+          path: candidate
+      - name: Trace advisory reachability without changing dependencies
+        run: |
+          set -euo pipefail
+          python3 docs/cicd/trace_candidates.py --self-test
+          (cd candidate && sha256sum -c SHA256SUMS.txt)
+          python3 docs/cicd/trace_candidates.py candidate prior-audit/rust-audit.json advisory-paths.json
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: rust-advisory-paths
+          path: advisory-paths.json
+          if-no-files-found: error
+      - name: Retain unresolved security gate
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path('advisory-paths.json').read_text())
+          if report['findings']:
+              raise SystemExit('Known candidate advisories remain unresolved; see retained paths')
+          PY
+  preview-readback:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: ios
+            run: 47249038460
+            source: c050c6946ce17f22d70d528ca4ec269f452701e0
+            package: Confluence-iOS-preview
+            proof: Confluence-iOS-provenance
+          - target: handheld
+            run: 47249816650
+            source: 266cf1489f729e3e76f79bc201f481400f145495
+            package: Confluence-SteamDeck-linux-x64-preview
+            proof: handheld-provenance
+          - target: pi
+            run: 47249816815
+            source: 266cf1489f729e3e76f79bc201f481400f145495
+            package: Confluence-RaspberryPi-linux-arm64-preview
+            proof: raspberry-pi-provenance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ matrix.run }}
+          name: ${{ matrix.package }}
+          path: packages
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ matrix.run }}
+          name: ${{ matrix.proof }}
+          path: proof
+      - name: Verify uploaded preview against source-bound proof
+        env:
+          TARGET: ${{ matrix.target }}
+          EXPECTED_RUN: ${{ matrix.run }}
+          EXPECTED_SOURCE: ${{ matrix.source }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          proof=json.loads(Path('proof/package-provenance.json').read_text())
+          assert proof['source_sha']==os.environ['EXPECTED_SOURCE']
+          assert str(proof['run_id'])==os.environ['EXPECTED_RUN']
+          target=os.environ['TARGET']
+          root=Path('packages')
+          expected={
+              'ios': {'Confluence-iOS-simulator.zip', 'Confluence-iOS-unsigned.zip'},
+              'handheld': {'Confluence-0.1.0-alpha-linux-x64-portable.tar.gz'},
+              'pi': {'Confluence-0.1.0-alpha-linux-arm64-portable.tar.gz', 'Confluence-0.1.0-alpha-linux-arm64.deb'},
+          }[target]
+          entries=proof['packages']
+          by_name={x['name']:x for x in entries}
+          assert len(entries)==len(by_name)
+          assert expected <= set(by_name)
+          if target=='ios':
+              assert set(by_name)==expected
+          elif target=='handheld':
+              assert proof['target']=='linux-x64'
+              assert set(by_name)==expected | {'Confluence-0.1.0-alpha-linux-x64.deb'}
+          else:
+              assert proof['target']=='linux-arm64'
+              assert set(by_name)==expected
+          allowed=expected | ({'SHA256SUMS.txt'} if target=='pi' else set())
+          assert {p.name for p in root.iterdir()}==allowed
+          for name in sorted(expected):
+              p=root/name
+              assert p.is_file() and not p.is_symlink()
+              with p.open('rb') as f:
+                  digest=hashlib.file_digest(f, 'sha256').hexdigest()
+              assert p.stat().st_size==by_name[name]['bytes'] and p.stat().st_size>0
+              assert digest==by_name[name]['sha256']
+              print('PASS:',name,p.stat().st_size,digest)
+          if target=='pi':
+              recorded={}
+              for line in (root/'SHA256SUMS.txt').read_text().splitlines():
+                  digest,name=line.split(maxsplit=1)
+                  name=name.lstrip('*')
+                  assert name in expected and name not in recorded
+                  recorded[name]=digest
+              assert recorded=={name:by_name[name]['sha256'] for name in expected}
+          PY
+  qualified-extension-readback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47242935009
+          name: Confluence-Native-Access
+          path: qualified-extension
+      - name: Verify retained unpublished package without installing or publishing
+        run: |
+          set -euo pipefail
+          python3 docs/cicd/verify_extension.py --self-test
+          python3 docs/cicd/verify_extension.py qualified-extension/Confluence-Native-Access.mext 2fbe69948983e02b92d5a5cc4da7893e2db0c8c3049ac7d55cc9a51a4bd79254
