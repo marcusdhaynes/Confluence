@@ -20,13 +20,7 @@
    ```
 
    The verifier checks the expected package digest, exact inventory, CRC, native path, Windows header and companion SHA-256. It does not execute or install the binary, establish signer authenticity, or certify real-world behavior.
-4. Once the restriction is corrected and the source still is the intended revision, rerun only the failed publication job from the original workflow, not the build:
-
-   ```sh
-   gh run rerun 47242935009 --failed --repo marcusdhaynes/Confluence
-   ```
-
-   If the artifact expired, rebuild only from the intended qualified revision through the original full verification pipeline. If build.23 already exists, inspect metadata and byte hashes; never overwrite an existing release or designated checkpoint.
+4. **Do not rerun the historic publisher from run 47242935009:** that workflow predates the mandatory exact-build dependency security gate. Preserve its artifact for forensic comparison only. The current release workflow must qualify the intended source, exact dependency lock, package integrity and security report before publication. Run 47296745857 proved the gate rejects five findings and skips publication; an administrator fixing HTTP 403 alone is not sufficient. After authorized dependency remediation and permission correction, use the current qualified main workflow (or its authorized manual trigger), never the earlier ungated publisher. If the intended tag already exists, verify metadata and bytes and do not overwrite it.
 5. Verify the new public release tag, resolved commit, asset size/digest and actual downloaded bytes. Confirm the application updater recognizes the existing release format. Do not award F02/P04/E01 until their full acceptance criteria are met.
 
 ## macOS WebKit
@@ -48,3 +42,9 @@ Use the preserved Pages artifact 15805112028 from run 47257986607, including art
 ## Extension candidate advisory triage (Round 12)
 
 Run 47260519255 artifact 15806765828 reports bincode, chrono and pin-utils unmaintained; crypto-bigint timing variability fixed in 0.7.6 and curve25519-dalek AVX-512 arithmetic defect fixed in 5.1.0. None provides an advisory-listed compatible fixed version for the existing candidate series. No cargo update trials were performed because no eligible candidate existed. Maintain the unresolved gate. The Windows target graph experiment is diagnostic only; even inactive features would not justify suppressing the advisory without complete evidence and documented review. Changes to WebRTC/Tauri or cryptographic dependencies require explicit compatibility and application-security qualification before adoption.
+
+## Current application-change and infrastructure blockers (round 24)
+
+- Desktop updater: all four retained platform updater tests in 47292660974 returned HTTP 415 because the application uses an octet-stream Accept header for a JSON release-list API. Separate explicit application-change authorization is required for the minimum header correction and full actual update regression. Do not replace the real request with a mock or alter acceptance.
+- Native WebKit: run 47299551268, jobs 144927370399 and 144927370592, both failed original first-video acceptance. Latest macOS viewer gathered no candidates and did not submit an answer; macOS-15 submitted three answers and still had no video. Run a discriminating local browser transport control before any further speculative remedy; preserve original test and thresholds. No browser or runner swap, retry, or timeout inflation as a fix.
+- OAuth: authorized provider administrator must configure the expected disabled providers without disclosing credentials and arrange read-only authenticated qualification.

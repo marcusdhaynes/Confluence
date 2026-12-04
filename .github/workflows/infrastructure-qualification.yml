@@ -2,7 +2,7 @@ name: Read-only infrastructure qualification
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/infrastructure-qualification.yml', 'docs/cicd/dependency_gate.py', 'docs/cicd/audit_candidates.py']
+    paths: ['.github/workflows/infrastructure-qualification.yml', 'docs/cicd/dependency_gate.py', 'docs/cicd/audit_candidates.py', 'docs/cicd/regression.py']
   workflow_dispatch:
 permissions:
   contents: read
@@ -152,6 +152,45 @@ jobs:
             sleep 1
           done
           curl -fsS http://127.0.0.1:8000/ > /dev/null
+          # Discriminating experiment: same runner and browser engines, real host-only
+          # ICE and synthetic canvas, without product signaling or recovery logic.
+          # Its result is diagnostic; the unchanged mandatory acceptance below still runs.
+          node --input-type=module <<'JS'
+          import { chromium, webkit } from 'playwright';
+          const host = await chromium.launch({headless:true,args:['--autoplay-policy=no-user-gesture-required','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']});
+          const guest = await webkit.launch({headless:true});
+          let h, v;
+          try {
+            h=await host.newPage(); v=await guest.newPage();
+            for (const p of [h,v]) {
+              await p.route('http://localhost:8000/__ci_transport_control',r=>r.fulfill({contentType:'text/html',body:'<html><body><video autoplay muted playsinline></video></body></html>'}));
+              await p.goto('http://localhost:8000/__ci_transport_control');
+              await p.evaluate(async()=>{
+                const cert=await RTCPeerConnection.generateCertificate({name:'ECDSA',namedCurve:'P-256'});
+                const pc=window.pc=new RTCPeerConnection({iceServers:[],iceCandidatePoolSize:1,bundlePolicy:'max-bundle',certificates:[cert]});
+                window.counts={host:0,other:0,end:0};
+                pc.addEventListener('icecandidate',e=>{const k=e.candidate?(e.candidate.type==='host'?'host':'other'):'end';window.counts[k]++;});
+                pc.addEventListener('track',e=>{const video=document.querySelector('video');video.srcObject=e.streams[0];void video.play().catch(()=>{});});
+              });
+            }
+            const gather=p=>p.evaluate(async()=>{const pc=window.pc;const until=performance.now()+10000;while(pc.iceGatheringState!=='complete'&&performance.now()<until)await new Promise(r=>setTimeout(r,50));return {type:pc.localDescription.type,sdp:pc.localDescription.sdp};});
+            await h.evaluate(async()=>{
+              const canvas=document.createElement('canvas');canvas.width=320;canvas.height=180;const ctx=canvas.getContext('2d');let i=0;
+              setInterval(()=>{ctx.fillStyle=i++%2?'#62aaee':'#ddaacc';ctx.fillRect(0,0,320,180);},100);ctx.fillRect(0,0,320,180);
+              window.stream=canvas.captureStream(15);window.pc.addTransceiver(window.stream.getVideoTracks()[0],{direction:'sendonly',streams:[window.stream]});window.pc.createDataChannel('control');
+              await window.pc.setLocalDescription(await window.pc.createOffer());
+            });
+            const offer=await gather(h);
+            await v.evaluate(async offer=>{await window.pc.setRemoteDescription(offer);await window.pc.setLocalDescription(await window.pc.createAnswer());},offer);
+            const answer=await gather(v);
+            await h.evaluate(answer=>window.pc.setRemoteDescription(answer),answer);
+            let decoded=false;
+            try {await v.waitForFunction(()=>window.pc.connectionState==='connected'&&document.querySelector('video').videoWidth>0,{},{timeout:15000});decoded=true;} catch(error){if(error.name!=='TimeoutError')throw error;}
+            const summary=p=>p.evaluate(()=>({connection:window.pc.connectionState,ice:window.pc.iceConnectionState,gathering:window.pc.iceGatheringState,counts:window.counts,video:document.querySelector('video').videoWidth}));
+            console.log('CONTROL_TRANSPORT',JSON.stringify({decoded,host:await summary(h),viewer:await summary(v)}));
+            if(!decoded)console.log('DIAGNOSTIC: raw browser host-only transport did not deliver video; application acceptance remains mandatory');
+          } finally {await Promise.all([host.close(),guest.close()]);}
+          JS
           # Instrument a temporary copy only. Preserve the original assertion and timeout.
           python3 - <<'PY'
           from pathlib import Path
@@ -167,13 +206,13 @@ jobs:
           instrument('async function setup(who){', 'const ciStarted=performance.now(), ciTrace=[];\\nasync function setup(who){'.replace('\\n','\n'))
           instrument("const op=body.p_action,dev=deviceRows.get(body.p_device);", """const op=body.p_action,dev=deviceRows.get(body.p_device);
            if(ciTrace.length<400 && !['list','presence','trace'].includes(op))ciTrace.push({t:Math.round(performance.now()-ciStarted),who,op,registered:!!dev,request:!!deviceRequest,offer:!!deviceRequest?.offer,answer:!!deviceRequest?.answer});""")
-          instrument('window.latestPeer=this;', """window.latestPeer=this;window.ciPeerEvents=window.ciPeerEvents||[];window.ciCandidateCounts={host:0,srflx:0,prflx:0,relay:0,other:0,end:0};this.addEventListener('icecandidate',e=>{const kind=e.candidate?(e.candidate.type||'other'):'end';const counts=window.ciCandidateCounts;counts[Object.hasOwn(counts,kind)?kind:'other']++;});const record=event=>{if(window.ciPeerEvents.length<200)window.ciPeerEvents.push({t:Math.round(performance.now()),event,connection:this.connectionState,ice:this.iceConnectionState,gathering:this.iceGatheringState,signaling:this.signalingState});};record('constructed');for(const event of ['connectionstatechange','iceconnectionstatechange','icegatheringstatechange','signalingstatechange','negotiationneeded','track'])this.addEventListener(event,()=>record(event));""")
+          instrument('window.latestPeer=this;', """window.latestPeer=this;window.ciPeerEvents=window.ciPeerEvents||[];window.ciClosedPeers=window.ciClosedPeers||[];const originalClose=this.close.bind(this);this.close=()=>{if(window.ciClosedPeers.length<12){const summarize=d=>({type:d?.type||null,candidates:((d?.sdp||'').match(/^a=candidate:/gm)||[]).length});window.ciClosedPeers.push({connection:this.connectionState,ice:this.iceConnectionState,gathering:this.iceGatheringState,local:summarize(this.localDescription),remote:summarize(this.remoteDescription)});}return originalClose();};window.ciCandidateCounts={host:0,srflx:0,prflx:0,relay:0,other:0,end:0};this.addEventListener('icecandidate',e=>{const kind=e.candidate?(e.candidate.type||'other'):'end';const counts=window.ciCandidateCounts;counts[Object.hasOwn(counts,kind)?kind:'other']++;});const record=event=>{if(window.ciPeerEvents.length<200)window.ciPeerEvents.push({t:Math.round(performance.now()),event,connection:this.connectionState,ice:this.iceConnectionState,gathering:this.iceGatheringState,signaling:this.signalingState});};record('constructed');for(const event of ['connectionstatechange','iceconnectionstatechange','icegatheringstatechange','signalingstatechange','negotiationneeded','track'])this.addEventListener(event,()=>record(event));""")
           diagnostic = """await viewer.waitForFunction(()=>document.querySelector('#connection').textContent==='connected'&&document.querySelector('#video').videoWidth>0,{},{timeout:105000}).catch(async error=>{
             const snapshot=async page=>page.evaluate(async()=>{
               const peer=window.latestPeer, video=document.querySelector('#video');
               const stats=[];
               if(peer)try{for(const row of (await peer.getStats()).values()){if(['inbound-rtp','outbound-rtp','candidate-pair','transport'].includes(row.type)){const safe={type:row.type};for(const k of ['state','kind','mediaType','nominated','bytesSent','bytesReceived','framesDecoded','framesEncoded','packetsReceived','packetsSent','packetsLost','dtlsState'])if(row[k]!==undefined)safe[k]=row[k];stats.push(safe);}}}catch{}
-              const sdpSummary=desc=>{const s=desc?.sdp||'';return {type:desc?.type||null,candidates:(s.match(/^a=candidate:/gm)||[]).length,media:(s.match(/^m=/gm)||[]).length,end:(s.match(/^a=end-of-candidates/gm)||[]).length};};return {candidateCounts:window.ciCandidateCounts||{},local:sdpSummary(peer?.localDescription),remote:sdpSummary(peer?.remoteDescription),peerEvents:window.ciPeerEvents||[],status:document.querySelector('#status')?.textContent,connection:document.querySelector('#connection')?.textContent,peer:peer?{connection:peer.connectionState,ice:peer.iceConnectionState,gathering:peer.iceGatheringState,signaling:peer.signalingState}:null,video:{width:video.videoWidth,ready:video.readyState,paused:video.paused},stats};
+              const sdpSummary=desc=>{const s=desc?.sdp||'';return {type:desc?.type||null,candidates:(s.match(/^a=candidate:/gm)||[]).length,media:(s.match(/^m=/gm)||[]).length,end:(s.match(/^a=end-of-candidates/gm)||[]).length};};return {closedPeers:window.ciClosedPeers||[],candidateCounts:window.ciCandidateCounts||{},local:sdpSummary(peer?.localDescription),remote:sdpSummary(peer?.remoteDescription),peerEvents:window.ciPeerEvents||[],status:document.querySelector('#status')?.textContent,connection:document.querySelector('#connection')?.textContent,peer:peer?{connection:peer.connectionState,ice:peer.iceConnectionState,gathering:peer.iceGatheringState,signaling:peer.signalingState}:null,video:{width:video.videoWidth,ready:video.readyState,paused:video.paused},stats};
             });
             console.log('OWNED DEVICE TIMEOUT',JSON.stringify({created,errors,fixtureTrace:ciTrace,offer:!!deviceRequest?.offer,answer:!!deviceRequest?.answer,host:await snapshot(host),viewer:await snapshot(viewer)}));
             throw error;
@@ -293,3 +332,13 @@ jobs:
           subprocess.run([sys.executable,'docs/cicd/verify_extension.py','package/Confluence-Native-Access.mext',proof['package_sha']],check=True,timeout=30)
           print('PASS forensic readback of rejected package; NOT security qualification or publication approval')
           PY
+
+  ordering-timeout-regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Execute isolated production-equivalent publication and deadline guards
+        run: python3 -c 'import sys; sys.path.insert(0,"docs/cicd"); import regression; regression.ordering_and_timeouts()'
