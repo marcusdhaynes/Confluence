@@ -143,7 +143,7 @@ def ordering_and_timeouts():
     import threading
     import time
     text = (WORKFLOWS / 'pages.yml').read_text()
-    assert re.search(r'(?m)^concurrency:\s*\n  group: confluence-pages\n  cancel-in-progress: false, text)
+    assert re.search(r'(?m)^concurrency:\s*\n  group: confluence-pages\n  cancel-in-progress: false$', text)
     assert "if: steps.ready.outputs.publish == 'true'" in text
     section = text.split('      - name: Verify artifact discovery and publication ordering\n', 1)[1]
     body = textwrap.dedent(section.split('        run: |\n', 1)[1].split('\n      - name: Deploy', 1)[0])
@@ -212,7 +212,7 @@ esac
         blocks=re.split(r'(?m)^  ([\w-]+):\s*\n',jobs)
         assert len(blocks)>1,path
         for name, block in zip(blocks[1::2],blocks[2::2]):
-            m=re.search(r'(?m)^    timeout-minutes: (\d+)\s*,block)
+            m=re.search(r'(?m)^    timeout-minutes: (\d+)\s*$',block)
             assert m and 1<=int(m.group(1))<=60,(path.name,name)
             total+=1
     print('PASS explicit bounded job timeouts',total)
