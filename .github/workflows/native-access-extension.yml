@@ -14,33 +14,79 @@ concurrency:
   group: confluence-native-extension
   cancel-in-progress: false
 jobs:
+  publication-intent:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      publish: ${{ steps.intent.outputs.publish }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: intent
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, subprocess
+          event=os.environ['EVENT']
+          publish=False
+          if event=='workflow_dispatch':
+              publish=True
+          elif event=='push':
+              base=os.environ['BEFORE']
+              subprocess.run(['git','cat-file','-e',base+'^{commit}'],check=True)
+              files=subprocess.check_output(['git','diff','--no-renames','--name-only','-z',base,'HEAD']).decode().split('\0')
+              publish=any(p.startswith(('native-access-extension/','web/')) or p=='tests/native-one-click.mjs' for p in files)
+          with open(os.environ['GITHUB_OUTPUT'],'a') as out:
+              out.write('publish='+str(publish).lower()+'\n')
+          print('Extension publication intent:',publish)
+          PY
   native:
     runs-on: windows-latest
     timeout-minutes: 55
     outputs:
       package_sha: ${{ steps.integrity.outputs.sha }}
+      lock_sha: ${{ steps.lock.outputs.sha }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5, verified in successful run
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
         with:
           toolchain: '1.100.1'
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: native-access-extension/host/src-tauri -> target
+          cache-on-failure: false
+      - name: Resolve and identify actual extension build lock
+        id: lock
+        shell: pwsh
+        env:
+          CARGO_NET_RETRY: '3'
+          CARGO_HTTP_TIMEOUT: '30'
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo generate-lockfile --manifest-path native-access-extension/host/src-tauri/Cargo.toml
+          $sha=(Get-FileHash native-access-extension/host/src-tauri/Cargo.lock -Algorithm SHA256).Hash.ToLowerInvariant()
+          "sha=$sha" >> $env:GITHUB_OUTPUT
       - name: Compile and test standalone host
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          cargo test --release --manifest-path native-access-extension/host/src-tauri/Cargo.toml
-          cargo build --release --manifest-path native-access-extension/host/src-tauri/Cargo.toml
+          cargo test --locked --release --manifest-path native-access-extension/host/src-tauri/Cargo.toml
+          cargo build --locked --release --manifest-path native-access-extension/host/src-tauri/Cargo.toml
       - name: Twenty real encoder and first-frame checks
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          cargo test --release --manifest-path native-access-extension/host/src-tauri/Cargo.toml real_encoder_preflight_twenty_passes -- --ignored --nocapture
+          cargo test --locked --release --manifest-path native-access-extension/host/src-tauri/Cargo.toml real_encoder_preflight_twenty_passes -- --ignored --nocapture
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: '22'
@@ -83,14 +129,57 @@ jobs:
           name: Confluence-Native-Access
           path: Confluence-Native-Access.mext
           if-no-files-found: error
-  publish:
+      - name: Bind actual build dependency lock to package provenance
+        shell: pwsh
+        env:
+          EXPECTED_LOCK: ${{ steps.lock.outputs.sha }}
+          EXPECTED_PACKAGE: ${{ steps.integrity.outputs.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $actual=(Get-FileHash native-access-extension/host/src-tauri/Cargo.lock -Algorithm SHA256).Hash.ToLowerInvariant()
+          if (!$env:EXPECTED_LOCK -or $actual -ne $env:EXPECTED_LOCK) { throw 'Build dependency lock changed' }
+          New-Item -ItemType Directory -Path extension-security -Force | Out-Null
+          Copy-Item native-access-extension/host/src-tauri/Cargo.lock extension-security/Cargo.lock
+          @{source_sha=$env:GITHUB_SHA;run_id=$env:GITHUB_RUN_ID;lock_sha=$actual;package_sha=$env:EXPECTED_PACKAGE} | ConvertTo-Json -Compress | Set-Content -Encoding utf8 extension-security/proof.json
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: extension-security-inventory
+          path: extension-security/
+          if-no-files-found: error
+  security:
     needs: native
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: extension-security-inventory
+          path: extension-security
+      - name: Audit exact dependency lock bound to the qualified extension
+        env:
+          EXPECTED_LOCK: ${{ needs.native.outputs.lock_sha }}
+          EXPECTED_PACKAGE: ${{ needs.native.outputs.package_sha }}
+        run: |
+          python3 docs/cicd/dependency_gate.py --self-test
+          python3 docs/cicd/dependency_gate.py extension extension-security extension-security-report.json
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: extension-exact-security-report
+          path: extension-security-report.json
+          if-no-files-found: error
+  publish:
+    needs: [native, security, publication-intent]
+    if: github.ref == 'refs/heads/main' && needs.publication-intent.outputs.publish == 'true'
     runs-on: windows-latest
     timeout-minutes: 10
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: Confluence-Native-Access
       - name: Verify exact qualified package

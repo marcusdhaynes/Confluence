@@ -21,6 +21,8 @@ def commands(source):
     for line in source.splitlines():
         line = re.sub(r'^(?:- )?run: ', '', line.strip())
         if COMMAND.match(line):
+            if line.startswith(('cargo test --locked --release --manifest-path native-access-extension/host/src-tauri/Cargo.toml','cargo build --locked --release --manifest-path native-access-extension/host/src-tauri/Cargo.toml')):
+                line=line.replace(' --locked', '', 1)
             line = line.replace(' --fetch-retries=3 --fetch-retry-mintimeout=1000 --fetch-retry-maxtimeout=10000 --fetch-timeout=60000', '')
             line = re.sub(r' 2>&1 \| tee ios-(?:device|simulator)-build\.log$', '', line)
             line = line.replace(' --retries 3 --timeout 30', '')

@@ -2,7 +2,7 @@ name: Read-only infrastructure qualification
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/infrastructure-qualification.yml']
+    paths: ['.github/workflows/infrastructure-qualification.yml', 'docs/cicd/dependency_gate.py']
   workflow_dispatch:
 permissions:
   contents: read
@@ -125,7 +125,11 @@ jobs:
           path: qualification/
           if-no-files-found: error
   macos-webkit:
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -155,16 +159,59 @@ jobs:
           needle = "await viewer.waitForFunction(()=>document.querySelector('#connection').textContent==='connected'&&document.querySelector('#video').videoWidth>0,{},{timeout:105000});"
           if source.count(needle) != 1:
               raise SystemExit('Diagnostic anchor changed; review test instrumentation')
+          def instrument(old, new):
+              global source
+              if source.count(old)!=1:
+                  raise SystemExit('Diagnostic instrumentation anchor changed')
+              source=source.replace(old,new)
+          instrument('async function setup(who){', 'const ciStarted=performance.now(), ciTrace=[];\\nasync function setup(who){'.replace('\\n','\n'))
+          instrument("const op=body.p_action,dev=deviceRows.get(body.p_device);", """const op=body.p_action,dev=deviceRows.get(body.p_device);
+           if(ciTrace.length<400 && !['list','presence','trace'].includes(op))ciTrace.push({t:Math.round(performance.now()-ciStarted),who,op,registered:!!dev,request:!!deviceRequest,offer:!!deviceRequest?.offer,answer:!!deviceRequest?.answer});""")
+          instrument('window.latestPeer=this;', """window.latestPeer=this;window.ciPeerEvents=window.ciPeerEvents||[];const record=event=>{if(window.ciPeerEvents.length<200)window.ciPeerEvents.push({t:Math.round(performance.now()),event,connection:this.connectionState,ice:this.iceConnectionState,gathering:this.iceGatheringState,signaling:this.signalingState});};record('constructed');for(const event of ['connectionstatechange','iceconnectionstatechange','icegatheringstatechange','signalingstatechange','negotiationneeded','track'])this.addEventListener(event,()=>record(event));""")
           diagnostic = """await viewer.waitForFunction(()=>document.querySelector('#connection').textContent==='connected'&&document.querySelector('#video').videoWidth>0,{},{timeout:105000}).catch(async error=>{
             const snapshot=async page=>page.evaluate(async()=>{
               const peer=window.latestPeer, video=document.querySelector('#video');
               const stats=[];
               if(peer)try{for(const row of (await peer.getStats()).values()){if(['inbound-rtp','outbound-rtp','candidate-pair','transport'].includes(row.type)){const safe={type:row.type};for(const k of ['state','kind','mediaType','nominated','bytesSent','bytesReceived','framesDecoded','framesEncoded','packetsReceived','packetsSent','packetsLost','dtlsState'])if(row[k]!==undefined)safe[k]=row[k];stats.push(safe);}}}catch{}
-              return {status:document.querySelector('#status')?.textContent,connection:document.querySelector('#connection')?.textContent,peer:peer?{connection:peer.connectionState,ice:peer.iceConnectionState,gathering:peer.iceGatheringState,signaling:peer.signalingState}:null,video:{width:video.videoWidth,ready:video.readyState,paused:video.paused},stats};
+              return {peerEvents:window.ciPeerEvents||[],status:document.querySelector('#status')?.textContent,connection:document.querySelector('#connection')?.textContent,peer:peer?{connection:peer.connectionState,ice:peer.iceConnectionState,gathering:peer.iceGatheringState,signaling:peer.signalingState}:null,video:{width:video.videoWidth,ready:video.readyState,paused:video.paused},stats};
             });
-            console.log('OWNED DEVICE TIMEOUT',JSON.stringify({created,errors,offer:!!deviceRequest?.offer,answer:!!deviceRequest?.answer,host:await snapshot(host),viewer:await snapshot(viewer)}));
+            console.log('OWNED DEVICE TIMEOUT',JSON.stringify({created,errors,fixtureTrace:ciTrace,offer:!!deviceRequest?.offer,answer:!!deviceRequest?.answer,host:await snapshot(host),viewer:await snapshot(viewer)}));
             throw error;
           });"""
           Path('tests/.ci-browser-access.mjs').write_text(source.replace(needle,diagnostic))
           PY
           CONFLUENCE_OWNED_DEVICES=1 CONFLUENCE_GUEST_BROWSER=webkit node tests/.ci-browser-access.mjs
+
+  public-ecosystem-audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '22'
+      - name: Resolve existing public Python and browser-test dependency inputs without installation
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p ecosystem
+          python -m pip install --dry-run --ignore-installed --only-binary=:all: --retries 3 --timeout 30 --report ecosystem/pip.json -r distbuild/requirements.txt
+          (cd ecosystem && npm install --package-lock-only --ignore-scripts --no-audit --no-fund --fetch-retries=3 --fetch-timeout=60000 playwright@1.56.1)
+      - name: Check resolved public packages and Android direct dependencies
+        run: |
+          python3 docs/cicd/dependency_gate.py --self-test
+          python3 docs/cicd/dependency_gate.py ecosystems ecosystem ecosystem-report.json
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: public-ecosystem-security-report
+          path: |
+            ecosystem/pip.json
+            ecosystem/package-lock.json
+            ecosystem-report.json
+          if-no-files-found: error
