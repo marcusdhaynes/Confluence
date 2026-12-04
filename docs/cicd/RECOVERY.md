@@ -40,3 +40,11 @@ Previously qualified public website revision: 0e69a99a5af19052e69ac08faf528f1fb6
 ## Scope
 
 These procedures preserve existing security and release distribution. Full cross-platform rollback exercise, signing and updater qualification remain outstanding.
+
+## Isolated website restore exercise (Round 12)
+
+Use the preserved Pages artifact 15805112028 from run 47257986607, including artifact.tar and pages-proof.json. The read-only followup-evidence workflow verifies original SHA-256 and all 45 files, rejects unsafe tar members, and restores only into an empty temporary directory. It serves restored files on loopback and runs the original mock-backed account and owned-device browser acceptance tests. No production rollback, remote data changes, or deployment authorization is implied. The verified archive expires March 4, 2027 UTC; retain a qualified copy before expiration. Do not deploy a historical archive over a newer intended revision without explicit authorization and full release qualification.
+
+## Extension candidate advisory triage (Round 12)
+
+Run 47260519255 artifact 15806765828 reports bincode, chrono and pin-utils unmaintained; crypto-bigint timing variability fixed in 0.7.6 and curve25519-dalek AVX-512 arithmetic defect fixed in 5.1.0. None provides an advisory-listed compatible fixed version for the existing candidate series. No cargo update trials were performed because no eligible candidate existed. Maintain the unresolved gate. The Windows target graph experiment is diagnostic only; even inactive features would not justify suppressing the advisory without complete evidence and documented review. Changes to WebRTC/Tauri or cryptographic dependencies require explicit compatibility and application-security qualification before adoption.

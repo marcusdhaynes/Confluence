@@ -287,3 +287,69 @@ jobs:
           name: isolated-remediation-report
           path: remediation/
           if-no-files-found: error
+
+  isolated-pages-restore:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47257986607
+          name: verified-pages-rollback
+          path: retained-pages
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '22'
+      - run: npm install --no-save --package-lock=false --fetch-retries=3 --fetch-retry-mintimeout=1000 --fetch-retry-maxtimeout=10000 playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - name: Restore verified archive and exercise existing mock-backed acceptance
+        run: |
+          set -euo pipefail
+          python3 docs/cicd/restore_pages.py --self-test
+          RESTORE=$(mktemp -d)
+          trap 'rm -rf "$RESTORE"' EXIT
+          python3 docs/cicd/restore_pages.py retained-pages/artifact.tar "$RESTORE/site"
+          python3 -m http.server 8000 --bind 127.0.0.1 --directory "$RESTORE/site" &
+          SERVER=$!
+          trap 'kill "$SERVER" 2>/dev/null || true; rm -rf "$RESTORE"' EXIT
+          for i in {1..30}; do
+            if curl -fsS http://127.0.0.1:8000/ > /dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8000/ > /dev/null
+          node tests/browser-account.mjs
+          CONFLUENCE_OWNED_DEVICES=1 node tests/browser-access.mjs
+          echo 'PASS isolated restored site acceptance; no production deployment'
+          git diff --exit-code
+  windows-target-advisories:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: '1.100.1'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47251327515
+          name: rust-candidate-security-audit
+          path: prior-audit
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47249038456
+          name: rust-lock-candidates-c050c6946ce17f22d70d528ca4ec269f452701e0
+          path: candidate
+      - run: python3 docs/cicd/windows_target_advisories.py && git diff --exit-code
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: windows-target-advisories
+          path: windows-target-advisories.json
+          if-no-files-found: error
