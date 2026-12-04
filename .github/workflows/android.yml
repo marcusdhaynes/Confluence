@@ -15,7 +15,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 55
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -23,9 +25,16 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
         with:
+          toolchain: '1.100.1'
           targets: aarch64-linux-android,x86_64-linux-android
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: |
+            mobile/native -> target
+            native -> target
+          cache-on-failure: false
       - uses: android-actions/setup-android@v3
         with:
           packages: 'platform-tools'
@@ -70,6 +79,30 @@ jobs:
             adb shell am instrument -w -e class com.somniel.confluence.TelevisionTest com.somniel.confluence.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/confluence-tv-test.txt
             grep -F 'OK (2 tests)' /tmp/confluence-tv-test.txt
             python3 android/test_session.py
+      - name: Record qualified package provenance
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib
+          files = sorted(pathlib.Path('android/app/build/outputs/apk/debug').glob('*.apk'))
+          expected = {'app-debug.apk'}
+          if {p.name for p in files} != expected or any(p.stat().st_size == 0 for p in files):
+              raise SystemExit('Unexpected or incomplete qualified package inventory')
+          evidence = {'source_sha': os.environ['GITHUB_SHA'], 'run_id': os.environ['GITHUB_RUN_ID'], 'packages': []}
+          for p in files:
+              with p.open('rb') as stream:
+                  h = hashlib.sha256()
+                  for chunk in iter(lambda: stream.read(1024*1024), b''):
+                      h.update(chunk)
+                  digest = h.hexdigest()
+              evidence['packages'].append({'name':p.name,'bytes':p.stat().st_size,'sha256':digest})
+          pathlib.Path('package-provenance.json').write_text(json.dumps(evidence,indent=2))
+          print(json.dumps(evidence,indent=2))
+          PY
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: Confluence-Android-provenance
+          path: package-provenance.json
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: Confluence-Android-preview

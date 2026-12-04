@@ -15,10 +15,18 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: '1.100.1'
           targets: aarch64-apple-ios,aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: |
+            ios/native -> target
+          cache-on-failure: false
       - run: cargo test --manifest-path ios/native/Cargo.toml --lib
       - run: |
           cargo build --manifest-path ios/native/Cargo.toml --release --target aarch64-apple-ios
@@ -46,6 +54,30 @@ jobs:
           mkdir -p ios/out
           ditto -c -k --keepParent ios/build-device/Build/Products/Release-iphoneos/Confluence.app ios/out/Confluence-iOS-unsigned.zip
           ditto -c -k --keepParent ios/build-sim/Build/Products/Debug-iphonesimulator/Confluence.app ios/out/Confluence-iOS-simulator.zip
+      - name: Record qualified package provenance
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib
+          files = sorted(pathlib.Path('ios/out').glob('*.zip'))
+          expected = {'Confluence-iOS-unsigned.zip', 'Confluence-iOS-simulator.zip'}
+          if {p.name for p in files} != expected or any(p.stat().st_size == 0 for p in files):
+              raise SystemExit('Unexpected or incomplete qualified package inventory')
+          evidence = {'source_sha': os.environ['GITHUB_SHA'], 'run_id': os.environ['GITHUB_RUN_ID'], 'packages': []}
+          for p in files:
+              with p.open('rb') as stream:
+                  h = hashlib.sha256()
+                  for chunk in iter(lambda: stream.read(1024*1024), b''):
+                      h.update(chunk)
+                  digest = h.hexdigest()
+              evidence['packages'].append({'name':p.name,'bytes':p.stat().st_size,'sha256':digest})
+          pathlib.Path('package-provenance.json').write_text(json.dumps(evidence,indent=2))
+          print(json.dumps(evidence,indent=2))
+          PY
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: Confluence-iOS-provenance
+          path: package-provenance.json
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: Confluence-iOS-preview

@@ -82,12 +82,13 @@ jobs:
             const response=await page.goto(root,{waitUntil:'domcontentloaded',timeout:30000});
             assert.ok(response?.ok(),'Live root failed');
             await page.waitForFunction(()=>!!window.ConfluenceSomnielPanel && document.querySelector('#somnielLoginMount')?.dataset.somnielVersion,{},{timeout:30000});
-            for(const route of ['workspace','account']){
+            for(const [route,target] of Object.entries({workspace:'workspace',people:'people',devices:'devices',permissions:'workspace',sessions:'workspace',settings:'settings',account:'account'})){
               await page.evaluate(r=>location.hash=r,route);
-              await page.waitForFunction(r=>location.hash==='#'+r && !!document.getElementById(r),route,{timeout:5000});
+              await page.waitForFunction(({route,target})=>location.hash==='#'+route && document.getElementById(target)?.hidden===false && document.querySelector('nav a[aria-current="page"]')?.hash==='#'+route,{route,target},{timeout:5000});
+              console.log('PASS: live route',route);
             }
             assert.deepEqual(errors,[],'Unexpected runtime exceptions');
-            console.log('PASS: live root, Somniel bootstrap, workspace/account hash routes; no sign-in or data mutations');
+            console.log('PASS: live root, Somniel bootstrap, all seven hash routes; no sign-in or data mutations');
           } finally {await browser.close();}
           JS
   rust-resolution:
@@ -147,4 +148,23 @@ jobs:
             sleep 1
           done
           curl -fsS http://127.0.0.1:8000/ > /dev/null
-          CONFLUENCE_OWNED_DEVICES=1 CONFLUENCE_GUEST_BROWSER=webkit node tests/browser-access.mjs
+          # Instrument a temporary copy only. Preserve the original assertion and timeout.
+          python3 - <<'PY'
+          from pathlib import Path
+          source = Path('tests/browser-access.mjs').read_text()
+          needle = "await viewer.waitForFunction(()=>document.querySelector('#connection').textContent==='connected'&&document.querySelector('#video').videoWidth>0,{},{timeout:105000});"
+          if source.count(needle) != 1:
+              raise SystemExit('Diagnostic anchor changed; review test instrumentation')
+          diagnostic = """await viewer.waitForFunction(()=>document.querySelector('#connection').textContent==='connected'&&document.querySelector('#video').videoWidth>0,{},{timeout:105000}).catch(async error=>{
+            const snapshot=async page=>page.evaluate(async()=>{
+              const peer=window.latestPeer, video=document.querySelector('#video');
+              const stats=[];
+              if(peer)try{for(const row of (await peer.getStats()).values()){if(['inbound-rtp','outbound-rtp','candidate-pair','transport'].includes(row.type)){const safe={type:row.type};for(const k of ['state','kind','mediaType','nominated','bytesSent','bytesReceived','framesDecoded','framesEncoded','packetsReceived','packetsSent','packetsLost','dtlsState'])if(row[k]!==undefined)safe[k]=row[k];stats.push(safe);}}}catch{}
+              return {status:document.querySelector('#status')?.textContent,connection:document.querySelector('#connection')?.textContent,peer:peer?{connection:peer.connectionState,ice:peer.iceConnectionState,gathering:peer.iceGatheringState,signaling:peer.signalingState}:null,video:{width:video.videoWidth,ready:video.readyState,paused:video.paused},stats};
+            });
+            console.log('OWNED DEVICE TIMEOUT',JSON.stringify({created,errors,offer:!!deviceRequest?.offer,answer:!!deviceRequest?.answer,host:await snapshot(host),viewer:await snapshot(viewer)}));
+            throw error;
+          });"""
+          Path('tests/.ci-browser-access.mjs').write_text(source.replace(needle,diagnostic))
+          PY
+          CONFLUENCE_OWNED_DEVICES=1 CONFLUENCE_GUEST_BROWSER=webkit node tests/.ci-browser-access.mjs
