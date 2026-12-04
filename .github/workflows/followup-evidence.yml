@@ -482,7 +482,15 @@ jobs:
           }
           Assert-InstallerVersion '0.1.0-alpha'
           Assert-InstallerVersion ('0.1.0-alpha' + (' ' * 39))
-          foreach ($bad in @('0.1.0','0.1.0-ALPHA',' 0.1.0-alpha','0.1.0-alpha' + [char]9,'0.1.0-beta')) {
+          $invalidVersions = @(
+            '0.1.0'
+            '0.1.0-ALPHA'
+            ' 0.1.0-alpha'
+            ('0.1.0-alpha' + [char]9)
+            '0.1.0-beta'
+          )
+          if ($invalidVersions.Count -ne 5) { throw 'Incorrect fixture count' }
+          foreach ($bad in $invalidVersions) {
             $rejected = $false
             try { Assert-InstallerVersion $bad } catch { $rejected = $true }
             if (-not $rejected) { throw 'Incorrect version accepted' }
