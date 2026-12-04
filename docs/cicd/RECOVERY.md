@@ -1,0 +1,42 @@
+# Non-destructive CI/CD recovery — Confluence
+
+## Failed native extension publication (round 2)
+
+- Source run: 47242935009, source commit 0e69a99a5af19052e69ac08faf528f1fb60be1ac.
+- Native build completed successfully, including all existing acceptance checks. Publisher downloaded the exact artifact and verified the package SHA-256, then received HTTP 403 Resource not accessible by integration.
+- Publisher token reported Contents: write; do not grant broad access, introduce a PAT, bypass protection, or repeatedly retry a deterministic permission failure.
+- Existing last published release at inspection: native-access-v2.0.4-build.22, source ee6703a75245375f516bb5fc804228b55976c29e. Preserve it. Build.23 was not published.
+- Retained artifact 15792213865; metadata expiration 2027-03-04T01:22:32Z. Artifact ZIP and inner .mext are different digest domains.
+
+### Recovery sequence
+
+1. Inspect repository/organization Actions permissions, tag rules and integration access using authorized admin UI; identify the restriction that produced the 403. Do not weaken required protections or give build jobs write permissions.
+2. Confirm artifact 15792213865 is still available and matches the original run/source commit. Download into an empty temporary directory using the Actions run's artifact link, not a similarly named artifact from another run.
+3. Verify the inner package against the trusted build output:
+
+   ```sh
+   python3 docs/cicd/verify_extension.py --self-test
+   python3 docs/cicd/verify_extension.py Confluence-Native-Access.mext 2fbe69948983e02b92d5a5cc4da7893e2db0c8c3049ac7d55cc9a51a4bd79254
+   ```
+
+   The verifier checks the expected package digest, exact inventory, CRC, native path, Windows header and companion SHA-256. It does not execute or install the binary, establish signer authenticity, or certify real-world behavior.
+4. Once the restriction is corrected and the source still is the intended revision, rerun only the failed publication job from the original workflow, not the build:
+
+   ```sh
+   gh run rerun 47242935009 --failed --repo marcusdhaynes/Confluence
+   ```
+
+   If the artifact expired, rebuild only from the intended qualified revision through the original full verification pipeline. If build.23 already exists, inspect metadata and byte hashes; never overwrite an existing release or designated checkpoint.
+5. Verify the new public release tag, resolved commit, asset size/digest and actual downloaded bytes. Confirm the application updater recognizes the existing release format. Do not award F02/P04/E01 until their full acceptance criteria are met.
+
+## macOS WebKit
+
+The initial and retried macOS WebKit jobs cancelled; Linux WebKit is supplemental only. Preserve both jobs in the matrix. Investigate runner availability, cancellation reason and job logs before another targeted retry. No missing logs or skipped test can be treated as a pass.
+
+## Website recovery
+
+Previously qualified public website revision: 0e69a99a5af19052e69ac08faf528f1fb60be1ac; Pages run 47242934927 verified public index and app bytes. Preserve existing Pages URL and source tree. Inspect artifact readiness and source-tree checks, then requalify the intended revision. Do not publish superseded content, clear user data, alter rollback checkpoints or bypass tests. A completed deploy status without matching public bytes is insufficient.
+
+## Scope
+
+These procedures preserve existing security and release distribution. Full cross-platform rollback exercise, signing and updater qualification remain outstanding.

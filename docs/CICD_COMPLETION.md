@@ -1,19 +1,19 @@
 # CI/CD Completion Register — Confluence
 
-Round 1 of persistent tracking. Original infrastructure-only baseline: `ee6703a75245375f516bb5fc804228b55976c29e`. Previous infrastructure implementation: `0e69a99a5af19052e69ac08faf528f1fb60be1ac`. This register does not authorize application changes.
+Round 2 of persistent tracking. Original infrastructure-only baseline: `ee6703a75245375f516bb5fc804228b55976c29e`. Previous infrastructure implementation: `0e69a99a5af19052e69ac08faf528f1fb60be1ac`. This register does not authorize application changes.
 
 ## Scoring and maintenance
 
-Each task has equal weight within its category; category credit = verified tasks / all applicable tasks × category weight. Pending means implemented and awaiting evidence or an active check; unverified means incomplete or not yet demonstrated; blocked means a specific external restriction prevents verification of that task, not the whole assignment. No tasks classified non-applicable. Keep all unfinished tasks and acceptance criteria; expand/split only with explicit history and comparable scoring. A single run does not establish repeatability. Prior percentage is retrospectively reconstructed from evidence actually verified in the previous report (P rows); V rows newly verified in this round, including evidence gathered from the prior commit. Register commit means the commit containing this file (resolve with git log -- docs/CICD_COMPLETION.md); no self-referential SHA.
+Each task has equal weight within its category; category credit = verified tasks / all applicable tasks × category weight. Pending means implemented and awaiting evidence or an active check; unverified means incomplete or not yet demonstrated; blocked means a specific external restriction prevents verification of that task, not the whole assignment. No tasks classified non-applicable. Keep all unfinished tasks and acceptance criteria; expand/split only with explicit history and comparable scoring. A single run does not establish repeatability. Round 1 baseline was retrospectively reconstructed from prior evidence. Round 2 uses the previous persisted score without changing any task acceptance criteria or denominator. Register commit means the commit containing this file (resolve with git log -- docs/CICD_COMPLETION.md); no self-referential SHA.
 
-Previous verified: **1.83%**. Current verified: **24.37%**. Change: **+22.54 percentage points**. Counts: {"Verified":18,"Unverified":35,"Pending":12,"Blocked":9}. No final completion declaration.
+Previous verified: **24.37%**. Current verified: **27.76%**. Change: **+3.39 percentage points**. Counts: {"Verified":20,"Unverified":35,"Pending":7,"Blocked":12}. No final completion declaration.
 
 | Category | Weight | Verified / total | Category completion |
 |---|---:|---:|---:|
 | Comprehensive Infrastructure Audit | 5% | 2/6 | 33.33% |
 | Root-Cause Failure Resolution | 15% | 1/6 | 16.67% |
-| Build Speed Optimization | 15% | 2/7 | 28.57% |
-| Independent Platform Qualification | 10% | 1/8 | 12.50% |
+| Build Speed Optimization | 15% | 3/7 | 42.86% |
+| Independent Platform Qualification | 10% | 2/8 | 25.00% |
 | Test Reliability and Coverage | 10% | 3/6 | 50.00% |
 | Infrastructure Resilience and Recovery | 10% | 1/6 | 16.67% |
 | Dependency and Toolchain Stability | 5% | 0/5 | 0.00% |
@@ -42,8 +42,8 @@ Previous verified: **1.83%**. Current verified: **24.37%**. Change: **+22.54 per
 | ID | Requirement | Priority | Acceptance criterion | Status | Implementation / verification evidence and remaining blocker | Commit | Workflow run |
 |---|---|---|---|---|---|---|---|
 | R01 | Resolve Pages artifact discovery failure | Critical | Artifact exists and repaired pipeline discovers it and deploys with public checksum verification | Verified | 47242934927 logs show artifact 15791962056 discovered and public index/app checksums OK | 0e69a99a | 47242934927 |
-| R02 | Resolve macOS WebKit cancellation | Critical | Native macOS WebKit job completes with test logs; cause classified | Blocked | Repeated cancellations; cancelled logs unavailable; Linux WebKit not a substitute | 0e69a99a | 47242935008 |
-| R03 | Resolve native macOS queue/cancellation | High | Repeat native macOS jobs complete without excessive scheduling delays; classify cancellations | Blocked | Prior job queued 21m45s, latest native run queued; cancelled log blob absent | 0e69a99a | 47157240383; 47242934899 |
+| R02 | Resolve macOS WebKit cancellation | Critical | Native macOS WebKit job completes with test logs; cause classified | Blocked | Requested job-specific retry of cancelled macOS WebKit (144737921638); latest attempt macOS job 144747701162 cancelled again, Linux WebKit/Chromium/Firefox passed. Cause unavailable; no further blind reruns | 0e69a99a | 47242935008 |
+| R03 | Resolve native macOS queue/cancellation | High | Repeat native macOS jobs complete without excessive scheduling delays; classify cancellations | Blocked | Two native macOS diagnostics passed; scheduling delays fell from 658 to 305s but historic cancellation cause and reasonable queue guarantee unresolved | 0e69a99a; 122e5f2 | 47242934899; 47244414639 |
 | R04 | Audit and resolve platform package/signing/emulator failures | High | Android/iOS/desktop/handheld/Pi failures classified and safely resolved | Unverified | No new platform qualification yet | — | — |
 | R05 | Separate actual application defects from infrastructure defects | Critical | Every encountered genuine app defect documented without source edits; tests retained | Unverified | Full test/failure classification unfinished | — | — |
 | R06 | Prevent recurrence of each resolved root cause | High | Regression/failure-injection or repeated qualification proves repairs | Unverified | Pages one pass; repeat and failure-injection outstanding | 0e69a99a | 47242934927 |
@@ -53,9 +53,9 @@ Previous verified: **1.83%**. Current verified: **24.37%**. Change: **+22.54 per
 | ID | Requirement | Priority | Acceptance criterion | Status | Implementation / verification evidence and remaining blocker | Commit | Workflow run |
 |---|---|---|---|---|---|---|---|
 | S01 | Capture representative historical baseline | High | Record run elapsed, job execution and queue/dependency delays from actual metadata | Verified | Baseline table and per-job examples below | register commit | 47157240468; 47157240383; 47157240497 |
-| S02 | Collect reproducible timing evidence | High | Offline metrics tool handles parallel jobs, missing timestamps and pagination; self-test passes | Verified | docs/cicd/measure.py self-test passed locally; source SHA-256 recorded below | register commit | — |
+| S02 | Collect reproducible timing evidence | High | Offline metrics tool handles parallel jobs, missing timestamps and pagination; self-test passes | Verified | Re-executed local self-test this round; local Git blob c70784114ad76e50daa14d802e4775f770323084 matches repository blob exactly | 122e5f2 | — |
 | S03 | Verify dependency-aware scheduling and docs-only exclusion | High | Browser-only and register-only diffs skip irrelevant native work; shared/unknown changes retain tests | Pending | Previous selective rules implemented; this round adds register-only exclusions; needs controlled run | 0e69a99a + register commit | 47242935122 |
-| S04 | Verify compiler/dependency caching and incremental builds | High | Comparable cold and warm logs prove cache restoration and reduced compilation; no invalid cache reuse | Pending | Rust cache added; no equivalent cold/warm pair yet | 0e69a99a | 47242934899 |
+| S04 | Verify compiler/dependency caching and incremental builds | High | Comparable cold and warm logs prove cache restoration and reduced compilation; no invalid cache reuse | Verified | Cold no-cache vs warm restored cache on Linux/Windows/macOS; identical native source and compiler, all tests pass; native release compile times 32.60→3.34s, 44.34→6.33s, 53.91→8.17s respectively; logs below | 0e69a99a; 122e5f2 | 47242934899; 47244414639 |
 | S05 | Build once and reuse artifacts across consumers | High | Verified outputs reused across independent jobs without redundant compilation; integrity preserved | Pending | Extension build/publish split; broader native/desktop reuse pending | 0e69a99a | 47242935009 |
 | S06 | Optimize matrices, parallel tests, checkout and artifact transfer | Medium | Compare runner consumption and equivalent test coverage; remove proven duplicate work only | Unverified | Full matrix and browser dependency setup optimization unfinished | — | — |
 | S07 | Measure equivalent performance and publication speed | Critical | Queue, cold/warm compilation, test, packaging, deployment, commit-to-publication and total runner time separately measured | Unverified | Metadata baseline available; cache state and detailed step timestamps incomplete | register commit | — |
@@ -65,9 +65,9 @@ Previous verified: **1.83%**. Current verified: **24.37%**. Change: **+22.54 per
 | ID | Requirement | Priority | Acceptance criterion | Status | Implementation / verification evidence and remaining blocker | Commit | Workflow run |
 |---|---|---|---|---|---|---|---|
 | P01 | Qualify browser unit/account and Chromium/Firefox journeys | High | Existing browser tests, account journey and repeated Chromium/Firefox pass on unchanged web source | Verified | CI browser, account journey, browser-access and five samples each passed | 0e69a99a | 47242935122; 47242934853; 47242935008 |
-| P02 | Qualify macOS Safari/WebKit compatibility | High | macOS WebKit job passes; Linux WebKit supplemental | Blocked | macOS cancelled; Linux WebKit passed | 0e69a99a | 47242935008 |
-| P03 | Qualify native Windows/Linux/macOS engine and probe | High | All three current engine and native probe jobs pass | Pending | Engine CI passed; native diagnostics still queued | 0e69a99a | 47242935122; 47242934899 |
-| P04 | Qualify standalone native extension build and release | Critical | All existing acceptance tests and verified package publication pass | Pending | New release workflow active | 0e69a99a | 47242935009 |
+| P02 | Qualify macOS Safari/WebKit compatibility | High | macOS WebKit job passes; Linux WebKit supplemental | Blocked | Latest retry still cancelled on macOS; Linux WebKit passed on both attempts. macOS-specific compatibility not qualified | 0e69a99a | 47242935008 |
+| P03 | Qualify native Windows/Linux/macOS engine and probe | High | All three current engine and native probe jobs pass | Verified | All three engine jobs and all three native probe jobs passed on both infrastructure revisions; two complete qualification rounds | 0e69a99a; 122e5f2 | 47242935122; 47242934899; 47244414622; 47244414639 |
+| P04 | Qualify standalone native extension build and release | Critical | All existing acceptance tests and verified package publication pass | Blocked | Native build and existing 20 encoder, 40 video, 20 lifecycle checks passed; publish job failed HTTP 403 despite contents: write. Artifact and package checksum retained; repository publication permission must be resolved | 0e69a99a | 47242935009 |
 | P05 | Qualify Android phone and TV | High | Both emulator integration tests and verified APK artifact pass | Unverified | Android workflow inspected only | — | — |
 | P06 | Qualify iOS device/simulator and ReplayKit | High | Unsigned preview device/sim builds, tests, extension verification pass; signing scope documented | Unverified | iOS workflow inspected only | — | — |
 | P07 | Qualify desktop Windows/Linux/macOS x64/arm64, handheld and Pi | High | All applicable existing package and extracted runtime tests pass, artifacts verified | Unverified | No new packaging qualification | — | — |
@@ -112,15 +112,15 @@ Previous verified: **1.83%**. Current verified: **24.37%**. Change: **+22.54 per
 | Q01 | Serialize Pages production publication | Critical | Concurrent/superseded runs cannot interrupt active publication or publish stale content | Pending | Serialization and current tree check deployed; concurrency race test outstanding | 0e69a99a | 47242934927 |
 | Q02 | Cancel superseded browser development work safely | High | Burst test shows superseded checks cancel only where safe; manual checks isolated | Pending | Concurrency configured; burst verification pending | 0e69a99a | 47242935008 |
 | Q03 | Serialize extension and desktop releases without overwrite | Critical | Concurrent release test proves no incorrect tag/metadata/assets overwrite | Pending | Extension serialization configured; desktop publication audit pending | 0e69a99a | 47242935009 |
-| Q04 | Reduce macOS runner contention and repeated queue cycles | High | Equivalent queue and runner-use comparison across repeated runs | Blocked | macOS WebKit cancellations and native queue persist | — | 47242934899; 47242935008 |
-| Q05 | Consolidate changes and avoid register-only CI churn | Medium | Register changes are excluded from unrelated broad native/CI triggers; changed code still triggers checks | Pending | This round adds narrow exclusions; next docs-only push must verify | register commit | — |
+| Q04 | Reduce macOS runner contention and repeated queue cycles | High | Equivalent queue and runner-use comparison across repeated runs | Blocked | Native runner timing improved over two completed runs; macOS WebKit cancelled again; no equivalent repeated queue comparison yet | 0e69a99a; 122e5f2 | 47242934899; 47244414639; 47242935008 |
+| Q05 | Consolidate changes and avoid register-only CI churn | Medium | Register changes are excluded from unrelated broad native/CI triggers; changed code still triggers checks | Pending | Round 1 changed trigger configuration and ran qualification; round 2 deliberately docs-only under exclusions. Confirm absence of irrelevant runs after push; changed-code trigger evidence still needed | 122e5f2; round 2 register commit | 47244414622; 47244414639 |
 
 ### Artifact and Release Management (5%)
 
 | ID | Requirement | Priority | Acceptance criterion | Status | Implementation / verification evidence and remaining blocker | Commit | Workflow run |
 |---|---|---|---|---|---|---|---|
 | F01 | Verify website artifact identity and availability | Critical | Artifact metadata source SHA, nonzero size and digest plus successful discovery verified | Verified | Artifact 15791962056, size 92049, digest cbd633bd58bb62f57d762348537159ea606d95ef0dfb32c0f8afda55eff5ca03 | 0e69a99a | 47242934927 |
-| F02 | Verify native extension exact qualified package | Critical | Build artifact checksum equals publication bytes and release metadata/asset available | Pending | Separated publish job and SHA comparison; run active | 0e69a99a | 47242935009 |
+| F02 | Verify native extension exact qualified package | Critical | Build artifact checksum equals publication bytes and release metadata/asset available | Blocked | Artifact 15792213865 downloaded by publisher and package SHA-256 check passed; release creation HTTP 403; actual public release not created. Offline verifier added and tested on fixtures; real package not independently downloaded locally | 0e69a99a; round 2 register commit | 47242935009 |
 | F03 | Verify all platform package inventories and source revision | High | Every applicable archive/installer/APK/preview has correct format, version, checksum and exact SHA | Unverified | Existing checks inspected; new qualification pending | — | — |
 | F04 | Verify artifact retention, naming, propagation and reproducibility | High | No missing/conflicting artifacts, retention adequate, reproducibility measured where practical | Unverified | Pages case verified only; aggregate audit outstanding | — | — |
 | F05 | Verify downloadable releases and updater compatibility | Critical | Download actual qualified artifacts and verify update mechanism without altering formats | Unverified | Prior release metadata exists; actual download/updater verification pending | — | — |
@@ -139,7 +139,7 @@ Previous verified: **1.83%**. Current verified: **24.37%**. Change: **+22.54 per
 
 | ID | Requirement | Priority | Acceptance criterion | Status | Implementation / verification evidence and remaining blocker | Commit | Workflow run |
 |---|---|---|---|---|---|---|---|
-| E01 | Restrict extension write permissions to publication | Critical | Build runs read-only and publication alone has write; successful verified release | Pending | YAML split committed, publish run pending | 0e69a99a | 47242935009 |
+| E01 | Restrict extension write permissions to publication | Critical | Build runs read-only and publication alone has write; successful verified release | Blocked | Native build read-only, publication job contents: write confirmed in logs, package verified before release call; release denied HTTP 403, so successful release criterion remains unmet | 0e69a99a | 47242935009 |
 | E02 | Restrict Pages permissions by job | High | Read-only prepare and scoped deployment permissions successfully execute | Verified | Prepare and deploy both passed with scoped YAML permissions | 0e69a99a | 47242934927 |
 | E03 | Audit branch protections, credentials, secret exposure and signing | Critical | All relevant settings verified and least privilege retained; no secrets exposed | Blocked | Admin endpoints unavailable; signing/release security audit incomplete | — | — |
 | E04 | Verify security scanning and dependency vulnerabilities | Critical | No scans bypassed; actionable vulnerability report and safe remediations | Unverified | Full scan outstanding | — | — |
@@ -150,7 +150,7 @@ Previous verified: **1.83%**. Current verified: **24.37%**. Change: **+22.54 per
 | ID | Requirement | Priority | Acceptance criterion | Status | Implementation / verification evidence and remaining blocker | Commit | Workflow run |
 |---|---|---|---|---|---|---|---|
 | X01 | Verify previous round application source/assets untouched | Critical | GitHub diff only infrastructure workflow files; no application or DB files | Verified | GitHub compare nine workflow files only | 0e69a99a | — |
-| X02 | Verify this round infrastructure-only diff | Critical | Diff allowlist only workflow YAML, register and offline measurement utility | Verified | Proposed tree limited to six paths; post-commit compare required before reporting | register commit | — |
+| X02 | Verify this round infrastructure-only diff | Critical | Diff allowlist only workflow YAML, register and offline measurement utility | Verified | Round 1 GitHub diff verified exactly six allowed paths; round 2 tree contains only three docs/CI tooling files; check committed diff before reporting | 122e5f2; round 2 register commit | — |
 | X03 | Verify user experience, functionality and compatibility unchanged | Critical | Relevant platform and live tests prove intended behavior/appearance/security unchanged | Unverified | Source untouched; full platform/live qualification pending | — | — |
 | X04 | Verify rollback checkpoint and production data untouched | Critical | Git tree shows designated checkpoint and source/data paths unchanged; no production data mutations performed | Verified | Infrastructure-only diffs; no database tools/actions used | 0e69a99a + register commit | — |
 | X05 | Final complete diff preservation audit | Critical | Compare full assignment starting SHA through final SHA; no application modifications | Unverified | Final gate not reached | — | — |
@@ -187,3 +187,21 @@ Previous engine CI: 632s elapsed; macOS job started 616s after run creation and 
 ## Current round changes and next gate
 
 Add this register, offline timing utility and exact register/utility exclusions to broad CI/native/media/remote-session push/PR triggers. No app source, behavior, data, secrets, release format, URLs or rollback checkpoint modified. Existing active release and native verification not superseded by browser source changes; broad workflow config changes may enqueue one qualification run. Next: verify selective execution, finish native extension publication SHA/download verification, investigate macOS WebKit cancellation with runner logs, then qualify remaining platform pipelines without triggering unapproved publication. Retain all existing checks. Pages success verified from deploy runner log (not an independent manual browser session).
+
+## Round 2 — evidence and changes
+
+Verified native diagnostics on 0e69a99a and 122e5f2 with source unchanged. Both CI runs passed. Native release run 47242935009 build job 144737920006 passed; publish job 144744350283 downloaded and hash-checked its exact package then failed HTTP 403 Resource not accessible by integration. Token log explicitly shows Contents: write, so do not assume adding YAML permissions solves the repository policy. Last public extension release remains build.22; no release overwritten. Artifact 15792213865 remains available in metadata (expires 2027-03-04T01:22:32Z); ZIP digest 04d12ab5f6cfbf7f983e498ae4fe8ba846748edd6bf3eba6c0ae1687f3813f37; verified inner .mext digest 2fbe69948983e02b92d5a5cc4da7893e2db0c8c3049ac7d55cc9a51a4bd79254. GitHub runner checked both artifact download and inner package SHA, but public release was denied. See docs/cicd/RECOVERY.md for safe failed-job-only recovery. Added offline package verifier; synthetic fixtures passed, Git blob 131a4a9244e6be6f99b5c5bc95ffec9f1a28b2b2; SHA-256 07f4d5f2b6884d71e0ba1671937bca6e6efbf76b6de88f3a991c030732db1107. Local network DNS prevents live site and real package download; no live claim beyond prior verified Pages deployment. Job-specific macOS retry requested; latest attempt still cancelled. Do not lower the macOS requirement.
+
+### Cold and warm native diagnostics comparison
+
+Same native/engine source, same workflows except docs-path trigger exclusions; same Rust 1.100.1, runner OS labels; one paired observation per platform. Cold logs explicitly report no cache; warm logs show cache hit and restored. All native tests and runtime probe checks passed. Times from Cargo completion logs and job metadata, not estimates.
+
+| Platform | Cold job | Warm job | Cold native release compile | Warm native release compile | Reduction | Cold job execution | Warm job execution |
+|---|---|---|---:|---:|---:|---:|---:|
+| Linux | 144737920023 | 144743807206 | 32.60s | 3.34s | 89.75% | 75s | 35s |
+| Windows | 144737919128 | 144743807577 | 44.34s | 6.33s | 85.72% | 123s | 59s |
+| macOS | 144737920593 | 144743807749 | 53.91s | 8.17s | 84.85% | 118s | 43s |
+
+Total job execution 316s cold vs 137s warm (56.65% reduction; excludes queue, not billed minutes). Native workflow elapsed 776s vs 348s (55.15% shorter; scheduling confounds comparison). macOS delay from workflow creation 658s vs 305s. Native test-profile compilation (excluding root engine) 15.97→1.73s Linux, 33.32→9.13s Windows, 19.70→3.74s macOS. Native extension build job 693s including packaging/tests; publish job 13s failed; no new commit-to-publication measurement. Browser-access retry does not establish macOS qualification. Previous live Pages public checksums verified at 0e69a99a; no app source changed since.
+
+Round 2 next gate: repository owner/authorized administrator must inspect release/tag rules and Actions integration permissions for the specific 403, then rerun only failed publish job using original artifact; independent remaining work includes dependency lockfile qualification, controlled trigger checks, platform packaging and cache/live inventory verification. This round does not trigger another native extension build or modify any application code.
