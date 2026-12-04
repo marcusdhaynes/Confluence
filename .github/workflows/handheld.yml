@@ -13,17 +13,29 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: '1.100.1'
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: |
+            . -> target
+            native -> target
+          cache-on-failure: false
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg python3-tk libopus0 mpv
       - run: python -m pip install -r distbuild/requirements.txt
       - run: python -m unittest discover -s native -p test_handheld.py -v
       - run: python native/desktop.py --handheld-self-test
       - run: python distbuild/build.py --expected-arch x64 --installer
       - run: python distbuild/verify_package.py --expected-arch x64
+      - name: Record exact package provenance
+        run: python docs/cicd/package_provenance.py --root release-out --target linux-x64 --sha ${{ github.sha }} --run-id ${{ github.run_id }} --out package-provenance.json
       - name: Test extracted handheld package and local shortcut
         run: |
           mkdir /tmp/handheld-check
@@ -32,6 +44,11 @@ jobs:
           mkdir /tmp/handheld-home
           HOME=/tmp/handheld-home python3 /tmp/handheld-check/Confluence/steam-deck-install.py
           grep -F -- '--handheld' /tmp/handheld-home/.local/share/applications/confluence-handheld.desktop
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: handheld-provenance
+          path: package-provenance.json
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: Confluence-SteamDeck-linux-x64-preview
