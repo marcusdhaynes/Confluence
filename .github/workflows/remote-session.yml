@@ -2,6 +2,8 @@ name: Direct QUIC session integration
 on:
   push:
     paths-ignore:
+      - 'docs/CICD_COMPLETION.md'
+      - 'docs/cicd/**'
       - 'web/**'
       - 'tests/browser-access.mjs'
       - 'tests/browser-account.mjs'
@@ -13,6 +15,8 @@ on:
       - '.github/workflows/browser-network-benchmark.yml'
   pull_request:
     paths-ignore:
+      - 'docs/CICD_COMPLETION.md'
+      - 'docs/cicd/**'
       - 'web/**'
       - 'tests/browser-access.mjs'
       - 'tests/browser-account.mjs'

@@ -1,7 +1,9 @@
 name: Confluence CI
 on:
   push:
+    paths-ignore: ['docs/CICD_COMPLETION.md', 'docs/cicd/**']
   pull_request:
+    paths-ignore: ['docs/CICD_COMPLETION.md', 'docs/cicd/**']
   workflow_dispatch:
 permissions:
   contents: read
