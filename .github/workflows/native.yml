@@ -1,7 +1,27 @@
 name: Native QUIC diagnostics
 on:
   push:
+    paths-ignore:
+      - 'web/**'
+      - 'tests/browser-access.mjs'
+      - 'tests/browser-account.mjs'
+      - 'tests/browser-network-benchmark.mjs'
+      - 'tests/BROWSER-BENCHMARKS.md'
+      - '.github/workflows/pages.yml'
+      - '.github/workflows/browser-account.yml'
+      - '.github/workflows/browser-access.yml'
+      - '.github/workflows/browser-network-benchmark.yml'
   pull_request:
+    paths-ignore:
+      - 'web/**'
+      - 'tests/browser-access.mjs'
+      - 'tests/browser-account.mjs'
+      - 'tests/browser-network-benchmark.mjs'
+      - 'tests/BROWSER-BENCHMARKS.md'
+      - '.github/workflows/pages.yml'
+      - '.github/workflows/browser-account.yml'
+      - '.github/workflows/browser-access.yml'
+      - '.github/workflows/browser-network-benchmark.yml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -12,9 +32,20 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5, verified in successful run
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: '1.100.1'
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: |
+            . -> target
+            native -> target
+          cache-on-failure: false
       - run: cargo test --all-targets
       - run: cargo test --manifest-path native/Cargo.toml
       - run: cargo build --release --manifest-path native/Cargo.toml

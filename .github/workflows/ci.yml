@@ -6,22 +6,63 @@ on:
 permissions:
   contents: read
 jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      native: ${{ steps.diff.outputs.native }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5, verified in successful run
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: diff
+        env:
+          BASE: ${{ github.event.before || github.event.pull_request.base.sha }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          python3 - <<'PY'
+          import os, subprocess
+          native = True
+          base = os.environ.get('BASE','')
+          if os.environ['EVENT'] in ('push','pull_request') and base and set(base) != {'0'}:
+              try:
+                  files = subprocess.check_output(['git','diff','--no-renames','--name-only','-z',base,'HEAD']).decode().split('\0')
+                  browser_only = lambda p: p.startswith('web/') or p in {'tests/browser-access.mjs','tests/browser-account.mjs','tests/browser-network-benchmark.mjs','tests/BROWSER-BENCHMARKS.md','.github/workflows/pages.yml','.github/workflows/browser-account.yml','.github/workflows/browser-access.yml','.github/workflows/browser-network-benchmark.yml'}
+                  native = not all(browser_only(p) for p in files if p)
+              except (subprocess.CalledProcessError, UnicodeError):
+                  pass
+          with open(os.environ['GITHUB_OUTPUT'],'a') as out: out.write(f'native={str(native).lower()}\n')
+          PY
   engine:
+    needs: changes
+    if: needs.changes.outputs.native == 'true'
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5, verified in successful run
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: '1.100.1'
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-on-failure: false
       - run: cargo test --all-targets
       - run: cargo build --release
   browser:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5, verified in successful run
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: '22'
       - run: node --check web/app.mjs

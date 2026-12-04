@@ -2,20 +2,23 @@ name: Browser account journey
 on:
   push:
     branches: [main]
-    paths: ['web/**', '.github/workflows/browser-account.yml']
+    paths: ['web/**', 'tests/browser-account.mjs', '.github/workflows/browser-account.yml']
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: browser-account-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 jobs:
   account-journey:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5, verified in successful run
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: '22'
-      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npm install --no-save --package-lock=false --fetch-retries=3 --fetch-retry-mintimeout=1000 --fetch-retry-maxtimeout=10000 --fetch-timeout=60000 playwright@1.56.1
       - run: npx playwright install --with-deps chromium
       - name: Test account journey in Chromium
         run: |

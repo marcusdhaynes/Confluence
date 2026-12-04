@@ -9,18 +9,25 @@ on:
       - '.github/workflows/native-access-extension.yml'
   workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
+concurrency:
+  group: confluence-native-extension
+  cancel-in-progress: false
 jobs:
   native:
     runs-on: windows-latest
     timeout-minutes: 55
+    outputs:
+      package_sha: ${{ steps.integrity.outputs.sha }}
     steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5, verified in successful run
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: '1.100.1'
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: native-access-extension/host/src-tauri -> target
       - name: Compile and test standalone host
@@ -34,13 +41,13 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           cargo test --release --manifest-path native-access-extension/host/src-tauri/Cargo.toml real_encoder_preflight_twenty_passes -- --ignored --nocapture
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: '22'
       - name: Install browser acceptance test dependencies
         shell: pwsh
         run: |
-          npm install --no-save --package-lock=false playwright@1.56.1
+          npm install --no-save --package-lock=false --fetch-retries=3 --fetch-retry-mintimeout=1000 --fetch-retry-maxtimeout=10000 --fetch-timeout=60000 playwright@1.56.1
           npx playwright install chromium
       - name: Twenty friend and twenty saved-device 1080p video acceptance passes
         shell: pwsh
@@ -67,14 +74,37 @@ jobs:
           [IO.File]::WriteAllText("$dir/manifest.json",($manifest | ConvertTo-Json -Depth 20))
           Compress-Archive -Path "$dir/*" -DestinationPath "Confluence-Native-Access.zip" -Force
           Move-Item "Confluence-Native-Access.zip" "Confluence-Native-Access.mext" -Force
-      - uses: actions/upload-artifact@v6
+      - name: Record package integrity
+        id: integrity
+        shell: pwsh
+        run: '"sha=$((Get-FileHash Confluence-Native-Access.mext -Algorithm SHA256).Hash.ToLowerInvariant())" >> $env:GITHUB_OUTPUT'
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: Confluence-Native-Access
           path: Confluence-Native-Access.mext
+          if-no-files-found: error
+  publish:
+    needs: native
+    runs-on: windows-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Confluence-Native-Access
+      - name: Verify exact qualified package
+        shell: pwsh
+        env:
+          EXPECTED: ${{ needs.native.outputs.package_sha }}
+        run: |
+          if (!$env:EXPECTED -or (Get-FileHash Confluence-Native-Access.mext -Algorithm SHA256).Hash.ToLowerInvariant() -ne $env:EXPECTED) { throw 'Package integrity mismatch' }
       - name: Publish standalone extension
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           $tag="native-access-v2.0.4-build.${{ github.run_number }}"
           gh release create $tag Confluence-Native-Access.mext --target "${{ github.sha }}" --title "Confluence Native Access 2.0.4" --notes "Independent native extension companion. Forty native-to-browser synthetic 1080p media acceptance passes (20 friend, 20 owned device), twenty encoder checks and twenty process lifecycle checks. Real-account, physical-screen and cross-network verification remains separate." --latest=false

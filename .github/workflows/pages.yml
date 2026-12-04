@@ -6,23 +6,90 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-  pages: write
-  id-token: write
 concurrency:
   group: confluence-pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      web_tree: ${{ steps.source.outputs.web_tree }}
+      index_sha: ${{ steps.source.outputs.index_sha }}
+      app_sha: ${{ steps.source.outputs.app_sha }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5, verified in successful run
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '22'
+      - run: node --check web/app.mjs && node --test web/*.test.mjs
+      - id: source
+        run: |
+          echo "web_tree=$(git rev-parse HEAD:web)" >> "$GITHUB_OUTPUT"
+          echo "index_sha=$(sha256sum web/index.html | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "app_sha=$(sha256sum web/app.mjs | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
+      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
+        with:
+          path: web
   deploy:
-    runs-on: ubuntu-latest
+    needs: prepare
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      actions: read
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: web
+      - name: Verify artifact discovery and publication ordering
+        id: ready
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_TREE: ${{ needs.prepare.outputs.web_tree }}
+        run: |
+          set -euo pipefail
+          for delay in 0 2 4 8 16 30; do
+            sleep "$delay"
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.artifacts[] | select(.name == "github-pages" and .expired == false and .size_in_bytes > 0) | .id' > /tmp/pages-artifact-id && test -s /tmp/pages-artifact-id; then
+              break
+            fi
+          done
+          test -s /tmp/pages-artifact-id || { echo "::error::Pages artifact unavailable after bounded readiness checks"; exit 1; }
+          current=$(gh api "repos/$GITHUB_REPOSITORY/git/trees/main" --jq '.tree[] | select(.path == "web") | .sha')
+          test -n "$current"
+          if [ "$current" != "$EXPECTED_TREE" ]; then
+            echo "::notice::Superseded website revision; not publishing stale content"
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Deploy
+        if: steps.ready.outputs.publish == 'true'
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
+      - name: Verify published application bytes
+        if: steps.ready.outputs.publish == 'true'
+        env:
+          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
+          INDEX_SHA: ${{ needs.prepare.outputs.index_sha }}
+          APP_SHA: ${{ needs.prepare.outputs.app_sha }}
+        run: |
+          set -euo pipefail
+          base="${PAGE_URL%/}"
+          test -n "$base"
+          for delay in 0 2 4 8 16 30 60; do
+            sleep "$delay"
+            if curl --fail --silent --show-error --location --max-time 15 "$base/index.html?ci=$GITHUB_SHA" -o /tmp/confluence-index && curl --fail --silent --show-error --location --max-time 15 "$base/app.mjs?ci=$GITHUB_SHA" -o /tmp/confluence-app && printf '%s  %s\n%s  %s\n' "$INDEX_SHA" /tmp/confluence-index "$APP_SHA" /tmp/confluence-app | sha256sum -c -; then
+              echo "Verified public index and app bytes for $GITHUB_SHA"
+              exit 0
+            fi
+          done
+          echo "::error::Published bytes do not yet match the qualified website"
+          exit 1
