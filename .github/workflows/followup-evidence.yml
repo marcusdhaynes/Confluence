@@ -162,7 +162,9 @@ jobs:
         with:
           persist-credentials: false
       - name: Exercise actual routing and Pages guard without remote writes
-        run: python3 docs/cicd/regression.py
+        run: |
+          python3 docs/cicd/regression.py
+          python3 docs/cicd/transfer_regression.py
   live-cache-readback:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
@@ -218,3 +220,29 @@ jobs:
             await context.close();
           } finally { await browser.close(); }
           JS
+
+  rollback-catalog:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Check exact artifact identities, expiration, and existing public tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 docs/cicd/rollback_catalog.py
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47242934927
+          name: github-pages
+          path: retained-pages
+      - name: Verify original Pages archive without extracting or deploying
+        run: python3 docs/cicd/rollback_catalog.py retained-pages/artifact.tar
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: verified-pages-rollback
+          path: retained-pages/
+          retention-days: 90
+          if-no-files-found: error

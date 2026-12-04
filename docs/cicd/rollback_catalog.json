@@ -1,0 +1,193 @@
+{
+  "scope": "Known qualified CI preview artifacts, last verified published website and existing native release; not physical-device or signed-release qualification. Outer artifact ZIP digest is distinct from inner file digest.",
+  "web_tree": "29117406b203e3a8ce6b28bd6a54617ae1e89c58",
+  "public_release": {
+    "tag": "native-access-v2.0.4-build.22",
+    "source": "ee6703a75245375f516bb5fc804228b55976c29e",
+    "name": "Confluence-Native-Access.mext",
+    "bytes": 7342096,
+    "digest": "sha256:6e5fb729bdd59f74eb55beb339c0ea823533394fa30f790128d09666b4dcc814"
+  },
+  "artifacts": [
+    {
+      "scope": "published-web",
+      "run": 47242934927,
+      "id": 15791962056,
+      "name": "github-pages",
+      "source": "0e69a99a5af19052e69ac08faf528f1fb60be1ac",
+      "bytes": 92049,
+      "outer_digest": "sha256:cbd633bd58bb62f57d762348537159ea606d95ef0dfb32c0f8afda55eff5ca03",
+      "expires_at": "2026-12-05T01:23:55Z"
+    },
+    {
+      "scope": "unpublished-native-extension",
+      "run": 47242935009,
+      "id": 15792213865,
+      "name": "Confluence-Native-Access",
+      "source": "0e69a99a5af19052e69ac08faf528f1fb60be1ac",
+      "bytes": 7319830,
+      "outer_digest": "sha256:04d12ab5f6cfbf7f983e498ae4fe8ba846748edd6bf3eba6c0ae1687f3813f37",
+      "expires_at": "2027-03-04T01:22:32Z"
+    },
+    {
+      "scope": "desktop-preview",
+      "run": 47249816883,
+      "id": 15800710148,
+      "name": "desktop-provenance-linux-x64",
+      "source": "266cf1489f729e3e76f79bc201f481400f145495",
+      "bytes": 445,
+      "outer_digest": "sha256:b01daba8c9d799eb84e3a1b647f2f971ed4ea4fe35a9b1a5937714369510a1f6",
+      "expires_at": "2027-03-04T02:12:51Z"
+    },
+    {
+      "scope": "desktop-preview",
+      "run": 47249816883,
+      "id": 15800600055,
+      "name": "desktop-provenance-windows-x64",
+      "source": "266cf1489f729e3e76f79bc201f481400f145495",
+      "bytes": 453,
+      "outer_digest": "sha256:206d274d0bdd7abc57cd8b2b656a6424b122091f0df20d277dfb874f8ddce771",
+      "expires_at": "2027-03-04T02:12:51Z"
+    },
+    {
+      "scope": "desktop-preview",
+      "run": 47249816883,
+      "id": 15800435089,
+      "name": "desktop-provenance-macos-arm64",
+      "source": "266cf1489f729e3e76f79bc201f481400f145495",
+      "bytes": 446,
+      "outer_digest": "sha256:9bf3d635d70996e4baf6cb1a3e07fe471c6a13c941407b97d3526cc30ec40cee",
+      "expires_at": "2027-03-04T02:12:51Z"
+    },
+    {
+      "scope": "desktop-preview",
+      "run": 47249816883,
+      "id": 15800350664,
+      "name": "Confluence-macos-x64",
+      "source": "266cf1489f729e3e76f79bc201f481400f145495",
+      "bytes": 98014230,
+      "outer_digest": "sha256:01cc2005b4bc5df27c6dcd1194e6f2cee85e669821198be22b59338e49dcc2d1",
+      "expires_at": "2027-03-04T02:12:51Z"
+    },
+    {
+      "scope": "desktop-preview",
+      "run": 47249816883,
+      "id": 15800105104,
+      "name": "Confluence-windows-x64",
+      "source": "266cf1489f729e3e76f79bc201f481400f145495",
+      "bytes": 90376632,
+      "outer_digest": "sha256:2325c08be8a96cd4c84a1fc782e9d468f69e7ff21659d27e19246f166271ebad",
+      "expires_at": "2027-03-04T02:12:51Z"
+    },
+    {
+      "scope": "desktop-preview",
+      "run": 47249816883,
+      "id": 15799810194,
+      "name": "Confluence-macos-arm64",
+      "source": "266cf1489f729e3e76f79bc201f481400f145495",
+      "bytes": 82366717,
+      "outer_digest": "sha256:a66436cd727275b41c2b07857222bc69046aed0538ac9fdce8645bd4862ced63",
+      "expires_at": "2027-03-04T02:12:51Z"
+    },
+    {
+      "scope": "desktop-preview",
+      "run": 47249816883,
+      "id": 15799320323,
+      "name": "Confluence-linux-x64",
+      "source": "266cf1489f729e3e76f79bc201f481400f145495",
+      "bytes": 138509725,
+      "outer_digest": "sha256:dcff0ac2623817afdf8c0471499ebe8418ef91b926f31e8558f7051ed6762813",
+      "expires_at": "2027-03-04T02:12:51Z"
+    },
+    {
+      "scope": "desktop-preview",
+      "run": 47249816883,
+      "id": 15799275808,
+      "name": "desktop-provenance-macos-x64",
+      "source": "266cf1489f729e3e76f79bc201f481400f145495",
+      "bytes": 446,
+      "outer_digest": "sha256:3a957783746f71223c3bdc629ff6240f5d7c6b21ed54a8165fae71bf9394f006",
+      "expires_at": "2027-03-04T02:12:51Z"
+    },
+    {
+      "scope": "handheld-preview",
+      "run": 47249816650,
+      "id": 15800195055,
+      "name": "Confluence-SteamDeck-linux-x64-preview",
+      "source": "266cf1489f729e3e76f79bc201f481400f145495",
+      "bytes": 77375642,
+      "outer_digest": "sha256:b102d9bd2ee69baa532eaca1668535ba73634b58714863cc30be2c10ff7482b6",
+      "expires_at": "2027-03-04T02:12:51Z"
+    },
+    {
+      "scope": "handheld-preview",
+      "run": 47249816650,
+      "id": 15796831465,
+      "name": "handheld-provenance",
+      "source": "266cf1489f729e3e76f79bc201f481400f145495",
+      "bytes": 444,
+      "outer_digest": "sha256:24d5088fe31847d62222bc74324e77ea9ab6bedc762006125ce85a854903a908",
+      "expires_at": "2027-03-04T02:12:51Z"
+    },
+    {
+      "scope": "pi-preview",
+      "run": 47249816815,
+      "id": 15800250068,
+      "name": "raspberry-pi-provenance",
+      "source": "266cf1489f729e3e76f79bc201f481400f145495",
+      "bytes": 447,
+      "outer_digest": "sha256:0e9545c8f42ed008679b7fd688b0edfaec5bc481e3bf2d3c0560f108ee8e9e35",
+      "expires_at": "2027-03-04T02:12:51Z"
+    },
+    {
+      "scope": "pi-preview",
+      "run": 47249816815,
+      "id": 15799655152,
+      "name": "Confluence-RaspberryPi-linux-arm64-preview",
+      "source": "266cf1489f729e3e76f79bc201f481400f145495",
+      "bytes": 132454586,
+      "outer_digest": "sha256:1da5c5eecd5c2403744843186640db5254e2ac019f99329a87ce25e675883e51",
+      "expires_at": "2027-03-04T02:12:51Z"
+    },
+    {
+      "scope": "ios-preview",
+      "run": 47249038460,
+      "id": 15798930628,
+      "name": "Confluence-iOS-provenance",
+      "source": "c050c6946ce17f22d70d528ca4ec269f452701e0",
+      "bytes": 423,
+      "outer_digest": "sha256:198ac21a7d8758f9c357bb431a1ba84d83e768950af1d9454e6becadf264907e",
+      "expires_at": "2027-03-04T02:06:47Z"
+    },
+    {
+      "scope": "ios-preview",
+      "run": 47249038460,
+      "id": 15798815731,
+      "name": "Confluence-iOS-preview",
+      "source": "c050c6946ce17f22d70d528ca4ec269f452701e0",
+      "bytes": 13016473,
+      "outer_digest": "sha256:faf3e2d6152d0f0d566f66dd2409f67d0e6924588013b32994c2fa644d981b83",
+      "expires_at": "2027-03-04T02:06:47Z"
+    },
+    {
+      "scope": "android-preview",
+      "run": 47253841990,
+      "id": 15803591559,
+      "name": "Confluence-Android-preview",
+      "source": "931f57aee69e3b487963f137e2e48a78ca0e5ee2",
+      "bytes": 3156203,
+      "outer_digest": "sha256:80090943ed0811adce51576055a60d3f1052cd7770da72f66dc0a84caeeb33f0",
+      "expires_at": "2027-03-04T02:43:51Z"
+    },
+    {
+      "scope": "android-preview",
+      "run": 47253841990,
+      "id": 15803018530,
+      "name": "Confluence-Android-provenance",
+      "source": "931f57aee69e3b487963f137e2e48a78ca0e5ee2",
+      "bytes": 347,
+      "outer_digest": "sha256:98490116475c744064c724d060b2c9304e9f34add23e82d5b0b561039b18c426",
+      "expires_at": "2027-03-04T02:43:51Z"
+    }
+  ]
+}
