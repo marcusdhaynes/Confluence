@@ -80,7 +80,47 @@ def scan(packages, query=request_batch):
     return findings
 
 
+
+def transport_self_test():
+    # Exercise the real request/retry code with deterministic local fixtures.
+    # No DNS, HTTP, credentials, or real sleep is used.
+    import io
+    import socket
+    from unittest.mock import patch
+    queries = [{'package': {'name': 'fixture', 'ecosystem': 'crates.io'}, 'version': '1'}]
+
+    def http(code):
+        return urllib.error.HTTPError('https://api.osv.dev/v1/querybatch', code, 'fixture', {}, None)
+
+    scenarios = [
+        ('success', [], None),
+        ('rate-limit', [http(429)], None),
+        ('service-unavailable', [http(503), http(502)], None),
+        ('dns', [urllib.error.URLError(socket.gaierror(-3, 'fixture DNS'))], None),
+        ('timeout', [TimeoutError('fixture timeout')], None),
+        ('permanent-404', [http(404)], urllib.error.HTTPError),
+        ('permanent-403', [http(403)], urllib.error.HTTPError),
+        ('exhausted-503', [http(503) for _ in range(4)], urllib.error.HTTPError),
+        ('exhausted-transport', [urllib.error.URLError('fixture') for _ in range(4)], urllib.error.URLError),
+    ]
+    for name, errors, expected in scenarios:
+        with patch('urllib.request.urlopen', side_effect=errors+[io.BytesIO(b'{"results":[{}]}')]) as request, patch('time.sleep') as sleep, patch('random.random', return_value=0.25):
+            try:
+                result = request_batch(queries)
+                assert expected is None and result == [{}], name
+            except (urllib.error.HTTPError, urllib.error.URLError) as exc:
+                assert expected is not None and isinstance(exc, expected), name
+            calls = len(errors) + (expected is None)
+            assert request.call_count == calls, name
+            assert [c.args[0] for c in sleep.call_args_list] == [2**i+0.25 for i in range(calls-1)], name
+            for call in request.call_args_list:
+                req = call.args[0]
+                assert req.full_url == 'https://api.osv.dev/v1/querybatch' and req.get_method() == 'POST'
+                assert json.loads(req.data) == {'queries': queries} and call.kwargs['timeout'] == 25
+            print('PASS advisory transport', name, 'attempts', calls, flush=True)
+
 def self_test():
+    transport_self_test()
     calls = []
     def fake(queries):
         calls.append(queries)

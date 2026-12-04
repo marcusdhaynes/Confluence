@@ -2,7 +2,7 @@ name: Read-only infrastructure qualification
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/infrastructure-qualification.yml', 'docs/cicd/dependency_gate.py']
+    paths: ['.github/workflows/infrastructure-qualification.yml', 'docs/cicd/dependency_gate.py', 'docs/cicd/audit_candidates.py']
   workflow_dispatch:
 permissions:
   contents: read
@@ -167,13 +167,13 @@ jobs:
           instrument('async function setup(who){', 'const ciStarted=performance.now(), ciTrace=[];\\nasync function setup(who){'.replace('\\n','\n'))
           instrument("const op=body.p_action,dev=deviceRows.get(body.p_device);", """const op=body.p_action,dev=deviceRows.get(body.p_device);
            if(ciTrace.length<400 && !['list','presence','trace'].includes(op))ciTrace.push({t:Math.round(performance.now()-ciStarted),who,op,registered:!!dev,request:!!deviceRequest,offer:!!deviceRequest?.offer,answer:!!deviceRequest?.answer});""")
-          instrument('window.latestPeer=this;', """window.latestPeer=this;window.ciPeerEvents=window.ciPeerEvents||[];const record=event=>{if(window.ciPeerEvents.length<200)window.ciPeerEvents.push({t:Math.round(performance.now()),event,connection:this.connectionState,ice:this.iceConnectionState,gathering:this.iceGatheringState,signaling:this.signalingState});};record('constructed');for(const event of ['connectionstatechange','iceconnectionstatechange','icegatheringstatechange','signalingstatechange','negotiationneeded','track'])this.addEventListener(event,()=>record(event));""")
+          instrument('window.latestPeer=this;', """window.latestPeer=this;window.ciPeerEvents=window.ciPeerEvents||[];window.ciCandidateCounts={host:0,srflx:0,prflx:0,relay:0,other:0,end:0};this.addEventListener('icecandidate',e=>{const kind=e.candidate?(e.candidate.type||'other'):'end';const counts=window.ciCandidateCounts;counts[Object.hasOwn(counts,kind)?kind:'other']++;});const record=event=>{if(window.ciPeerEvents.length<200)window.ciPeerEvents.push({t:Math.round(performance.now()),event,connection:this.connectionState,ice:this.iceConnectionState,gathering:this.iceGatheringState,signaling:this.signalingState});};record('constructed');for(const event of ['connectionstatechange','iceconnectionstatechange','icegatheringstatechange','signalingstatechange','negotiationneeded','track'])this.addEventListener(event,()=>record(event));""")
           diagnostic = """await viewer.waitForFunction(()=>document.querySelector('#connection').textContent==='connected'&&document.querySelector('#video').videoWidth>0,{},{timeout:105000}).catch(async error=>{
             const snapshot=async page=>page.evaluate(async()=>{
               const peer=window.latestPeer, video=document.querySelector('#video');
               const stats=[];
               if(peer)try{for(const row of (await peer.getStats()).values()){if(['inbound-rtp','outbound-rtp','candidate-pair','transport'].includes(row.type)){const safe={type:row.type};for(const k of ['state','kind','mediaType','nominated','bytesSent','bytesReceived','framesDecoded','framesEncoded','packetsReceived','packetsSent','packetsLost','dtlsState'])if(row[k]!==undefined)safe[k]=row[k];stats.push(safe);}}}catch{}
-              return {peerEvents:window.ciPeerEvents||[],status:document.querySelector('#status')?.textContent,connection:document.querySelector('#connection')?.textContent,peer:peer?{connection:peer.connectionState,ice:peer.iceConnectionState,gathering:peer.iceGatheringState,signaling:peer.signalingState}:null,video:{width:video.videoWidth,ready:video.readyState,paused:video.paused},stats};
+              const sdpSummary=desc=>{const s=desc?.sdp||'';return {type:desc?.type||null,candidates:(s.match(/^a=candidate:/gm)||[]).length,media:(s.match(/^m=/gm)||[]).length,end:(s.match(/^a=end-of-candidates/gm)||[]).length};};return {candidateCounts:window.ciCandidateCounts||{},local:sdpSummary(peer?.localDescription),remote:sdpSummary(peer?.remoteDescription),peerEvents:window.ciPeerEvents||[],status:document.querySelector('#status')?.textContent,connection:document.querySelector('#connection')?.textContent,peer:peer?{connection:peer.connectionState,ice:peer.iceConnectionState,gathering:peer.iceGatheringState,signaling:peer.signalingState}:null,video:{width:video.videoWidth,ready:video.readyState,paused:video.paused},stats};
             });
             console.log('OWNED DEVICE TIMEOUT',JSON.stringify({created,errors,fixtureTrace:ciTrace,offer:!!deviceRequest?.offer,answer:!!deviceRequest?.answer,host:await snapshot(host),viewer:await snapshot(viewer)}));
             throw error;
@@ -215,3 +215,81 @@ jobs:
             ecosystem/package-lock.json
             ecosystem-report.json
           if-no-files-found: error
+
+  transport-failure-regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Exercise actual advisory transport retry code without external requests
+        run: python3 docs/cicd/audit_candidates.py --self-test
+  corrected-ios-readback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47268162031
+          name: Confluence-iOS-preview
+          path: packages
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47268162031
+          name: Confluence-iOS-provenance
+          path: proof
+      - name: Independently verify corrected preview and original provenance
+        run: python3 docs/cicd/artifact_formats.py ios packages proof/package-provenance.json c6bd7e65c85c9defe7328f5ddf8eab14fd7c8dcc 47268162031
+  exact-extension-readback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47296745857
+          name: Confluence-Native-Access
+          path: package
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47296745857
+          name: extension-security-inventory
+          path: inventory
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47296745857
+          name: extension-exact-security-report
+          path: security
+      - name: Verify package, exact lock and rejected security disposition
+        run: |
+          python3 docs/cicd/verify_extension.py --self-test
+          python3 - <<'PY'
+          import hashlib, json, subprocess, sys
+          from pathlib import Path
+          proof=json.loads(Path('inventory/proof.json').read_text(encoding='utf-8-sig'))
+          assert proof['source_sha']=='94c67a3419e0a72d8a99bb0abb8bd1147cc68657'
+          assert str(proof['run_id'])=='47296745857'
+          assert hashlib.sha256(Path('inventory/Cargo.lock').read_bytes()).hexdigest()==proof['lock_sha']=='2639b9b3bd34ce049c1b492f5ad7a3b833429d81504b396ef31d912ad106996b'
+          report=json.loads(Path('security/extension-security-report.json').read_text())
+          assert report['complete'] and report['proof']==proof
+          assert {r['advisory'] for r in report['findings']}=={'RUSTSEC-2025-0141','RUSTSEC-2026-0543','RUSTSEC-2026-0387','RUSTSEC-2026-0620','RUSTSEC-2026-0441'}
+          subprocess.run([sys.executable,'docs/cicd/verify_extension.py','package/Confluence-Native-Access.mext',proof['package_sha']],check=True,timeout=30)
+          print('PASS forensic readback of rejected package; NOT security qualification or publication approval')
+          PY
