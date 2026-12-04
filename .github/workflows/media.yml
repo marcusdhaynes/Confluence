@@ -6,6 +6,7 @@ on:
       - '!docs/CICD_COMPLETION.md'
       - '!docs/cicd/**'
       - 'docs/cicd/media_prerequisites.sh'
+      - 'docs/cicd/media_render_diagnostic.py'
       - '!web/**'
       - '!tests/browser-access.mjs'
       - '!tests/browser-account.mjs'
@@ -24,6 +25,7 @@ on:
       - '!docs/CICD_COMPLETION.md'
       - '!docs/cicd/**'
       - 'docs/cicd/media_prerequisites.sh'
+      - 'docs/cicd/media_render_diagnostic.py'
       - '!web/**'
       - '!tests/browser-access.mjs'
       - '!tests/browser-account.mjs'
@@ -41,7 +43,8 @@ permissions:
   contents: read
 jobs:
   media:
-    runs-on: ubuntu-24.04
+    # Preserve the previously qualified media package family (Ubuntu 26.04 at qualification).
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5, verified in successful run
@@ -73,7 +76,13 @@ jobs:
       - run: python3 -m unittest discover -s native -p test_quality.py -v
       - run: python3 -m unittest discover -s native -p test_cloud.py -v
       - run: python3 -m unittest discover -s native -p test_viewer.py -v
-      - run: timeout 90 python3 -m unittest discover -s native -p test_render.py -v
+      - name: Existing real renderer acceptance
+        id: render
+        run: timeout 90 python3 -m unittest discover -s native -p test_render.py -v
+      - name: Capture renderer failure diagnostics
+        if: failure() && steps.render.conclusion == 'failure'
+        timeout-minutes: 2
+        run: python3 docs/cicd/media_render_diagnostic.py
       - run: cargo build --release --manifest-path native/Cargo.toml
       - run: timeout 90 python3 -m unittest discover -s native -p test_desktop.py -v
       - run: timeout 90 python3 -m unittest discover -s native -p test_audio.py -v
