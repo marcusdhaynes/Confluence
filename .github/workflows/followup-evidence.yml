@@ -153,3 +153,68 @@ jobs:
           set -euo pipefail
           python3 docs/cicd/verify_extension.py --self-test
           python3 docs/cicd/verify_extension.py qualified-extension/Confluence-Native-Access.mext 2fbe69948983e02b92d5a5cc4da7893e2db0c8c3049ac7d55cc9a51a4bd79254
+
+  infrastructure-regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Exercise actual routing and Pages guard without remote writes
+        run: python3 docs/cicd/regression.py
+  live-cache-readback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '22'
+      - run: npm install --no-save --package-lock=false --fetch-retries=3 --fetch-timeout=60000 playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - name: Fresh and warm browser cache verification
+        run: |
+          node --input-type=module <<'JS'
+          import { chromium } from 'playwright';
+          import { createHash } from 'node:crypto';
+          import { readFileSync } from 'node:fs';
+          import assert from 'node:assert/strict';
+          const root = 'https://marcusdhaynes.github.io/Confluence/';
+          const digest = b => createHash('sha256').update(b).digest('hex');
+          const browser = await chromium.launch();
+          try {
+            const context = await browser.newContext();
+            const page = await context.newPage();
+            const errors = [];
+            page.on('pageerror', e => errors.push(e.message));
+            for (const phase of ['fresh','warm']) {
+              const responses = [];
+              const listener = response => {
+                const url = new URL(response.url());
+                if (!response.url().startsWith(root)) return;
+                const file = decodeURIComponent(url.pathname.slice(new URL(root).pathname.length)) || 'index.html';
+                if (!['index.html','bootstrap.mjs','app.mjs','style.css'].includes(file)) return;
+                responses.push((async () => {
+                  assert.ok(response.ok(), file+' failed '+response.status());
+                  assert.equal(digest(await response.body()), digest(readFileSync('web/'+file)), file+' bytes differ');
+                  return file;
+                })());
+              };
+              page.on('response', listener);
+              if (phase === 'fresh') await page.goto(root,{waitUntil:'load',timeout:30000});
+              else await page.reload({waitUntil:'load',timeout:30000});
+              await page.waitForFunction(()=>!!window.ConfluenceSomnielPanel && !!document.querySelector('#somnielLoginMount')?.dataset.somnielVersion, {}, {timeout:30000});
+              await page.waitForFunction(()=>document.querySelector('#workspace')?.hidden===false, {}, {timeout:5000});
+              page.off('response',listener);
+              const checked = [...new Set(await Promise.all(responses))].sort();
+              assert.deepEqual(checked,['app.mjs','bootstrap.mjs','index.html','style.css']);
+              const state = await page.evaluate(async()=>({serviceWorkers:(await navigator.serviceWorker.getRegistrations()).map(r=>r.scope),controlled:!!navigator.serviceWorker.controller,cacheStorage:await caches.keys()}));
+              console.log('PASS: '+phase+' normal-URL browser bytes',JSON.stringify({checked,state}));
+            }
+            assert.deepEqual(errors,[]);
+            await context.close();
+          } finally { await browser.close(); }
+          JS
