@@ -10,14 +10,14 @@
   },
   "artifacts": [
     {
-      "scope": "published-web",
-      "run": 47242934927,
-      "id": 15791962056,
-      "name": "github-pages",
-      "source": "0e69a99a5af19052e69ac08faf528f1fb60be1ac",
-      "bytes": 92049,
-      "outer_digest": "sha256:cbd633bd58bb62f57d762348537159ea606d95ef0dfb32c0f8afda55eff5ca03",
-      "expires_at": "2026-12-05T01:23:55Z"
+      "scope": "published-web-preserved-copy",
+      "run": 47257986607,
+      "id": 15805112028,
+      "name": "verified-pages-rollback",
+      "source": "fad4435ef95428b71d9896cccbb33467069dc86f",
+      "bytes": 94322,
+      "outer_digest": "sha256:5f32e0d281d43c21f3010d1a9d2f70bf87174e528f7b51198d6a39c87c3d4c51",
+      "expires_at": "2027-03-04T03:16:57Z"
     },
     {
       "scope": "unpublished-native-extension",
@@ -189,5 +189,15 @@
       "outer_digest": "sha256:98490116475c744064c724d060b2c9304e9f34add23e82d5b0b561039b18c426",
       "expires_at": "2027-03-04T02:43:51Z"
     }
-  ]
+  ],
+  "original_pages": {
+    "scope": "published-web",
+    "run": 47242934927,
+    "id": 15791962056,
+    "name": "github-pages",
+    "source": "0e69a99a5af19052e69ac08faf528f1fb60be1ac",
+    "bytes": 92049,
+    "outer_digest": "sha256:cbd633bd58bb62f57d762348537159ea606d95ef0dfb32c0f8afda55eff5ca03",
+    "expires_at": "2026-12-05T01:23:55Z"
+  }
 }

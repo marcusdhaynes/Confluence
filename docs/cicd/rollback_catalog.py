@@ -67,9 +67,12 @@ def check_pages(archive):
                 actual[name] = hashlib.file_digest(stream,'sha256').hexdigest()
     assert actual==expected, 'Pages archive does not match tracked content'
     print('PASS archived Pages bytes',len(actual),'files',tree)
-    proof={'source':next(a['source'] for a in CATALOG['artifacts'] if a['scope']=='published-web'),
+    proof={'source':CATALOG['original_pages']['source'],
            'web_tree':tree,'archive_sha256':hashlib.sha256(archive.read_bytes()).hexdigest(),'files':actual}
-    (archive.parent/'pages-proof.json').write_text(json.dumps(proof,indent=2)+'\n')
+    recorded = archive.parent/'pages-proof.json'
+    assert recorded.is_file(), 'Original archive proof missing'
+    assert json.loads(recorded.read_text()) == proof, 'Original archive proof differs from independently recomputed evidence'
+    print('PASS original archive proof and SHA-256', proof['archive_sha256'])
 
 
 if __name__=='__main__':
