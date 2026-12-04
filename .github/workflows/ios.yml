@@ -27,8 +27,192 @@ jobs:
           workspaces: |
             ios/native -> target
           cache-on-failure: false
+          key: ios-deployment-target-16.0-v1
       - run: cargo test --manifest-path ios/native/Cargo.toml --lib
-      - run: |
+      - name: Build native libraries for the existing iOS minimum
+        env:
+          IPHONEOS_DEPLOYMENT_TARGET: '16.0'
+        run: |
+          grep -Eq '^[[:space:]]*iOS: "16\.0"[[:space:]]*
+          cargo build --manifest-path ios/native/Cargo.toml --release --target aarch64-apple-ios-sim
+      - run: brew install xcodegen
+      - run: cd ios && xcodegen generate
+      - name: Unsigned iPhone and iPad device build
+        shell: bash
+        run: xcodebuild -project ios/Confluence.xcodeproj -scheme Confluence -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath ios/build-device CODE_SIGNING_ALLOWED=NO build 2>&1 | tee ios-device-build.log
+      - name: Simulator test
+        shell: bash
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(x["udid"] for k,v in d["devices"].items() if "iOS" in k for x in v if x["name"].startswith("iPhone")))')
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          xcodebuild -project ios/Confluence.xcodeproj -scheme Confluence -configuration Debug -destination "id=$UDID" -derivedDataPath ios/build-sim -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO test 2>&1 | tee ios-simulator-build.log
+      - name: Verify native and final iOS deployment target compatibility
+        shell: bash
+        run: |
+          set -euo pipefail
+          if grep -Ei 'built for newer .*version.*than being linked' ios-device-build.log ios-simulator-build.log; then
+            echo 'Native object deployment target exceeds existing app minimum' >&2
+            exit 1
+          fi
+          for APP in ios/build-device/Build/Products/Release-iphoneos/Confluence.app ios/build-sim/Build/Products/Debug-iphonesimulator/Confluence.app; do
+            for BIN in "$APP/Confluence" "$APP/PlugIns/ConfluenceBroadcast.appex/ConfluenceBroadcast"; do
+              xcrun vtool -show-build "$BIN" | tee -a ios-deployment-target.log
+              xcrun vtool -show-build "$BIN" | grep -Eq '^[[:space:]]*minos[[:space:]]+16\.0(\.0)?[[:space:]]*
+        run: |
+          for APP in ios/build-device/Build/Products/Release-iphoneos/Confluence.app ios/build-sim/Build/Products/Debug-iphonesimulator/Confluence.app; do
+            EXT="$APP/PlugIns/ConfluenceBroadcast.appex"
+            test -f "$EXT/ConfluenceBroadcast"
+            /usr/libexec/PlistBuddy -c 'Print :NSExtension:NSExtensionPointIdentifier' "$EXT/Info.plist" | grep -Fx com.apple.broadcast-services-upload
+            /usr/libexec/PlistBuddy -c 'Print :NSExtension:RPBroadcastProcessMode' "$EXT/Info.plist" | grep -Fx RPBroadcastProcessModeSampleBuffer
+          done
+      - name: Package unsigned previews
+        run: |
+          mkdir -p ios/out
+          ditto -c -k --keepParent ios/build-device/Build/Products/Release-iphoneos/Confluence.app ios/out/Confluence-iOS-unsigned.zip
+          ditto -c -k --keepParent ios/build-sim/Build/Products/Debug-iphonesimulator/Confluence.app ios/out/Confluence-iOS-simulator.zip
+      - name: Record qualified package provenance
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib
+          files = sorted(pathlib.Path('ios/out').glob('*.zip'))
+          expected = {'Confluence-iOS-unsigned.zip', 'Confluence-iOS-simulator.zip'}
+          if {p.name for p in files} != expected or any(p.stat().st_size == 0 for p in files):
+              raise SystemExit('Unexpected or incomplete qualified package inventory')
+          evidence = {'source_sha': os.environ['GITHUB_SHA'], 'run_id': os.environ['GITHUB_RUN_ID'], 'packages': []}
+          for p in files:
+              with p.open('rb') as stream:
+                  h = hashlib.sha256()
+                  for chunk in iter(lambda: stream.read(1024*1024), b''):
+                      h.update(chunk)
+                  digest = h.hexdigest()
+              evidence['packages'].append({'name':p.name,'bytes':p.stat().st_size,'sha256':digest})
+          pathlib.Path('package-provenance.json').write_text(json.dumps(evidence,indent=2))
+          print(json.dumps(evidence,indent=2))
+          PY
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: Confluence-iOS-provenance
+          path: package-provenance.json
+          if-no-files-found: error
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: Confluence-iOS-deployment-target-evidence
+          path: |
+            ios-device-build.log
+            ios-simulator-build.log
+            ios-deployment-target.log
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: Confluence-iOS-preview
+          path: ios/out/*.zip
+          if-no-files-found: error
+ ios/project.yml
+          xcodebuild -version
+          cargo build --manifest-path ios/native/Cargo.toml --release --target aarch64-apple-ios
+          cargo build --manifest-path ios/native/Cargo.toml --release --target aarch64-apple-ios-sim
+      - run: brew install xcodegen
+      - run: cd ios && xcodegen generate
+      - name: Unsigned iPhone and iPad device build
+        run: xcodebuild -project ios/Confluence.xcodeproj -scheme Confluence -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath ios/build-device CODE_SIGNING_ALLOWED=NO build
+      - name: Simulator test
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(x["udid"] for k,v in d["devices"].items() if "iOS" in k for x in v if x["name"].startswith("iPhone")))')
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          xcodebuild -project ios/Confluence.xcodeproj -scheme Confluence -configuration Debug -destination "id=$UDID" -derivedDataPath ios/build-sim -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO test
+      - name: Verify embedded ReplayKit extension
+        run: |
+          for APP in ios/build-device/Build/Products/Release-iphoneos/Confluence.app ios/build-sim/Build/Products/Debug-iphonesimulator/Confluence.app; do
+            EXT="$APP/PlugIns/ConfluenceBroadcast.appex"
+            test -f "$EXT/ConfluenceBroadcast"
+            /usr/libexec/PlistBuddy -c 'Print :NSExtension:NSExtensionPointIdentifier' "$EXT/Info.plist" | grep -Fx com.apple.broadcast-services-upload
+            /usr/libexec/PlistBuddy -c 'Print :NSExtension:RPBroadcastProcessMode' "$EXT/Info.plist" | grep -Fx RPBroadcastProcessModeSampleBuffer
+          done
+      - name: Package unsigned previews
+        run: |
+          mkdir -p ios/out
+          ditto -c -k --keepParent ios/build-device/Build/Products/Release-iphoneos/Confluence.app ios/out/Confluence-iOS-unsigned.zip
+          ditto -c -k --keepParent ios/build-sim/Build/Products/Debug-iphonesimulator/Confluence.app ios/out/Confluence-iOS-simulator.zip
+      - name: Record qualified package provenance
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib
+          files = sorted(pathlib.Path('ios/out').glob('*.zip'))
+          expected = {'Confluence-iOS-unsigned.zip', 'Confluence-iOS-simulator.zip'}
+          if {p.name for p in files} != expected or any(p.stat().st_size == 0 for p in files):
+              raise SystemExit('Unexpected or incomplete qualified package inventory')
+          evidence = {'source_sha': os.environ['GITHUB_SHA'], 'run_id': os.environ['GITHUB_RUN_ID'], 'packages': []}
+          for p in files:
+              with p.open('rb') as stream:
+                  h = hashlib.sha256()
+                  for chunk in iter(lambda: stream.read(1024*1024), b''):
+                      h.update(chunk)
+                  digest = h.hexdigest()
+              evidence['packages'].append({'name':p.name,'bytes':p.stat().st_size,'sha256':digest})
+          pathlib.Path('package-provenance.json').write_text(json.dumps(evidence,indent=2))
+          print(json.dumps(evidence,indent=2))
+          PY
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: Confluence-iOS-provenance
+          path: package-provenance.json
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Confluence-iOS-preview
+          path: ios/out/*.zip
+          if-no-files-found: error
+
+            done
+          done
+          echo 'PASS: no newer-native-object warnings; existing minimum 16.0 in all four Mach-O binaries'
+      - name: Verify embedded ReplayKit extension
+        run: |
+          for APP in ios/build-device/Build/Products/Release-iphoneos/Confluence.app ios/build-sim/Build/Products/Debug-iphonesimulator/Confluence.app; do
+            EXT="$APP/PlugIns/ConfluenceBroadcast.appex"
+            test -f "$EXT/ConfluenceBroadcast"
+            /usr/libexec/PlistBuddy -c 'Print :NSExtension:NSExtensionPointIdentifier' "$EXT/Info.plist" | grep -Fx com.apple.broadcast-services-upload
+            /usr/libexec/PlistBuddy -c 'Print :NSExtension:RPBroadcastProcessMode' "$EXT/Info.plist" | grep -Fx RPBroadcastProcessModeSampleBuffer
+          done
+      - name: Package unsigned previews
+        run: |
+          mkdir -p ios/out
+          ditto -c -k --keepParent ios/build-device/Build/Products/Release-iphoneos/Confluence.app ios/out/Confluence-iOS-unsigned.zip
+          ditto -c -k --keepParent ios/build-sim/Build/Products/Debug-iphonesimulator/Confluence.app ios/out/Confluence-iOS-simulator.zip
+      - name: Record qualified package provenance
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib
+          files = sorted(pathlib.Path('ios/out').glob('*.zip'))
+          expected = {'Confluence-iOS-unsigned.zip', 'Confluence-iOS-simulator.zip'}
+          if {p.name for p in files} != expected or any(p.stat().st_size == 0 for p in files):
+              raise SystemExit('Unexpected or incomplete qualified package inventory')
+          evidence = {'source_sha': os.environ['GITHUB_SHA'], 'run_id': os.environ['GITHUB_RUN_ID'], 'packages': []}
+          for p in files:
+              with p.open('rb') as stream:
+                  h = hashlib.sha256()
+                  for chunk in iter(lambda: stream.read(1024*1024), b''):
+                      h.update(chunk)
+                  digest = h.hexdigest()
+              evidence['packages'].append({'name':p.name,'bytes':p.stat().st_size,'sha256':digest})
+          pathlib.Path('package-provenance.json').write_text(json.dumps(evidence,indent=2))
+          print(json.dumps(evidence,indent=2))
+          PY
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: Confluence-iOS-provenance
+          path: package-provenance.json
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Confluence-iOS-preview
+          path: ios/out/*.zip
+          if-no-files-found: error
+ ios/project.yml
+          xcodebuild -version
           cargo build --manifest-path ios/native/Cargo.toml --release --target aarch64-apple-ios
           cargo build --manifest-path ios/native/Cargo.toml --release --target aarch64-apple-ios-sim
       - run: brew install xcodegen

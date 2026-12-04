@@ -2,7 +2,7 @@ name: Dependency paths and remaining artifact readback
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/followup-evidence.yml', 'docs/cicd/trace_candidates.py']
+    paths: ['.github/workflows/followup-evidence.yml', 'docs/cicd/trace_candidates.py', 'docs/cicd/windows_target_advisories.py']
   workflow_dispatch:
 permissions:
   contents: read

@@ -13,6 +13,14 @@ REL=Path('native-access-extension/host/src-tauri')
 TARGET='x86_64-pc-windows-msvc'
 
 
+def run_tree(command, path, env, timeout):
+    result=subprocess.run(command,cwd=path,env=env,text=True,capture_output=True,timeout=timeout)
+    if result.returncode:
+        print(result.stderr,flush=True)
+        result.check_returncode()
+    return result
+
+
 def main():
     audit=json.loads((ROOT/'prior-audit/rust-audit.json').read_text())
     assert audit['complete'] and audit['identical_lockfiles']
@@ -25,8 +33,8 @@ def main():
         shutil.copytree(ROOT/REL,path)
         (path/'Cargo.lock').write_bytes(lock)
         manifest=(path/'Cargo.toml').read_bytes()
-        cmd=['cargo','tree','--locked','--target',TARGET,'--edges','normal,build','--prefix','none','--format','{p}']
-        complete=subprocess.run(cmd,cwd=path,env=env,check=True,text=True,capture_output=True,timeout=180)
+        cmd=['cargo','tree','--locked','--target',TARGET,'--edges','normal,build']
+        complete=run_tree(cmd+['--prefix','none','--format','{p}'],path,env,180)
         lines=complete.stdout.splitlines()
         assert any(line.startswith('confluence-host v') for line in lines), 'Missing root package'
         for finding in audit['findings']:
@@ -35,7 +43,7 @@ def main():
             present=any(line==label or line.startswith(label+' ') for line in lines)
             row={**finding,'present_in_target_normal_build_graph':present}
             if present:
-                inverse=subprocess.run(cmd+['--invert',spec,'--prefix','indent','--format','{p} {f}'],cwd=path,env=env,check=True,text=True,capture_output=True,timeout=60)
+                inverse=run_tree(cmd+['--invert',spec,'--prefix','indent','--format','{p} {f}'],path,env,60)
                 row['inverse_feature_tree']=inverse.stdout
             report['findings'].append(row)
         assert (path/'Cargo.lock').read_bytes()==lock and (path/'Cargo.toml').read_bytes()==manifest
