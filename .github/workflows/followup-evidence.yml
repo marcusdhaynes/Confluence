@@ -191,26 +191,26 @@ jobs:
             const errors = [];
             page.on('pageerror', e => errors.push(e.message));
             for (const phase of ['fresh','warm']) {
-              const responses = [];
-              const listener = response => {
+              const files = ['index.html','bootstrap.mjs','app.mjs','style.css'];
+              // Register every wait before navigation; bootstrap imports app asynchronously.
+              const pending = files.map(file => page.waitForResponse(response => {
                 const url = new URL(response.url());
-                if (!response.url().startsWith(root)) return;
-                const file = decodeURIComponent(url.pathname.slice(new URL(root).pathname.length)) || 'index.html';
-                if (!['index.html','bootstrap.mjs','app.mjs','style.css'].includes(file)) return;
-                responses.push((async () => {
-                  assert.ok(response.ok(), file+' failed '+response.status());
-                  assert.equal(digest(await response.body()), digest(readFileSync('web/'+file)), file+' bytes differ');
-                  return file;
-                })());
-              };
-              page.on('response', listener);
-              if (phase === 'fresh') await page.goto(root,{waitUntil:'load',timeout:30000});
-              else await page.reload({waitUntil:'load',timeout:30000});
+                const base = new URL(root);
+                return url.origin === base.origin &&
+                  (url.pathname === base.pathname+file || (file==='index.html' && url.pathname===base.pathname));
+              }, {timeout:45000}).then(async response => {
+                assert.ok(response.ok(), file+' failed '+response.status());
+                assert.equal(digest(await response.body()), digest(readFileSync('web/'+file)), file+' bytes differ');
+                return file;
+              }));
+              const navigation = phase==='fresh'
+                ? page.goto(root,{waitUntil:'load',timeout:30000})
+                : page.reload({waitUntil:'load',timeout:30000});
+              const [, ...checkedFiles] = await Promise.all([navigation,...pending]);
+              const checked = checkedFiles.sort();
+              assert.deepEqual(checked,['app.mjs','bootstrap.mjs','index.html','style.css']);
               await page.waitForFunction(()=>!!window.ConfluenceSomnielPanel && !!document.querySelector('#somnielLoginMount')?.dataset.somnielVersion, {}, {timeout:30000});
               await page.waitForFunction(()=>document.querySelector('#workspace')?.hidden===false, {}, {timeout:5000});
-              page.off('response',listener);
-              const checked = [...new Set(await Promise.all(responses))].sort();
-              assert.deepEqual(checked,['app.mjs','bootstrap.mjs','index.html','style.css']);
               const state = await page.evaluate(async()=>({serviceWorkers:(await navigator.serviceWorker.getRegistrations()).map(r=>r.scope),controlled:!!navigator.serviceWorker.controller,cacheStorage:await caches.keys()}));
               console.log('PASS: '+phase+' normal-URL browser bytes',JSON.stringify({checked,state}));
             }
