@@ -1,0 +1,150 @@
+name: Read-only infrastructure qualification
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/infrastructure-qualification.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: infrastructure-qualification-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  live-inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Verify every published website file and root
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, pathlib, subprocess, time, urllib.parse, urllib.request
+          root = 'https://marcusdhaynes.github.io/Confluence/'
+          sha = subprocess.check_output(['git','rev-parse','HEAD'], text=True).strip()
+          files = subprocess.check_output(['git','ls-files','-z','web/']).decode().split('\0')
+          results = []
+          for name in [p for p in files if p] + ['web/index.html']:
+              relative = name.removeprefix('web/')
+              path = '' if len(results) == len(files)-1 else relative
+              expected = hashlib.sha256(pathlib.Path(name).read_bytes()).hexdigest()
+              url = root + urllib.parse.quote(path, safe='/') + '?ci=' + sha
+              error = None
+              for delay in (0, 1, 3):
+                  time.sleep(delay)
+                  try:
+                      with urllib.request.urlopen(url, timeout=12) as response:
+                          if not response.geturl().startswith(root):
+                              raise ValueError('Unexpected redirect outside existing site')
+                          actual = hashlib.sha256(response.read(2*1024*1024+1)).hexdigest()
+                      if actual != expected:
+                          raise ValueError('Public bytes differ from tracked source')
+                      error = None
+                      break
+                  except Exception as exc:
+                      error = str(exc)
+              results.append({'path': path or '/', 'expected': expected, 'verified': error is None, 'error': error})
+              print(('PASS' if error is None else 'FAIL'), path or '/', error or expected, flush=True)
+          pathlib.Path('live-inventory.json').write_text(json.dumps({'commit':sha,'files':results},indent=2))
+          if not all(x['verified'] for x in results):
+              raise SystemExit('Live website inventory does not match checked-out source')
+          PY
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: live-inventory-${{ github.sha }}
+          path: live-inventory.json
+          if-no-files-found: error
+  browser-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '22'
+      - run: npm install --no-save --package-lock=false --fetch-retries=3 --fetch-timeout=60000 playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - name: Verify read-only live navigation in fresh browser
+        run: |
+          node --input-type=module <<'JS'
+          import { chromium } from 'playwright';
+          import assert from 'node:assert/strict';
+          const browser=await chromium.launch({headless:true});
+          try {
+            const page=await browser.newPage();
+            const root='https://marcusdhaynes.github.io/Confluence/';
+            const errors=[];
+            page.on('pageerror',e=>errors.push(e.message));
+            const response=await page.goto(root,{waitUntil:'domcontentloaded',timeout:30000});
+            assert.ok(response?.ok(),'Live root failed');
+            await page.waitForFunction(()=>!!window.ConfluenceSomnielPanel && document.querySelector('#somnielLoginMount')?.dataset.somnielVersion,{},{timeout:30000});
+            for(const route of ['workspace','account']){
+              await page.evaluate(r=>location.hash=r,route);
+              await page.waitForFunction(r=>location.hash==='#'+r && !!document.getElementById(r),route,{timeout:5000});
+            }
+            assert.deepEqual(errors,[],'Unexpected runtime exceptions');
+            console.log('PASS: live root, Somniel bootstrap, workspace/account hash routes; no sign-in or data mutations');
+          } finally {await browser.close();}
+          JS
+  rust-resolution:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: '1.100.1'
+      - name: Resolve candidate lockfiles without changing repository
+        env:
+          CARGO_NET_RETRY: '3'
+          CARGO_HTTP_TIMEOUT: '30'
+        run: |
+          set -euo pipefail
+          mkdir -p qualification
+          rustc -Vv > qualification/toolchain.txt
+          for manifest in Cargo.toml native/Cargo.toml mobile/native/Cargo.toml ios/native/Cargo.toml native-access-extension/host/src-tauri/Cargo.toml; do
+            dir="$(dirname "$manifest")"
+            cargo generate-lockfile --manifest-path "$manifest"
+            cargo metadata --locked --no-deps --format-version 1 --manifest-path "$manifest" > /dev/null
+            mkdir -p "qualification/$dir"
+            cp "$dir/Cargo.lock" "qualification/$dir/Cargo.lock"
+          done
+          (cd qualification && find . -name Cargo.lock -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt)
+          git diff --exit-code
+          echo 'Candidate resolutions only; compare with previously qualified dependency versions before committing or enforcing locks.'
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: rust-lock-candidates-${{ github.sha }}
+          path: qualification/
+          if-no-files-found: error
+  macos-webkit:
+    runs-on: macos-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '22'
+      - run: sw_vers && uname -m
+      - run: npm install --no-save --package-lock=false --fetch-retries=3 --fetch-timeout=60000 playwright@1.56.1
+      - run: npx playwright install --with-deps chromium webkit
+      - name: Existing macOS WebKit acceptance suite
+        run: |
+          set -euo pipefail
+          python3 -m http.server 8000 --directory web &
+          SERVER=$!
+          trap 'kill "$SERVER" || true' EXIT
+          for i in {1..30}; do
+            if curl -fsS http://127.0.0.1:8000/ > /dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8000/ > /dev/null
+          CONFLUENCE_OWNED_DEVICES=1 CONFLUENCE_GUEST_BROWSER=webkit node tests/browser-access.mjs
