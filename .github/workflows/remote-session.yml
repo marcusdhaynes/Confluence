@@ -13,6 +13,9 @@ on:
       - '.github/workflows/browser-account.yml'
       - '.github/workflows/browser-access.yml'
       - '.github/workflows/browser-network-benchmark.yml'
+      - '.github/workflows/infrastructure-qualification.yml'
+      - '.github/workflows/evidence-audit.yml'
+      - '.github/workflows/followup-evidence.yml'
   pull_request:
     paths-ignore:
       - 'docs/CICD_COMPLETION.md'
@@ -26,6 +29,9 @@ on:
       - '.github/workflows/browser-account.yml'
       - '.github/workflows/browser-access.yml'
       - '.github/workflows/browser-network-benchmark.yml'
+      - '.github/workflows/infrastructure-qualification.yml'
+      - '.github/workflows/evidence-audit.yml'
+      - '.github/workflows/followup-evidence.yml'
   workflow_dispatch:
 permissions:
   contents: read

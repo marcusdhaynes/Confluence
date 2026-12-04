@@ -1,9 +1,9 @@
 name: Confluence CI
 on:
   push:
-    paths-ignore: ['docs/CICD_COMPLETION.md', 'docs/cicd/**']
+    paths-ignore: ['docs/CICD_COMPLETION.md', 'docs/cicd/**', '.github/workflows/infrastructure-qualification.yml', '.github/workflows/evidence-audit.yml', '.github/workflows/followup-evidence.yml']
   pull_request:
-    paths-ignore: ['docs/CICD_COMPLETION.md', 'docs/cicd/**']
+    paths-ignore: ['docs/CICD_COMPLETION.md', 'docs/cicd/**', '.github/workflows/infrastructure-qualification.yml', '.github/workflows/evidence-audit.yml', '.github/workflows/followup-evidence.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -31,7 +31,8 @@ jobs:
               try:
                   files = subprocess.check_output(['git','diff','--no-renames','--name-only','-z',base,'HEAD']).decode().split('\0')
                   browser_only = lambda p: p.startswith('web/') or p in {'tests/browser-access.mjs','tests/browser-account.mjs','tests/browser-network-benchmark.mjs','tests/BROWSER-BENCHMARKS.md','.github/workflows/pages.yml','.github/workflows/browser-account.yml','.github/workflows/browser-access.yml','.github/workflows/browser-network-benchmark.yml'}
-                  native = not all(browser_only(p) for p in files if p)
+                  audit_only = lambda p: p == 'docs/CICD_COMPLETION.md' or p.startswith('docs/cicd/') or p in {'.github/workflows/infrastructure-qualification.yml', '.github/workflows/evidence-audit.yml', '.github/workflows/followup-evidence.yml'}
+                  native = not all(browser_only(p) or audit_only(p) for p in files if p)
               except (subprocess.CalledProcessError, UnicodeError):
                   pass
           with open(os.environ['GITHUB_OUTPUT'],'a') as out: out.write(f'native={str(native).lower()}\n')
