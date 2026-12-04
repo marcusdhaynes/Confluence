@@ -161,6 +161,9 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Verify original acceptance command and source preservation
+        run: python3 docs/cicd/acceptance_audit.py
       - name: Exercise actual routing and Pages guard without remote writes
         run: |
           python3 docs/cicd/regression.py
