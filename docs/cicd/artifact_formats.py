@@ -132,6 +132,13 @@ def inspect_ios(root,proof,source,run):
                 meta=plistlib.loads(z.read(bundle+'/Info.plist'))
                 assert meta['CFBundleIdentifier']==identifier
                 assert meta['CFBundleExecutable']==executable
+                # Observed generated version of these exact retained previews,
+                # not a new project marketing-version setting.
+                assert meta['CFBundleShortVersionString']=='1.0'
+                assert meta['CFBundleVersion']=='1'
+                assert meta['MinimumOSVersion']=='16.0'
+                expected_platform='iPhoneSimulator' if name.endswith('-simulator.zip') else 'iPhoneOS'
+                assert meta['CFBundleSupportedPlatforms']==[expected_platform]
                 with z.open(bundle+'/'+executable) as f: binary(f.read(65536),'macos-arm64')
                 if 'broadcast' in identifier:
                     assert meta['NSExtension']['NSExtensionPointIdentifier']=='com.apple.broadcast-services-upload'

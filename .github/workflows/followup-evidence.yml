@@ -474,8 +474,22 @@ jobs:
           $log = Join-Path $env:RUNNER_TEMP 'confluence-installer-readback.log'
           $installer = (Resolve-Path 'packages/Confluence-0.1.0-alpha-windows-x64-setup.exe').Path
           $version = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($installer)
-          Write-Host "Installer product version: $($version.ProductVersion)"
-          if ($version.ProductVersion -ne '0.1.0-alpha') { throw 'Installer version mismatch' }
+          # Inno Setup pads the string resource. Remove ASCII space padding only.
+          function Assert-InstallerVersion([string]$raw) {
+            if (-not [string]::Equals($raw.TrimEnd([char]32), '0.1.0-alpha', [StringComparison]::Ordinal)) {
+              throw 'Installer version mismatch'
+            }
+          }
+          Assert-InstallerVersion '0.1.0-alpha'
+          Assert-InstallerVersion ('0.1.0-alpha' + (' ' * 39))
+          foreach ($bad in @('0.1.0','0.1.0-ALPHA',' 0.1.0-alpha','0.1.0-alpha' + [char]9,'0.1.0-beta')) {
+            $rejected = $false
+            try { Assert-InstallerVersion $bad } catch { $rejected = $true }
+            if (-not $rejected) { throw 'Incorrect version accepted' }
+          }
+          Write-Host 'PASS exact version normalization: two valid and five invalid fixtures'
+          Write-Host "Installer product version: [$($version.ProductVersion)] length=$($version.ProductVersion.Length)"
+          Assert-InstallerVersion $version.ProductVersion
           # Original Inno script sets PrivilegesRequired=lowest and postinstall skipifsilent.
           # Never run on a self-hosted runner or launch the application.
           if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Hosted runner required' }
@@ -484,6 +498,13 @@ jobs:
           if ($process.ExitCode -ne 0) { throw "Installer exit $($process.ExitCode)" }
           python docs/cicd/installer_payload.py packages/Confluence-0.1.0-alpha-windows-x64-portable.zip "$dest" windows-x64 266cf1489f729e3e76f79bc201f481400f145495
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Retain Windows installation diagnostic log
+        if: always() && runner.os == 'Windows'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: windows-installer-readback-log
+          path: ${{ runner.temp }}/confluence-installer-readback.log
+          if-no-files-found: warn
       - name: Compare mounted read-only macOS disk image against portable payload
         if: runner.os == 'macOS'
         shell: bash
