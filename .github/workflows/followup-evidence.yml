@@ -73,6 +73,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           github-token: ${{ github.token }}
@@ -135,6 +138,20 @@ jobs:
                   recorded[name]=digest
               assert recorded=={name:by_name[name]['sha256'] for name in expected}
           PY
+      - name: Inspect actual retained preview format and metadata
+        env:
+          TARGET: ${{ matrix.target }}
+          EXPECTED_RUN: ${{ matrix.run }}
+          EXPECTED_SOURCE: ${{ matrix.source }}
+        run: |
+          set -euo pipefail
+          case "$TARGET" in
+            ios) python3 docs/cicd/artifact_formats.py ios packages proof/package-provenance.json "$EXPECTED_SOURCE" "$EXPECTED_RUN" ;;
+            handheld) python3 docs/cicd/artifact_formats.py linux-x64 packages proof/package-provenance.json "$EXPECTED_SOURCE" "$EXPECTED_RUN" --portable-only ;;
+            pi) python3 docs/cicd/artifact_formats.py linux-arm64 packages proof/package-provenance.json "$EXPECTED_SOURCE" "$EXPECTED_RUN" ;;
+            *) exit 1 ;;
+          esac
+
   qualified-extension-readback:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -356,3 +373,57 @@ jobs:
           name: windows-target-advisories
           path: windows-target-advisories.json
           if-no-files-found: error
+
+  desktop-format-readback:
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [windows-x64, linux-x64, macos-x64, macos-arm64]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47249816883
+          name: Confluence-${{ matrix.target }}
+          path: packages
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47249816883
+          name: desktop-provenance-${{ matrix.target }}
+          path: proof
+      - name: Inspect retained desktop formats and source identity
+        env:
+          TARGET: ${{ matrix.target }}
+        run: python3 docs/cicd/artifact_formats.py "$TARGET" packages proof/package-provenance.json 266cf1489f729e3e76f79bc201f481400f145495 47249816883
+  android-format-readback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47253841990
+          name: Confluence-Android-preview
+          path: packages
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47253841990
+          name: Confluence-Android-provenance
+          path: proof
+      - name: Inspect retained APK using original Android build tools
+        run: |
+          set -euo pipefail
+          AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt"
+          if [ ! -x "$AAPT" ]; then sdkmanager 'build-tools;35.0.0'; fi
+          test -x "$AAPT"
+          python3 docs/cicd/artifact_formats.py android packages proof/package-provenance.json 931f57aee69e3b487963f137e2e48a78ca0e5ee2 47253841990 --aapt "$AAPT"
