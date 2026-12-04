@@ -1,43 +1,47 @@
 name: Native media integration
 on:
   push:
-    paths-ignore:
-      - 'docs/CICD_COMPLETION.md'
-      - 'docs/cicd/**'
-      - 'web/**'
-      - 'tests/browser-access.mjs'
-      - 'tests/browser-account.mjs'
-      - 'tests/browser-network-benchmark.mjs'
-      - 'tests/BROWSER-BENCHMARKS.md'
-      - '.github/workflows/pages.yml'
-      - '.github/workflows/browser-account.yml'
-      - '.github/workflows/browser-access.yml'
-      - '.github/workflows/browser-network-benchmark.yml'
-      - '.github/workflows/infrastructure-qualification.yml'
-      - '.github/workflows/evidence-audit.yml'
-      - '.github/workflows/followup-evidence.yml'
+    paths:
+      - '**'
+      - '!docs/CICD_COMPLETION.md'
+      - '!docs/cicd/**'
+      - 'docs/cicd/media_prerequisites.sh'
+      - '!web/**'
+      - '!tests/browser-access.mjs'
+      - '!tests/browser-account.mjs'
+      - '!tests/browser-network-benchmark.mjs'
+      - '!tests/BROWSER-BENCHMARKS.md'
+      - '!.github/workflows/pages.yml'
+      - '!.github/workflows/browser-account.yml'
+      - '!.github/workflows/browser-access.yml'
+      - '!.github/workflows/browser-network-benchmark.yml'
+      - '!.github/workflows/infrastructure-qualification.yml'
+      - '!.github/workflows/evidence-audit.yml'
+      - '!.github/workflows/followup-evidence.yml'
   pull_request:
-    paths-ignore:
-      - 'docs/CICD_COMPLETION.md'
-      - 'docs/cicd/**'
-      - 'web/**'
-      - 'tests/browser-access.mjs'
-      - 'tests/browser-account.mjs'
-      - 'tests/browser-network-benchmark.mjs'
-      - 'tests/BROWSER-BENCHMARKS.md'
-      - '.github/workflows/pages.yml'
-      - '.github/workflows/browser-account.yml'
-      - '.github/workflows/browser-access.yml'
-      - '.github/workflows/browser-network-benchmark.yml'
-      - '.github/workflows/infrastructure-qualification.yml'
-      - '.github/workflows/evidence-audit.yml'
-      - '.github/workflows/followup-evidence.yml'
+    paths:
+      - '**'
+      - '!docs/CICD_COMPLETION.md'
+      - '!docs/cicd/**'
+      - 'docs/cicd/media_prerequisites.sh'
+      - '!web/**'
+      - '!tests/browser-access.mjs'
+      - '!tests/browser-account.mjs'
+      - '!tests/browser-network-benchmark.mjs'
+      - '!tests/BROWSER-BENCHMARKS.md'
+      - '!.github/workflows/pages.yml'
+      - '!.github/workflows/browser-account.yml'
+      - '!.github/workflows/browser-access.yml'
+      - '!.github/workflows/browser-network-benchmark.yml'
+      - '!.github/workflows/infrastructure-qualification.yml'
+      - '!.github/workflows/evidence-audit.yml'
+      - '!.github/workflows/followup-evidence.yml'
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   media:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5, verified in successful run
@@ -52,12 +56,16 @@ jobs:
             . -> target
             native -> target
           cache-on-failure: false
-      - run: sudo apt-get update && sudo apt-get install -y ffmpeg libopus0 mpv
+      - name: Bounded media prerequisites
+        timeout-minutes: 6
+        run: bash docs/cicd/media_prerequisites.sh
       - run: python3 -m unittest discover -s native -p test_media.py -v
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6, observed in successful extension build
         with:
           python-version: '3.12'
-      - run: python3 -m pip install pygame==2.6.1 av==16.1.0
+      - name: Install existing Python media dependencies
+        timeout-minutes: 3
+        run: python3 -m pip install --retries 3 --timeout 30 pygame==2.6.1 av==16.1.0
       - run: python3 -m unittest discover -s native -p test_control.py -v
       - run: python3 -m unittest discover -s native -p test_gpu_control.py -v
       - run: python3 -m unittest discover -s native -p test_sync.py -v
@@ -72,7 +80,7 @@ jobs:
       - run: timeout 120 python3 -m unittest discover -s native -p test_codec.py -v
       - run: timeout 120 python3 native/media.py --native native/target/release/confluence-native-probe --output recovered.mjpeg --count 30
       - run: ffmpeg -v error -xerror -f mjpeg -i recovered.mjpeg -f null -
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: synthetic-media-loopback
           path: recovered.mjpeg
