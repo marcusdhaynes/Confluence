@@ -2,7 +2,7 @@ name: Dependency paths and remaining artifact readback
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/followup-evidence.yml', 'docs/cicd/trace_candidates.py', 'docs/cicd/windows_target_advisories.py']
+    paths: ['.github/workflows/followup-evidence.yml', 'docs/cicd/trace_candidates.py', 'docs/cicd/windows_target_advisories.py', 'docs/cicd/installer_payload.py', 'docs/cicd/artifact_formats.py']
   workflow_dispatch:
 permissions:
   contents: read
@@ -427,3 +427,78 @@ jobs:
           if [ ! -x "$AAPT" ]; then sdkmanager 'build-tools;35.0.0'; fi
           test -x "$AAPT"
           python3 docs/cicd/artifact_formats.py android packages proof/package-provenance.json 931f57aee69e3b487963f137e2e48a78ca0e5ee2 47253841990 --aapt "$AAPT"
+
+  installer-payload-readback:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: windows-x64
+            os: windows-2022
+          - target: macos-arm64
+            os: macos-15
+          - target: macos-x64
+            os: macos-15-intel
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47249816883
+          name: Confluence-${{ matrix.target }}
+          path: packages
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47249816883
+          name: desktop-provenance-${{ matrix.target }}
+          path: proof
+      - name: Exercise installer payload guard fixtures
+        run: python docs/cicd/installer_payload.py --self-test
+      - name: Verify source identity and exact qualified bytes before installer inspection
+        run: python docs/cicd/artifact_formats.py "${{ matrix.target }}" packages proof/package-provenance.json 266cf1489f729e3e76f79bc201f481400f145495 47249816883
+      - name: Compare isolated Windows installation against qualified portable payload
+        if: runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 6
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dest = Join-Path $env:RUNNER_TEMP ('confluence-payload-' + [guid]::NewGuid())
+          $log = Join-Path $env:RUNNER_TEMP 'confluence-installer-readback.log'
+          $installer = (Resolve-Path 'packages/Confluence-0.1.0-alpha-windows-x64-setup.exe').Path
+          $version = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($installer)
+          Write-Host "Installer product version: $($version.ProductVersion)"
+          if ($version.ProductVersion -ne '0.1.0-alpha') { throw 'Installer version mismatch' }
+          # Original Inno script sets PrivilegesRequired=lowest and postinstall skipifsilent.
+          # Never run on a self-hosted runner or launch the application.
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Hosted runner required' }
+          $arguments = @('/VERYSILENT','/SUPPRESSMSGBOXES','/SP-','/NORESTART','/NOCLOSEAPPLICATIONS','/NORESTARTAPPLICATIONS',('/DIR="' + $dest + '"'),('/LOG="' + $log + '"'))
+          $process = Start-Process -FilePath $installer -ArgumentList $arguments -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Installer exit $($process.ExitCode)" }
+          python docs/cicd/installer_payload.py packages/Confluence-0.1.0-alpha-windows-x64-portable.zip "$dest" windows-x64 266cf1489f729e3e76f79bc201f481400f145495
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Compare mounted read-only macOS disk image against portable payload
+        if: runner.os == 'macOS'
+        shell: bash
+        timeout-minutes: 6
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          BASE="packages/Confluence-0.1.0-alpha-$TARGET"
+          MOUNT=$(mktemp -d)
+          trap 'hdiutil detach "$MOUNT" || true; rmdir "$MOUNT" || true' EXIT
+          hdiutil verify "$BASE.dmg"
+          hdiutil attach -readonly -nobrowse -mountpoint "$MOUNT" "$BASE.dmg"
+          python docs/cicd/installer_payload.py "$BASE-portable.tar.gz" "$MOUNT/Confluence.app" "$TARGET" 266cf1489f729e3e76f79bc201f481400f145495
+          codesign --verify --deep --strict "$MOUNT/Confluence.app"
+          hdiutil detach "$MOUNT"
+          rmdir "$MOUNT"
+          trap - EXIT
