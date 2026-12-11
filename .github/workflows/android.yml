@@ -88,9 +88,7 @@ jobs:
           script: |
             adb install -r android/app/build/outputs/apk/debug/app-debug.apk
             adb install -r android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-            pkg=com.somniel.confluence
-            if [ "$CONFLUENCE_ANDROID_ISOLATED_PREVIEW" = 1 ]; then pkg="$pkg.preview"; fi
-            adb shell am instrument -w -e class com.somniel.confluence.TelevisionTest "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee /tmp/confluence-tv-test.txt
+            if [ "$CONFLUENCE_ANDROID_ISOLATED_PREVIEW" = 1 ]; then runner=com.somniel.confluence.preview.test/androidx.test.runner.AndroidJUnitRunner; else runner=com.somniel.confluence.test/androidx.test.runner.AndroidJUnitRunner; fi; adb shell am instrument -w -e class com.somniel.confluence.TelevisionTest "$runner" | tee /tmp/confluence-tv-test.txt
             grep -F 'OK (2 tests)' /tmp/confluence-tv-test.txt
             python3 android/test_session.py
       - name: Verify the isolated preview archive identity
