@@ -14,6 +14,8 @@ jobs:
   android:
     runs-on: ubuntu-24.04
     timeout-minutes: 55
+    env:
+      CONFLUENCE_ANDROID_ISOLATED_PREVIEW: ${{ github.ref == 'refs/heads/verify/somniel-android-preview' && '1' || '0' }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -68,12 +70,12 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
-          api-level: 35
+          api-level: ${{ env.CONFLUENCE_ANDROID_ISOLATED_PREVIEW == '1' && 34 || 35 }}
           arch: x86_64
           target: google_apis
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
-          script: adb install -r android/app/build/outputs/apk/debug/app-debug.apk && adb install -r android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk && python3 android/test_session.py
+          script: bash android/qualify_preview_install.sh
       - name: Android TV emulator integration
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
@@ -86,9 +88,19 @@ jobs:
           script: |
             adb install -r android/app/build/outputs/apk/debug/app-debug.apk
             adb install -r android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-            adb shell am instrument -w -e class com.somniel.confluence.TelevisionTest com.somniel.confluence.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/confluence-tv-test.txt
+            pkg=com.somniel.confluence
+            if [ "$CONFLUENCE_ANDROID_ISOLATED_PREVIEW" = 1 ]; then pkg="$pkg.preview"; fi
+            adb shell am instrument -w -e class com.somniel.confluence.TelevisionTest "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee /tmp/confluence-tv-test.txt
             grep -F 'OK (2 tests)' /tmp/confluence-tv-test.txt
             python3 android/test_session.py
+      - name: Verify the isolated preview archive identity
+        if: env.CONFLUENCE_ANDROID_ISOLATED_PREVIEW == '1'
+        run: |
+          set -euo pipefail
+          apk=android/app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | grep -F "package: name='com.somniel.confluence.preview'"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk"
+          sha256sum "$apk"
       - name: Record qualified package provenance
         run: |
           python3 - <<'PY'

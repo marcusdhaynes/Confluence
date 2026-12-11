@@ -1,6 +1,7 @@
 """Run a real native desktop host against an Android emulator instrumentation test."""
 import base64,os,pathlib,re,struct,subprocess,tempfile,threading,time,sys
 ROOT=pathlib.Path(__file__).resolve().parent.parent
+RUNNER=('com.somniel.confluence.preview' if os.getenv('CONFLUENCE_ANDROID_ISOLATED_PREVIEW')=='1' else 'com.somniel.confluence')+'.test/androidx.test.runner.AndroidJUnitRunner'
 NATIVE=ROOT/'native'/'target'/'release'/'confluence-native-probe'
 def main():
     with tempfile.TemporaryDirectory() as tmp:
@@ -55,7 +56,7 @@ def main():
             relay_secret=json.loads((keys/'viewer.json').read_text())['key']
             worker=threading.Thread(target=send,daemon=True);worker.start()
             def b64(path):return base64.b64encode(path.read_bytes()).decode()
-            cmd=['adb','shell','am','instrument','-w','-r','-e','endpoint','10.0.2.2:'+addr.rsplit(':',1)[1],'-e','token',token,'-e','hostCert',b64(hc),'-e','hostKey',b64(hk),'-e','viewerCert',b64(vc),'-e','viewerKey',b64(vk),'-e','avc',base64.b64encode(avc).decode(),'-e','opus',base64.b64encode(opus).decode(),'-e','relayAddress','10.0.2.2:'+relay_addr.rsplit(':',1)[1],'-e','relayKey',relay_secret,'com.somniel.confluence.test/androidx.test.runner.AndroidJUnitRunner']
+            cmd=['adb','shell','am','instrument','-w','-r','-e','endpoint','10.0.2.2:'+addr.rsplit(':',1)[1],'-e','token',token,'-e','hostCert',b64(hc),'-e','hostKey',b64(hk),'-e','viewerCert',b64(vc),'-e','viewerKey',b64(vk),'-e','avc',base64.b64encode(avc).decode(),'-e','opus',base64.b64encode(opus).decode(),'-e','relayAddress','10.0.2.2:'+relay_addr.rsplit(':',1)[1],'-e','relayKey',relay_secret,RUNNER]
             test='com.somniel.confluence.NativeSessionTest#timestampedDesktopStreamDeliversBothTracks'
             runner=cmd[-1]
             instrument(cmd[:-1]+['-e','class','com.somniel.confluence.NativeSessionTest','-e','notClass',test,runner],6,'Legacy Android integration')
