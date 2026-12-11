@@ -1,0 +1,36 @@
+name: Publish exact Android preview
+on:
+  push:
+    branches: [publish/verified-preview-20261211]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  promote:
+    if: github.repository == 'marcusdhaynes/Confluence'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SRC: 14954a23659278e02a975334bcc7db2776d1a1f1
+      RUN: "48793143847"
+      ARTIFACT: "16526683421"
+      INNER: app-debug.apk
+      FILE: Confluence-Android-Preview.apk
+      EXPECT: f4dff926e559e36f1f8800f7a47dcc7344b3b0b8f6a1400e01d0d1dc2f7ae112
+      TAG: preview-apk-20261211-14954a2365
+    steps:
+      - name: Publish only the qualified bytes
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          test "$(gh api "repos/$repo/actions/runs/$RUN" --jq .head_sha)" = "$SRC"
+          test "$(gh api "repos/$repo/actions/runs/$RUN" --jq .conclusion)" = success
+          test "$(gh api "repos/$repo/actions/artifacts/$ARTIFACT" --jq .workflow_run.id)" = "$RUN"
+          gh api "repos/$repo/actions/artifacts/$ARTIFACT/zip" > candidate.zip
+          test "$(zipinfo -1 candidate.zip | grep -Fxc "$INNER")" = 1
+          unzip -p candidate.zip "$INNER" > "$FILE"
+          printf '%s  %s\n' "$EXPECT" "$FILE" | sha256sum --check --strict
+          printf '%s  %s\n' "$EXPECT" "$FILE" > SHA256SUMS.txt
+          gh release create "$TAG" "$FILE" SHA256SUMS.txt -R "$repo" --target "$SRC" --prerelease --latest=false --title "Android preview (December 11, 2026)" --notes "Separately installable Android preview (com.somniel.confluence.preview). Not a Play Store or in-place update build. Android phone and TV emulators passed the existing consent and authorized-session tests, with exact APK identity and signing readback. Physical devices and production accounts were not tested. Exact qualification: https://github.com/$repo/actions/runs/$RUN . SHA-256: $EXPECT."
