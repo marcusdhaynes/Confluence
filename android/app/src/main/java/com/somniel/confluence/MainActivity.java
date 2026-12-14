@@ -34,9 +34,18 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle state){
         super.onCreate(state);tv=TvUi.isTelevision(this);getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         certFile=new File(getNoBackupFilesDir(),"viewer-cert.der");keyFile=new File(getNoBackupFilesDir(),"viewer-key.der");
-        root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(tv?TvUi.dp(this,36):20,tv?TvUi.dp(this,24):16,tv?TvUi.dp(this,36):20,tv?TvUi.dp(this,24):16);root.setBackgroundColor(0xff101a26);
+        root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(0xff101a26);
+        // Edge-to-edge (targetSdk 35): keep content clear of status/navigation
+        // bars and display cutout instead of drawing underneath them.
+        final int baseLeft=tv?TvUi.dp(this,36):20,baseTop=tv?TvUi.dp(this,24):16,baseRight=tv?TvUi.dp(this,36):20,baseBottom=tv?TvUi.dp(this,24):16;
+        root.setPadding(baseLeft,baseTop,baseRight,baseBottom);
+        root.setOnApplyWindowInsetsListener((view,insets)->{
+            android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
+            if(immersive)view.setPadding(0,0,0,0);else view.setPadding(baseLeft+bars.left,baseTop+bars.top,baseRight+bars.right,baseBottom+bars.bottom);
+            return insets;
+        });
         TextView title=text("CONFLUENCE");title.setTextSize(tv?30:26);root.addView(title);
-        status=text(tv?"Television viewer · D-pad / controller · H.264 / MJPEG":"Native Android preview · H.264 / MJPEG");root.addView(status);
+        status=text(tv?"Television viewer · D-pad / controller · H.264 / MJPEG":"Native Android · H.264 / MJPEG");root.addView(status);
         setup=new LinearLayout(this);setup.setOrientation(LinearLayout.VERTICAL);
         scroll=new ScrollView(this);if(tv)scroll.setFillViewport(true);scroll.addView(setup);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,3));
         address=input("Host IPv4:port",false);token=input("64-character pairing token",true);
@@ -280,7 +289,7 @@ public final class MainActivity extends Activity {
         if(android.os.Build.VERSION.SDK_INT>=30){
             WindowInsetsController c=getWindow().getInsetsController();if(c!=null){if(immersive){c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);c.hide(WindowInsets.Type.systemBars());}else c.show(WindowInsets.Type.systemBars());}
         }else getWindow().getDecorView().setSystemUiVisibility(immersive?5894:0);
-        root.setPadding(immersive?0:tv?TvUi.dp(this,36):20,immersive?0:tv?TvUi.dp(this,24):16,immersive?0:tv?TvUi.dp(this,36):20,immersive?0:tv?TvUi.dp(this,24):16);
+        root.requestApplyInsets();
     }
     @Override public boolean dispatchKeyEvent(android.view.KeyEvent event){
         Session s=active;int code=event.getKeyCode();

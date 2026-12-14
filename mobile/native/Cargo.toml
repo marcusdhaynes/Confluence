@@ -14,3 +14,9 @@ rcgen = { version = "0.13", default-features = false, features = ["ring"] }
 tokio = { version = "1", features = ["rt", "time", "io-util", "net", "macros"] }
 ring = "0.17"
 confluence-engine = { path = "../.." }
+
+[profile.release]
+# .so shipped with .debug sections; strip symbols from the APK library.
+strip = true
+lto = "thin"
+codegen-units = 1
