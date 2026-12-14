@@ -18,3 +18,4 @@ await import('./account-ui.mjs?v=20261203-browser-first');
 const {startViewportLayout}=await import('./viewport-layout.mjs?v=20261202-quick-connect');startViewportLayout();
 
 const {mountDiagnostics}=await import('./diagnostics-ui.mjs?v=4');mountDiagnostics();
+try{await import('./updates.mjs?v=20261214');}catch{}
