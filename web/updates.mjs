@@ -7,6 +7,16 @@ export const GITHUB_REPO = 'marcusdhaynes/Confluence';
 export const CURRENT_VERSION = '0.1.0';
 const RELEASES_URL = `https://api.github.com/repos/${GITHUB_REPO}/releases?per_page=30`;
 const dismissedKey = (v) => `updates:dismissed:${v}`;
+// Web builds are always current: never check or show updates on plain web.
+// Only a native shell (Tauri/Capacitor) wrapping this UI may run the check;
+// no current Confluence native app loads web/ (Android is Java, desktop is
+// tkinter with its own updater), so this stays inert until one does.
+export function isNativeContext() {
+  try {
+    return '__TAURI_INTERNALS__' in window || '__TAURI__' in window ||
+      window.Capacitor?.isNativePlatform?.() === true;
+  } catch { return false; }
+}
 
 function parseSemver(v) {
   return String(v).replace(/^v/i, '').split('.').map((p) => parseInt(p, 10) || 0);
@@ -20,6 +30,7 @@ function isNewer(candidate, current) {
   return false;
 }
 export async function checkForUpdate() {
+  if (!isNativeContext()) return null;
   const res = await fetch(RELEASES_URL, { headers: { Accept: 'application/vnd.github+json' } });
   if (!res.ok) return null;
   const releases = await res.json();
@@ -105,5 +116,7 @@ function mountUpdates() {
   if (settings && !document.getElementById('somniel-updates')) settings.appendChild(updatesSection());
 }
 
-mountUpdates();
-checkForUpdate().then((info) => { latestInfo = info; showRibbon(info); sectionRenderers.forEach((r) => r()); }).catch(() => {});
+if (isNativeContext()) {
+  mountUpdates();
+  checkForUpdate().then((info) => { latestInfo = info; showRibbon(info); sectionRenderers.forEach((r) => r()); }).catch(() => {});
+}
