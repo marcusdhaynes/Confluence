@@ -1,0 +1,77 @@
+name: Exact released signed APK offline fresh launch
+on:
+  push:
+    branches: [verify/exact-native-apk-launch]
+permissions:
+  contents: read
+jobs:
+  exact:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: android-actions/setup-android@v4
+        with: {packages: 'platform-tools platforms;android-35 build-tools;35.0.0'}
+      - name: Verify immutable official public APK
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 2 --proto '=https' -o "$RUNNER_TEMP/exact.apk" https://github.com/marcusdhaynes/Confluence/releases/download/v0.1.233/Confluence-Android.apk
+          printf '%s  %s\n' '54f2feb2f2ca07db17ba0516a145bc5924a8619cfc5d34e58a8235d26580f868' "$RUNNER_TEMP/exact.apk" | sha256sum -c -
+          TOOLS="$ANDROID_HOME/build-tools/35.0.0"
+          "$TOOLS/apksigner" verify --verbose --print-certs "$RUNNER_TEMP/exact.apk" | tee "$RUNNER_TEMP/cert.txt"
+          grep -q 'Verified using v2 scheme.*: true' "$RUNNER_TEMP/cert.txt"
+          grep -q 'Verified using v3 scheme.*: true' "$RUNNER_TEMP/cert.txt"
+          ACTUAL=$(grep -oE 'certificate SHA-256 digest: [0-9a-fA-F:]+' "$RUNNER_TEMP/cert.txt" | sed 's/.*: //' | tr -d ':' | tr 'A-F' 'a-f' | sort -u)
+          test "$ACTUAL" = 'e79ae77b77896f13a0edfcf129fd5992ff03bc738aeeddac9fec87bff63f6423'
+          "$TOOLS/aapt" dump badging "$RUNNER_TEMP/exact.apk" | tee "$RUNNER_TEMP/badging.txt"
+          grep -F "package: name='com.somniel.confluence'" "$RUNNER_TEMP/badging.txt"
+          "$TOOLS/zipalign" -c -p 4 "$RUNNER_TEMP/exact.apk"
+      - name: Create isolated emulator-only acceptance script
+        run: |
+          cat > "$RUNNER_TEMP/qualify.sh" <<'EOF'
+          set -euo pipefail
+          pkg='com.somniel.confluence'
+          test "$(adb get-serialno)" = emulator-5554
+          test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1
+          adb shell getprop ro.product.cpu.abilist
+          adb shell getprop ro.dalvik.vm.native.bridge
+          adb shell getprop ro.product.cpu.abilist | tr -d '\r' | tr ',' '\n' | grep -Fx 'arm64-v8a' || { echo 'ARM64 ABI absent; stop without install'; exit 1; }
+          if adb shell pm path "$pkg" | grep -q '^package:'; then exit 1; fi
+          adb shell cmd connectivity airplane-mode enable
+          adb shell svc wifi disable
+          adb shell svc data disable
+          test "$(adb shell settings get global airplane_mode_on | tr -d '\r')" = 1
+          test "$(adb shell settings get global wifi_on | tr -d '\r')" = 0
+          adb install "$RUNNER_TEMP/exact.apk" | grep -F 'Success'
+          adb shell pm path "$pkg" | grep -q '^package:'
+          adb shell dumpsys package "$pkg" | grep -E 'versionCode=|primaryCpuAbi=' | head -5
+          component=$(adb shell cmd package resolve-activity --brief "$pkg" | tr -d '\r' | tail -1)
+          [[ "$component" == "$pkg/"* ]]
+          adb shell am start -W -n "$component" | grep 'Status: ok'
+          for i in $(seq 1 20); do
+            adb shell uiautomator dump /sdcard/exact-apk-ui.xml >/dev/null 2>&1 || true
+            adb shell cat /sdcard/exact-apk-ui.xml > "$RUNNER_TEMP/ui.xml" || true
+            if grep -q "package=\"$pkg\"" "$RUNNER_TEMP/ui.xml" && grep -Eqi 'Choose trusted host certificate|No trusted host certificate selected' "$RUNNER_TEMP/ui.xml"; then
+              adb shell pidof "$pkg"
+              adb shell dumpsys activity activities > "$RUNNER_TEMP/activities.txt"
+              grep -E 'mResumedActivity|topResumedActivity' "$RUNNER_TEMP/activities.txt" | grep -F "$pkg"
+              echo 'PASS exact released signed APK installed and foreground UI rendered offline; no sign-in, remote session or user data used'
+              exit 0
+            fi
+            sleep 2
+          done
+          adb shell cat /sdcard/exact-apk-ui.xml || true
+          exit 1
+          EOF
+      - name: Enable KVM access
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_5
+          disable-animations: true
+          script: bash "$RUNNER_TEMP/qualify.sh"
