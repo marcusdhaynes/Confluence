@@ -46,10 +46,48 @@ jobs:
           adb shell dumpsys package "$pkg" | grep -E 'versionCode=|primaryCpuAbi=' | head -5
           component=$(adb shell cmd package resolve-activity --brief "$pkg" | tr -d '\r' | tail -1)
           [[ "$component" == "$pkg/"* ]]
+          adb logcat -c
           adb shell am start -W -n "$component" | grep 'Status: ok'
+          # Identify only the unrelated system launcher ANR, never an app ANR.
+          cat > "$RUNNER_TEMP/launcher_dialog.py" <<'PY'
+          import pathlib, re, sys, xml.etree.ElementTree as ET
+          try:
+              root=ET.parse(sys.argv[1])
+          except (ET.ParseError, OSError):
+              raise SystemExit(1)
+          nodes=list(root.iter("node"))
+          titles=[n for n in nodes if n.get("package")=="android" and n.get("resource-id")=="android:id/alertTitle" and n.get("text")=="Pixel Launcher isn't responding"]
+          closes=[n for n in nodes if n.get("package")=="android" and n.get("resource-id")=="android:id/aerr_close" and n.get("text")=="Close app" and n.get("enabled")=="true"]
+          if len(titles)!=1 or len(closes)!=1:
+              raise SystemExit(1)
+          points=[int(x) for x in re.findall(r"\d+",closes[0].get("bounds",""))]
+          if len(points)!=4:
+              raise SystemExit(1)
+          x1,y1,x2,y2=points
+          print((x1+x2)//2,(y1+y2)//2)
+          PY
+          dismissed=0
+          verify_no_app_crash(){
+            adb logcat -d -b events -s am_anr am_crash > "$RUNNER_TEMP/app-events.txt" || return 1
+            adb logcat -d -b crash > "$RUNNER_TEMP/app-crash.txt" || return 1
+            if grep -F "$pkg" "$RUNNER_TEMP/app-events.txt" "$RUNNER_TEMP/app-crash.txt"; then
+              echo 'Application crash or ANR recorded'
+              return 1
+            fi
+          }
           for i in $(seq 1 20); do
             adb shell uiautomator dump /sdcard/exact-apk-ui.xml >/dev/null 2>&1 || true
             adb shell cat /sdcard/exact-apk-ui.xml > "$RUNNER_TEMP/ui.xml" || true
+            if coords=$(python3 "$RUNNER_TEMP/launcher_dialog.py" "$RUNNER_TEMP/ui.xml"); then
+              test "$dismissed" -lt 2
+              read -r x y <<< "$coords"
+              adb shell input tap "$x" "$y"
+              dismissed=$((dismissed+1))
+              echo 'Dismissed independently identified Pixel Launcher system ANR only'
+              sleep 2
+              continue
+            fi
+            verify_no_app_crash
             if grep -q "package=\"$pkg\"" "$RUNNER_TEMP/ui.xml" && grep -Eqi 'Choose trusted host certificate|No trusted host certificate selected' "$RUNNER_TEMP/ui.xml"; then
               adb shell pidof "$pkg"
               adb shell dumpsys activity activities > "$RUNNER_TEMP/activities.txt"
@@ -60,6 +98,7 @@ jobs:
             sleep 2
           done
           adb shell cat /sdcard/exact-apk-ui.xml || true
+          verify_no_app_crash
           exit 1
           EOF
       - name: Enable KVM access
