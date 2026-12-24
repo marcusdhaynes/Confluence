@@ -1,0 +1,48 @@
+name: Verify exact current Confluence canonical static Pages authority (read only)
+on:
+  push:
+    branches: [verify/confluence-current-pages-authority]
+    paths: [.github/workflows/verify-confluence-current-pages-authority.yml]
+permissions:
+  contents: read
+jobs:
+  authority:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, fetch-depth: 0}
+      - name: Confirm exact approved source and workflow-only changes
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = marcusdhaynes/Confluence
+          test "$GITHUB_REF" = refs/heads/verify/confluence-current-pages-authority
+          source=1fb3d789d562aaf98f43e2eed55ea7900b0a26d9
+          test "$(git rev-parse "$source:web")" = f16c6b70fb71ce0e4944e373b11acc8c3d4f27b7
+          test "$(git diff --name-only "$source" HEAD)" = .github/workflows/verify-confluence-current-pages-authority.yml
+          git diff --exit-code "$source" HEAD -- web native distbuild
+      - name: Compare all exact public static files to pinned Git web tree without executing anything
+        run: |
+          python3 - <<'PY'
+          import concurrent.futures,hashlib,pathlib,subprocess,urllib.request,urllib.parse,re
+          base='https://marcusdhaynes.github.io/Confluence/'
+          source='1fb3d789d562aaf98f43e2eed55ea7900b0a26d9'
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs): return None
+          op=urllib.request.build_opener(NoRedirect)
+          paths=subprocess.check_output(['git','ls-tree','-r','--name-only',source,'web'],text=True).splitlines()
+          assert len(paths)==43 and all(re.fullmatch(r'web/[a-zA-Z0-9._-]+',p) for p in paths)
+          def run(p):
+              raw=subprocess.check_output(['git','show',source+':'+p]); url=base+urllib.parse.quote(p[4:])+'?authority='+source
+              req=urllib.request.Request(url,headers={'User-Agent':'Somniel-static-authority-readonly/1','Cache-Control':'no-cache','Accept-Encoding':'identity'})
+              try:
+                  with op.open(req,timeout=30) as res:
+                      assert res.status==200 and res.geturl()==url
+                      live=res.read(len(raw)+1)
+                  return (p,'exact' if raw==live else 'DIFF',len(raw),len(live),hashlib.sha256(raw).hexdigest(),hashlib.sha256(live).hexdigest())
+              except Exception as e: return (p,'HTTP_ERROR',type(e).__name__,str(e))
+          with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex: results=list(ex.map(run,paths))
+          for row in results: print(*row)
+          assert all(r[1]=='exact' for r in results), 'Canonical public source mismatch/HTTP unavailable; HOLD'
+          print('PASS current canonical static public source exact all 43 files, no app execution')
+          PY
