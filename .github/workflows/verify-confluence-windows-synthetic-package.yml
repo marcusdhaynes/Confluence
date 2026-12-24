@@ -53,13 +53,13 @@ jobs:
           $rules=@(); $n=0
           foreach($p in $exe) {
             $n++; $rule="ConfluenceHeldIsolation-$n"
-            New-NetFirewallRule -Name $rule -DisplayName $rule -Direction Outbound -Action Block -Enabled True -Profile Any -Program $p -RemoteAddress '0.0.0.0-126.255.255.255','128.0.0.0-255.255.255.255','::/0' | Out-Null
+            New-NetFirewallRule -Name $rule -DisplayName $rule -Direction Outbound -Action Block -Enabled True -Profile Any -Program $p -RemoteAddress Any | Out-Null
             $r=Get-NetFirewallRule -Name $rule
             if($r.Enabled -ne 'True' -or $r.Direction -ne 'Outbound' -or $r.Action -ne 'Block' -or ($r|Get-NetFirewallApplicationFilter).Program -ne $p) { throw 'Firewall rule mismatch' }
             $addresses=@(($r|Get-NetFirewallAddressFilter).RemoteAddress)
-            if($addresses.Count -ne 3 -or '::/0' -notin $addresses -or '0.0.0.0-126.255.255.255' -notin $addresses -or '128.0.0.0-255.255.255.255' -notin $addresses) { throw 'Firewall address scope mismatch' }
+            if($addresses.Count -ne 1 -or $addresses[0] -ne 'Any') { throw 'Firewall address scope mismatch' }
           }
-          Write-Host "PASS verified $n application-specific deny rules; only IPv4 loopback excluded; no app launch yet"
+          Write-Host "PASS verified $n application-specific deny rules; all destinations blocked (no allow-list exceptions); actual loopback viability mandatory; no app launch yet"
       - name: Restricted-token build and install, actual synthetic consent UI, loopback viewing and uninstall
         shell: pwsh
         run: |
