@@ -1,0 +1,85 @@
+name: Held exact Confluence Windows synthetic consent package qualification
+on:
+  push:
+    branches: [verify/confluence-windows-synthetic-package]
+    paths: [.github/workflows/verify-confluence-windows-synthetic-package.yml, scripts/verify-confluence-windows-synthetic.py]
+permissions:
+  contents: read
+jobs:
+  held:
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, fetch-depth: 0}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with: {toolchain: '1.100.1'}
+      - name: Exact existing source, trusted declared CI prerequisites and proof
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          if ($env:GITHUB_REPOSITORY -ne 'marcusdhaynes/Confluence' -or $env:GITHUB_REF -ne 'refs/heads/verify/confluence-windows-synthetic-package') { throw 'Wrong scope' }
+          $source='1fb3d789d562aaf98f43e2eed55ea7900b0a26d9'
+          $diff=@(git diff --name-only $source HEAD); if (($diff | Sort-Object) -join ',' -ne '.github/workflows/verify-confluence-windows-synthetic-package.yml,scripts/verify-confluence-windows-synthetic.py') { throw 'Unexpected source diff' }
+          $src=Join-Path $env:RUNNER_TEMP 'confluence-exact-source'
+          git worktree add --detach $src $source; if ($LASTEXITCODE) { throw 'worktree' }
+          if ((git -C $src rev-parse HEAD) -ne $source -or (git -C $src rev-parse HEAD:web) -ne 'f16c6b70fb71ce0e4944e373b11acc8c3d4f27b7') { throw 'source authority' }
+          choco install ffmpeg -y --no-progress; if ($LASTEXITCODE) { throw 'FFmpeg prerequisite' }
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress; if ($LASTEXITCODE) { throw 'Inno prerequisite' } }
+          $ff=@(Get-ChildItem 'C:\ProgramData\chocolatey\lib\ffmpeg\tools' -Recurse -Filter ffmpeg.exe -File)
+          if ($ff.Count -ne 1 -or -not (Test-Path (Join-Path $ff[0].Directory.FullName 'ffplay.exe'))) { throw 'Exact trusted FFmpeg/FFplay binaries not resolved' }
+          $bin=$ff[0].Directory.FullName
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Append
+          "CONFLUENCE_FFMPEG_DIR=$bin" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "CONFLUENCE_EXACT_SOURCE=$src" | Out-File -FilePath $env:GITHUB_ENV -Append
+          python -m pip install -r "$src\distbuild\requirements.txt"; if ($LASTEXITCODE) { throw 'Python dependencies' }
+          $env:PATH="$bin;$env:PATH"
+          python --version; rustc --version; cargo --version; python -m pip show pyinstaller pygame av
+          & "$bin\ffmpeg.exe" -version | Select-Object -First 1
+          & "$bin\ffplay.exe" -version | Select-Object -First 1
+          Get-FileHash "$bin\ffmpeg.exe","$bin\ffplay.exe","${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" -Algorithm SHA256 | Format-Table -AutoSize
+      - name: Enforce disposable runner app/runtime external egress deny and permit loopback only
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $src=$env:CONFLUENCE_EXACT_SOURCE; $install=Join-Path $env:RUNNER_TEMP 'confluence-fixture-install'
+          if (Test-Path $install) { throw 'Install directory must be new' }
+          "CONFLUENCE_TEST_INSTALL=$install" | Out-File -FilePath $env:GITHUB_ENV -Append
+          if (@(Get-NetFirewallProfile | Where-Object {-not $_.Enabled}).Count) { throw 'Firewall profile disabled' }
+          $exe=@("$src\dist\Confluence\Confluence.exe","$src\dist\Confluence\confluence-native-probe.exe","$src\release-out\Confluence-0.1.0-alpha-windows-x64-setup.exe","$install\Confluence.exe","$install\confluence-native-probe.exe","$install\unins000.exe","$env:CONFLUENCE_FFMPEG_DIR\ffmpeg.exe","$env:CONFLUENCE_FFMPEG_DIR\ffplay.exe",(Get-Command python.exe).Source)
+          $mpv=Get-Command mpv.exe -ErrorAction SilentlyContinue; if($mpv){$exe += $mpv.Source}
+          $rules=@(); $n=0
+          foreach($p in $exe) {
+            $n++; $rule="ConfluenceHeldIsolation-$n"
+            New-NetFirewallRule -Name $rule -DisplayName $rule -Direction Outbound -Action Block -Enabled True -Profile Any -Program $p -RemoteAddress '0.0.0.0-126.255.255.255','128.0.0.0-255.255.255.255','::/0' | Out-Null
+            $r=Get-NetFirewallRule -Name $rule
+            if($r.Enabled -ne 'True' -or $r.Direction -ne 'Outbound' -or $r.Action -ne 'Block' -or ($r|Get-NetFirewallApplicationFilter).Program -ne $p) { throw 'Firewall rule mismatch' }
+            $addresses=@(($r|Get-NetFirewallAddressFilter).RemoteAddress)
+            if($addresses.Count -ne 3 -or '::/0' -notin $addresses -or '0.0.0.0-126.255.255.255' -notin $addresses -or '128.0.0.0-255.255.255.255' -notin $addresses) { throw 'Firewall address scope mismatch' }
+          }
+          Write-Host "PASS verified $n application-specific deny rules; only IPv4 loopback excluded; no app launch yet"
+      - name: Restricted-token build and install, actual synthetic consent UI, loopback viewing and uninstall
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          python scripts/verify-confluence-windows-synthetic.py --run-restricted
+          if($LASTEXITCODE){throw 'Restricted fixture held: failure, no release'}
+      - name: Remove disposable runner isolation rules
+        if: always()
+        shell: pwsh
+        run: |
+          Get-NetFirewallRule -Name 'ConfluenceHeldIsolation-*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Confluence-held-synthetic-evidence
+          path: ${{ runner.temp }}/confluence-synthetic-evidence/*.json
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: Confluence-held-unsigned-current-windows-setup
+          path: ${{ runner.temp }}/confluence-exact-source/release-out/Confluence-0.1.0-alpha-windows-x64-setup.exe
+          if-no-files-found: error
