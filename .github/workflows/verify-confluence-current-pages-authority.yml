@@ -31,7 +31,7 @@ jobs:
               def redirect_request(self,*args,**kwargs): return None
           op=urllib.request.build_opener(NoRedirect)
           paths=subprocess.check_output(['git','ls-tree','-r','--name-only',source,'web'],text=True).splitlines()
-          assert len(paths)==43 and all(re.fullmatch(r'web/[a-zA-Z0-9._-]+',p) for p in paths)
+          assert len(paths)==46 and sorted(paths)==["web/UX.md","web/account-fit.mjs","web/account-manager.mjs","web/account-ui.mjs","web/account.mjs","web/account.test.mjs","web/adaptive.mjs","web/adaptive.test.mjs","web/app.mjs","web/auth-diagnostic.mjs","web/bootstrap.mjs","web/browser-collaboration.mjs","web/browser-collaboration.test.mjs","web/browser-recovery.mjs","web/browser-recovery.test.mjs","web/dashboard.mjs","web/diagnostics-ui.mjs","web/diagnostics.mjs","web/diagnostics.test.mjs","web/file-pacing.mjs","web/file-pacing.test.mjs","web/friends.mjs","web/friends.test.mjs","web/ice-startup.mjs","web/ice-startup.test.mjs","web/ice.mjs","web/ice.test.mjs","web/index.html","web/native-host-link.mjs","web/native-link-probe.mjs","web/native-link.html","web/owned-devices.mjs","web/playout.mjs","web/playout.test.mjs","web/screen-metrics.mjs","web/screen-metrics.test.mjs","web/screen-playback.mjs","web/screen-playback.test.mjs","web/signaling.mjs","web/signaling.test.mjs","web/social-ui.mjs","web/somniel-identity.mjs","web/somniel-login-recovery.mjs","web/style.css","web/updates.mjs","web/viewport-layout.mjs"]
           def run(p):
               raw=subprocess.check_output(['git','show',source+':'+p]); url=base+urllib.parse.quote(p[4:])+'?authority='+source
               req=urllib.request.Request(url,headers={'User-Agent':'Somniel-static-authority-readonly/1','Cache-Control':'no-cache','Accept-Encoding':'identity'})
@@ -44,5 +44,5 @@ jobs:
           with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex: results=list(ex.map(run,paths))
           for row in results: print(*row)
           assert all(r[1]=='exact' for r in results), 'Canonical public source mismatch/HTTP unavailable; HOLD'
-          print('PASS current canonical static public source exact all 43 files, no app execution')
+          print('PASS current canonical static public source exact all 46 files, no app execution')
           PY
