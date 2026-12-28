@@ -2,7 +2,7 @@
 export const PROJECT='https://tbrqqjrzknhdnwcpkqro.supabase.co';
 export const PUBLIC_KEY="sb_publishable_BlALANbrrBPf_0IHiuL7HQ_55P6XiTS";
 export const SOCIAL_PROVIDERS=Object.freeze(['apple','google','azure','github','custom:amazon','facebook','twitter','linkedin_oidc','custom:tiktok','custom:reddit','custom:snapchat','custom:telegram','custom:line','discord','twitch']);
-export function oauthURL(provider,redirectTo,challenge){
+export function oauthURL(provider,redirectTo,challenge,{ownerConsent=false}={}){
  if(!SOCIAL_PROVIDERS.includes(provider))throw Error('Unsupported sign-in provider.');
  if(typeof challenge!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(challenge))throw Error('Invalid authentication challenge.');
  const target=new URL(redirectTo);
@@ -11,6 +11,7 @@ export function oauthURL(provider,redirectTo,challenge){
  const params={provider,redirect_to:target.href,code_challenge:challenge,code_challenge_method:'s256'};
  for(const [key,value] of Object.entries(params))url.searchParams.set(key,value);
  if(provider==='github')url.searchParams.set('scopes','user:email');
+ if(provider==='custom:telegram'&&ownerConsent===true)url.searchParams.set('scopes','openid profile');
  return url.href;
 }
 export class SomnielIdentity {
@@ -60,10 +61,10 @@ export class SomnielIdentity {
     const token=this.#token;this.clear();
     if(token)await this.request('/auth/v1/logout?scope='+(everywhere?'global':'local'),{},token);
   }
-  async authenticatedToken(){
+  async authenticatedToken({forceRefresh=false}={}){
     if(!this.#token)throw Error('Sign in first.');
     const gen=this.#generation;
-    if(this.clock()+30000>=this.#expires){
+    if(forceRefresh||this.clock()+30000>=this.#expires){
       if(!this.#refreshing){
         const refresh=this.#refresh;
         this.#refreshing=(async()=>{

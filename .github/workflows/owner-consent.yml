@@ -1,0 +1,16 @@
+name: Shellagram owner consent contract
+on:
+  push:
+    branches: [owner-consent-release]
+permissions:
+  contents: read
+jobs:
+  adapter:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --check web/bootstrap.mjs && node --check web/account-ui.mjs
+      - run: node --test tests/owner-consent.test.mjs web/account.test.mjs

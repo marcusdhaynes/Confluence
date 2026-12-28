@@ -8,11 +8,25 @@ try{
  if(!compatible(panel))throw Error('Incompatible Somniel Login contract');
 }catch{source='recovery';panel=await import('./somniel-login-recovery.mjs?v=20261202-global');}
 const root=document.getElementById('somnielLoginMount');
-panel.mountSomnielLogin(root,{appName:'your Confluence workspace',inlineAccount:true});root.dataset.source=source;root.dataset.somnielVersion=panel.VERSION;window.ConfluenceSomnielPanel=panel;
+let ownerAdapter=null;
+const ownerCallback='https://marcusdhaynes.github.io/Confluence/';
+if(source==='live'&&location.origin+location.pathname===ownerCallback){
+ try{
+  const base='https://marcusdhaynes.github.io/Somniel/somniel-login/v1/';
+  const [{account},client,config]=await Promise.all([import('./account.mjs?v=20261202-quick-connect'),import(base+'direct-owner-consent-client.mjs'),import(base+'shellagram-owner-consent-config.mjs')]);
+  const appId='confluence-pages',c=config.qualifiedShellagramOwnerConsent(appId,ownerCallback);
+  if(c)ownerAdapter=client.createDirectOwnerConsentAdapter({identity:account,storage:sessionStorage,appId,...c,postLaunch:({action,launch})=>{
+    const f=document.createElement('form');f.method='POST';f.action=action;f.target='_top';
+    const i=document.createElement('input');i.type='hidden';i.name='launch';i.value=launch;f.append(i);document.body.append(f);f.submit();
+  }});
+ }catch{}
+}
+const login=panel.mountSomnielLogin(root,{appName:'your Confluence workspace',inlineAccount:true,shellagramConsent:ownerAdapter?{officialOwnerApprovalReady:true,startOfficialOwnerApproval:args=>ownerAdapter.afterPkce(args)}:null});
+window.ConfluenceOwnerAdapter=ownerAdapter;window.ConfluenceOwnerConsent=login?.shellagramConsent;root.dataset.source=source;root.dataset.somnielVersion=panel.VERSION;window.ConfluenceSomnielPanel=panel;
 await import('./app.mjs?v=20261203-weak-link');
 await import('./social-ui.mjs?v=20261202-permissions1080');
 await import('./dashboard.mjs?v=20261203-browser-first');
-await import('./account-ui.mjs?v=20261203-browser-first');
+await import('./account-ui.mjs?v=owner-consent-1');
 
 
 const {startViewportLayout}=await import('./viewport-layout.mjs?v=20261202-quick-connect');startViewportLayout();
