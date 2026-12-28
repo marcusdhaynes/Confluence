@@ -14,3 +14,8 @@ jobs:
           node-version: '22'
       - run: node --check web/bootstrap.mjs && node --check web/account-ui.mjs
       - run: node --test tests/owner-consent.test.mjs web/account.test.mjs
+      - name: Exact canonical consent adapter fixture
+        run: |
+          mkdir -p _ownerfixtures
+          for file in direct-owner-consent-client.mjs shellagram-consent-intent.mjs; do curl --fail --silent --show-error --location "https://raw.githubusercontent.com/marcusdhaynes/Somniel/5f54ccd3c66c5e3d49b36ba36257f76569d9467e/public/somniel-login/v1/$file" -o "_ownerfixtures/$file"; done
+      - run: node --experimental-vm-modules --test tests/owner-consent-behavior.test.mjs
