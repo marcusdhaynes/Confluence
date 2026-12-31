@@ -62,7 +62,7 @@ jobs:
           - browser: webkit
             os: ubuntu-24.04
           - browser: webkit
-            os: macos-14
+            os: macos-15
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
@@ -74,7 +74,10 @@ jobs:
           node-version: '22'
       - run: npm install --no-save --package-lock=false --fetch-retries=3 --fetch-retry-mintimeout=1000 --fetch-retry-maxtimeout=10000 --fetch-timeout=60000 playwright@1.56.1
       - run: npx playwright install --with-deps chromium ${{ matrix.browser }}
-      - run: |
+      - env:
+          # Explicit opt-in only for the disposable macOS+WebKit direct-ICE fixture.
+          CONFLUENCE_SYNTHETIC_MACOS_DIRECT_ICE: ${{ matrix.os == 'macos-15' && matrix.browser == 'webkit' && '1' || '0' }}
+        run: |
           python3 -m http.server 8000 --directory web &
           SERVER=$!
           trap 'kill "$SERVER" || true' EXIT
