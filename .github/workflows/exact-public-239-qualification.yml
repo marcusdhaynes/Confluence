@@ -1,0 +1,73 @@
+name: Verify exact public Confluence 239 Android identity migration
+on:
+  push:
+    branches: ['qualify/confluence-public-239-native']
+permissions:
+  contents: read
+jobs:
+  exact-public-android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Confirm exact released parent and qualification-only diff
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 2f2c99273c6d015b624ea23186f0982eeb2e65f8
+          git diff --exit-code HEAD^ HEAD -- android/app/src/main web
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: 'platform-tools'
+      - name: Independently verify both publicly released original APKs (no signing or rebuilding)
+        run: |
+          set -euo pipefail
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          curl -fsSL --retry 3 https://github.com/marcusdhaynes/Confluence/releases/download/v0.1.233/Confluence-Android.apk -o "$RUNNER_TEMP/confluence-public-233.apk"
+          curl -fsSL --retry 3 https://github.com/marcusdhaynes/Confluence/releases/download/v0.1.239/Confluence-Android.apk -o "$RUNNER_TEMP/confluence-public-239.apk"
+          printf '%s  %s\n' 54f2feb2f2ca07db17ba0516a145bc5924a8619cfc5d34e58a8235d26580f868 "$RUNNER_TEMP/confluence-public-233.apk" | sha256sum -c -
+          printf '%s  %s\n' ed86a4d4ab8778d08bfbfef65fa5b4c0309206347d349baf193a9b68e7ed6cb8 "$RUNNER_TEMP/confluence-public-239.apk" | sha256sum -c -
+          test "$(stat -c %s "$RUNNER_TEMP/confluence-public-239.apk")" = 2802528
+          for v in 233 239; do
+            "$tools/apksigner" verify --print-certs "$RUNNER_TEMP/confluence-public-$v.apk" | grep -F "Signer #1 certificate SHA-256 digest: e79ae77b77896f13a0edfcf129fd5992ff03bc738aeeddac9fec87bff63f6423"
+            "$tools/aapt" dump badging "$RUNNER_TEMP/confluence-public-$v.apk" | grep -F "package: name='com.somniel.confluence' versionCode='$v'"
+            "$tools/aapt" dump permissions "$RUNNER_TEMP/confluence-public-$v.apk" > "$RUNNER_TEMP/confluence-permissions-$v.txt"
+          done
+          cmp "$RUNNER_TEMP/confluence-permissions-233.txt" "$RUNNER_TEMP/confluence-permissions-239.txt"
+          python3 - <<'PY'
+          import zipfile,pathlib,os
+          p=pathlib.Path(os.environ['RUNNER_TEMP'])/'confluence-public-239.apk'
+          with zipfile.ZipFile(p) as z:
+            assert z.read('assets/native-somniel-login.html')==pathlib.Path('android/app/src/main/assets/native-somniel-login.html').read_bytes()
+            assert [n for n in z.namelist() if n.startswith('lib/') and n.endswith('.so')]==['lib/arm64-v8a/libconfluence_mobile.so']
+          print('Exact original release, unchanged permissions, current panel and ARM64 architecture verified.')
+          PY
+      - name: Disposable browser fixture (separate ephemeral debug signer, no network permission)
+        run: |
+          set -euo pipefail
+          bash tests/fixtures/confluence-native-browser/build.sh
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Actual exact public ARM64 233 to 239 same-signer upgrade and provider dispatch
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: bash tests/native-signed-identity.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: confluence-public-239-accessibility-evidence
+          path: ${{ runner.temp }}/confluence-held-evidence/*.json
+          if-no-files-found: warn
