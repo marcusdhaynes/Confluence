@@ -1,0 +1,136 @@
+name: Exact Windows WebRTC 0.17.5 dependency remediation qualification
+on:
+  push:
+    branches: ['qualify/confluence-webrtc175']
+permissions:
+  contents: read
+concurrency:
+  group: confluence-webrtc175-held
+  cancel-in-progress: true
+jobs:
+  native:
+    runs-on: windows-latest
+    timeout-minutes: 55
+    outputs:
+      package_sha: ${{ steps.integrity.outputs.sha }}
+      lock_sha: ${{ steps.lock.outputs.sha }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5, verified in successful run
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: '1.100.1'
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: native-access-extension/host/src-tauri -> target
+          cache-on-failure: false
+      - name: Resolve and identify actual extension build lock
+        id: lock
+        shell: pwsh
+        env:
+          CARGO_NET_RETRY: '3'
+          CARGO_HTTP_TIMEOUT: '30'
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo generate-lockfile --manifest-path native-access-extension/host/src-tauri/Cargo.toml
+          $sha=(Get-FileHash native-access-extension/host/src-tauri/Cargo.lock -Algorithm SHA256).Hash.ToLowerInvariant()
+          "sha=$sha" >> $env:GITHUB_OUTPUT
+      - name: Compile and test standalone host
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo test --locked --release --manifest-path native-access-extension/host/src-tauri/Cargo.toml
+          cargo build --locked --release --manifest-path native-access-extension/host/src-tauri/Cargo.toml
+      - name: Twenty real encoder and first-frame checks
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo test --locked --release --manifest-path native-access-extension/host/src-tauri/Cargo.toml real_encoder_preflight_twenty_passes -- --ignored --nocapture
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '22'
+      - name: Install browser acceptance test dependencies
+        shell: pwsh
+        run: |
+          npm install --no-save --package-lock=false --fetch-retries=3 --fetch-retry-mintimeout=1000 --fetch-retry-maxtimeout=10000 --fetch-timeout=60000 playwright@1.56.1
+          npx playwright install chromium
+      - name: Twenty friend and twenty saved-device 1080p video acceptance passes
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          node tests/native-one-click.mjs
+      - name: Twenty independent native companion lifecycle checks
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python native-access-extension/host/verify.py native-access-extension/host/src-tauri/target/release/confluence-host.exe
+      - name: Build installable extension package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'confluence-extension'
+          New-Item -ItemType Directory -Path "$dir/native" -Force | Out-Null
+          $exe = "native-access-extension/host/src-tauri/target/release/confluence-host.exe"
+          if((Get-Item $exe).Length -gt 32MB){throw 'Native companion exceeds Minternet extension entry limit'}
+          Copy-Item $exe "$dir/native/ConfluenceHost.exe"
+          Copy-Item native-access-extension/content.js "$dir/content.js"
+          $manifest = Get-Content native-access-extension/manifest.json -Raw | ConvertFrom-Json -Depth 20
+          $manifest.minternet.nativeCompanion.sha256 = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          [IO.File]::WriteAllText("$dir/manifest.json",($manifest | ConvertTo-Json -Depth 20))
+          Compress-Archive -Path "$dir/*" -DestinationPath "Confluence-Native-Access.zip" -Force
+          Move-Item "Confluence-Native-Access.zip" "Confluence-Native-Access.mext" -Force
+      - name: Record package integrity
+        id: integrity
+        shell: pwsh
+        run: '"sha=$((Get-FileHash Confluence-Native-Access.mext -Algorithm SHA256).Hash.ToLowerInvariant())" >> $env:GITHUB_OUTPUT'
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: Confluence-Native-Access
+          path: Confluence-Native-Access.mext
+          if-no-files-found: error
+      - name: Bind actual build dependency lock to package provenance
+        shell: pwsh
+        env:
+          EXPECTED_LOCK: ${{ steps.lock.outputs.sha }}
+          EXPECTED_PACKAGE: ${{ steps.integrity.outputs.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $actual=(Get-FileHash native-access-extension/host/src-tauri/Cargo.lock -Algorithm SHA256).Hash.ToLowerInvariant()
+          if (!$env:EXPECTED_LOCK -or $actual -ne $env:EXPECTED_LOCK) { throw 'Build dependency lock changed' }
+          New-Item -ItemType Directory -Path extension-security -Force | Out-Null
+          Copy-Item native-access-extension/host/src-tauri/Cargo.lock extension-security/Cargo.lock
+          @{source_sha=$env:GITHUB_SHA;run_id=$env:GITHUB_RUN_ID;lock_sha=$actual;package_sha=$env:EXPECTED_PACKAGE} | ConvertTo-Json -Compress | Set-Content -Encoding utf8 extension-security/proof.json
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: extension-security-inventory
+          path: extension-security/
+          if-no-files-found: error
+  security:
+    needs: native
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: extension-security-inventory
+          path: extension-security
+      - name: Audit exact dependency lock bound to the qualified extension
+        env:
+          EXPECTED_LOCK: ${{ needs.native.outputs.lock_sha }}
+          EXPECTED_PACKAGE: ${{ needs.native.outputs.package_sha }}
+        run: |
+          python3 docs/cicd/dependency_gate.py --self-test
+          python3 docs/cicd/dependency_gate.py extension extension-security extension-security-report.json
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: extension-exact-security-report
+          path: extension-security-report.json
+          if-no-files-found: error
