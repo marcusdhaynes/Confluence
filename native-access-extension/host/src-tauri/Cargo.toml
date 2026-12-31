@@ -15,7 +15,7 @@ ureq = { version = "2.12", default-features = false, features = ["tls", "json"] 
 zip = { version = "9.4", default-features = false, features = ["deflate"] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "net", "io-util"] }
 [target.'cfg(windows)'.dependencies]
-webrtc = { version = "=0.12.0", features = ["pem"] }
+webrtc = { version = "=0.17.5", features = ["pem"] }
 rcgen = "=0.13.2"
 ogg = "0.9"
 bytes = "1"
