@@ -73,7 +73,10 @@ jobs:
           target: google_apis
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
-          script: adb install -r android/app/build/outputs/apk/debug/app-debug.apk && adb install -r android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk && python3 android/test_session.py
+          script: |
+            adb install -r android/app/build/outputs/apk/debug/app-debug.apk && adb install -r android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk && python3 android/test_session.py
+            adb shell am instrument -w -r -e class com.somniel.confluence.NativeOAuthTest com.somniel.confluence.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/confluence-native-auth-test.txt
+            grep -F 'OK (3 tests)' /tmp/confluence-native-auth-test.txt
       - name: Android TV emulator integration
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:

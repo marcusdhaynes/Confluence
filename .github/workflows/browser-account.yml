@@ -28,6 +28,7 @@ jobs:
           SERVER=$!
           trap 'kill "$SERVER" || true' EXIT
           node tests/provider-browser.mjs
+          node tests/native-auth-browser.mjs
           node tests/browser-account.mjs
       - uses: actions/upload-artifact@v4
         if: always()

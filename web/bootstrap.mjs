@@ -1,3 +1,5 @@
+import {handleNativeReturn} from './native-auth-bridge.mjs';
+if(!handleNativeReturn(window)){
 // Somniel Login central runtime. Local snapshot is recovery only, not the primary source.
 const LIVE='https://marcusdhaynes.github.io/Somniel/somniel-login/v1/panel.mjs';
 const compatible=p=>typeof p.mountSomnielLogin==='function'&&typeof p.showSomnielAccount==='function'&&typeof p.showSomnielSignIn==='function'&&typeof p.refreshSomnielAccount==='function'&&typeof p.VERSION==='string';
@@ -33,3 +35,5 @@ const {startViewportLayout}=await import('./viewport-layout.mjs?v=20261202-quick
 
 const {mountDiagnostics}=await import('./diagnostics-ui.mjs?v=4');mountDiagnostics();
 try{await import('./updates.mjs?v=20261214');}catch{}
+
+}
