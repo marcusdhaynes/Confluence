@@ -62,7 +62,7 @@ jobs:
           - browser: webkit
             os: ubuntu-24.04
           - browser: webkit
-            os: macos-14
+            os: macos-15
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
