@@ -1,6 +1,6 @@
 import {chromium,firefox,webkit} from 'playwright';
 import assert from 'node:assert/strict';
-const launch=engine=>engine.launch({headless:true,...(engine===chromium?{args:['--autoplay-policy=no-user-gesture-required','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']}: {})});
+const launch=engine=>engine.launch({headless:true,...(engine===chromium?{args:['--autoplay-policy=no-user-gesture-required','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream',...(process.platform==='darwin'&&process.env.CONFLUENCE_GUEST_BROWSER==='webkit'?['--disable-features=WebRtcHideLocalIpsWithMdns']:[])]}: {})});
 const browser=await launch(chromium);
 const guestEngine=({chromium,firefox,webkit})[process.env.CONFLUENCE_GUEST_BROWSER||'chromium'];
 assert.ok(guestEngine,'Unknown guest browser');
