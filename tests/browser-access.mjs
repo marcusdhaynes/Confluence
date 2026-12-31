@@ -17,7 +17,13 @@ async function setup(who){
   sessionStorage.setItem('confluence.session.v1',who+'-refresh');
   // Real local WebRTC with deterministic local ICE, synthetic video instead of a physical display.
   const Native=window.RTCPeerConnection;
-  window.RTCPeerConnection=class extends Native{constructor(config){super({...config,iceServers:[]});window.latestPeer=this;if(window.simulateStalledIce)Object.defineProperty(this,'iceGatheringState',{get:()=>this.signalingState==='closed'?'complete':'gathering'});}};
+  window.rtcDiagnostic=[];
+  window.RTCPeerConnection=class extends Native{constructor(config){super({...config,iceServers:[]});window.latestPeer=this;if(window.simulateStalledIce)Object.defineProperty(this,'iceGatheringState',{get:()=>this.signalingState==='closed'?'complete':'gathering'});
+   const id=window.rtcDiagnostic.length;const note=(event,details={})=>{if(window.rtcDiagnostic.length<250)window.rtcDiagnostic.push({id,event,...details});};note('new');
+   for(const e of ['connectionstatechange','iceconnectionstatechange','icegatheringstatechange','signalingstatechange','negotiationneeded','track'])this.addEventListener(e,()=>note(e,{connection:this.connectionState,ice:this.iceConnectionState,gathering:this.iceGatheringState,signaling:this.signalingState}));
+   this.addEventListener('icecandidate',e=>note('candidate',{candidate:e.candidate?{type:e.candidate.type||null,protocol:e.candidate.protocol||null,mdns:/\.local(?:\s|$)/i.test(e.candidate.candidate||'')}:null}));
+   this.addEventListener('icecandidateerror',e=>note('candidate-error',{code:e.errorCode}));
+  }};
   window.captureCalls=0;
   Object.defineProperty(navigator.mediaDevices,'getDisplayMedia',{configurable:true,value:async()=>{
    window.captureCalls++;const canvas=document.createElement('canvas');canvas.width=benchmark?1280:320;canvas.height=benchmark?720:180;const ctx=canvas.getContext('2d');let i=0;
@@ -97,7 +103,7 @@ try{
       const peer=window.latestPeer,v=document.querySelector('#video');
       const states=peer?{connection:peer.connectionState,ice:peer.iceConnectionState,gathering:peer.iceGatheringState,signaling:peer.signalingState}:null;
       const stats=peer?Array.from((await peer.getStats()).values()).filter(x=>['candidate-pair','inbound-rtp','outbound-rtp','transport','codec'].includes(x.type)).map(x=>Object.fromEntries(Object.entries(x).filter(([k])=>['type','state','nominated','bytesSent','bytesReceived','packetsSent','packetsReceived','framesDecoded','framesEncoded','mimeType','candidatePairState','dtlsState','iceState','kind','mediaType'].includes(k)))):[];
-      return {status:document.querySelector('#status').textContent,connection:document.querySelector('#connection').textContent,width:v.videoWidth,height:v.videoHeight,ready:v.readyState,paused:v.paused,src:!!v.srcObject,states,stats};
+      return {status:document.querySelector('#status').textContent,connection:document.querySelector('#connection').textContent,width:v.videoWidth,height:v.videoHeight,ready:v.readyState,paused:v.paused,src:!!v.srcObject,states,stats,events:window.rtcDiagnostic};
     });
     console.log('OWNED ACCESS FAILURE',JSON.stringify({created,errors,deviceRenewals,hasOffer:!!deviceRequest?.offer,hasAnswer:!!deviceRequest?.answer,host:await summary(host),viewer:await summary(viewer)}));throw error;
   });
