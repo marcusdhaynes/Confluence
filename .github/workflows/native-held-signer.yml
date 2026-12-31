@@ -1,0 +1,126 @@
+name: Held Confluence native existing-signer identity qualification
+# Only the verified repository owner's own exact branch push can access its existing protected signer.
+on:
+  push:
+    branches: ['qualify/confluence-native-current-signer-r3']
+permissions:
+  contents: read
+jobs:
+  exact-held-android:
+    if: github.repository == 'marcusdhaynes/Confluence' && github.event_name == 'push' && github.ref == 'refs/heads/qualify/confluence-native-current-signer-r3' && github.actor == 'marcusdhaynes' && github.triggering_actor == 'marcusdhaynes' && github.event.repository.owner.login == 'marcusdhaynes'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact reviewed product parent and qualification-only diff
+        id: scope
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 42ac203c8fb33f70cb37855a1c105e436cc08aa4
+          git diff --exit-code HEAD^ HEAD -- android/app/src/main web
+          python3 - <<'PY'
+          import subprocess
+          actual=set(subprocess.check_output(['git','diff','--name-only','HEAD^','HEAD'],text=True).splitlines())
+          assert actual=={'.github/workflows/native-held-signer.yml','tests/native-signed-identity.py','tests/native-signed-identity.sh','tests/fixtures/confluence-native-browser/AndroidManifest.xml','tests/fixtures/confluence-native-browser/CaptureActivity.java','tests/fixtures/confluence-native-browser/build.sh'}
+          PY
+          echo 'verified=true' >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: '1.100.1'
+          targets: aarch64-linux-android,x86_64-linux-android
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: |
+            mobile/native -> target
+          cache-on-failure: false
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: 'platform-tools'
+      - name: Build exact held release with standard pipeline (ARM64 factory remains unchanged)
+        run: |
+          set -euo pipefail
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018'
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+          cargo install cargo-ndk --version 3.5.4 --locked
+          (cd mobile/native && cargo ndk -t arm64-v8a -t x86_64 -o ../../android/app/src/main/jniLibs build --release)
+          sed -i -E "s/versionCode [0-9]+/versionCode 237/; s/versionName '[^']+'/versionName '0.1.237'/" android/app/build.gradle
+          gradle -p android assembleRelease --no-daemon
+      - name: Existing permanent signer only; no publishing credentials
+        if: steps.scope.outputs.verified == 'true'
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.CONFLUENCE_ANDROID_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.CONFLUENCE_ANDROID_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.CONFLUENCE_ANDROID_KEY_ALIAS }}
+          CERT_SHA256: ${{ vars.CONFLUENCE_ANDROID_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          test -n "$KEYSTORE_PASSWORD" && test -n "$KEY_ALIAS" && test -n "$CERT_SHA256"
+          umask 077
+          p12="$RUNNER_TEMP/confluence-qualification.p12"
+          trap 'rm -f "$p12"' EXIT
+          base64 --decode ".github/signing/confluence-release.p12.enc.b64" | openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -pass env:KEYSTORE_PASSWORD > "$p12"
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          apk="$(find android/app/build/outputs/apk/release -type f -name '*.apk' | head -n 1)"
+          "$tools/zipalign" -f -p 4 "$apk" "$RUNNER_TEMP/confluence-aligned.apk"
+          "$tools/apksigner" sign --ks "$p12" --ks-key-alias "$KEY_ALIAS" --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD --out "$RUNNER_TEMP/confluence-held-native.apk" "$RUNNER_TEMP/confluence-aligned.apk"
+          rm -f "$p12"
+          curl -fsSL --retry 3 https://github.com/marcusdhaynes/Confluence/releases/download/v0.1.233/Confluence-Android.apk -o "$RUNNER_TEMP/confluence-public-233.apk"
+          printf '%s  %s\n' 54f2feb2f2ca07db17ba0516a145bc5924a8619cfc5d34e58a8235d26580f868 "$RUNNER_TEMP/confluence-public-233.apk" | sha256sum -c -
+          cert() { "$tools/apksigner" verify --print-certs "$1" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr 'A-F' 'a-f'; }
+          oldcert=$(cert "$RUNNER_TEMP/confluence-public-233.apk")
+          newcert=$(cert "$RUNNER_TEMP/confluence-held-native.apk")
+          configured=$(printf '%s' "$CERT_SHA256" | tr -d ':[:space:]' | tr 'A-F' 'a-f')
+          [[ "$oldcert" == e79ae77b77896f13a0edfcf129fd5992ff03bc738aeeddac9fec87bff63f6423 && "$newcert" == "$oldcert" && "$configured" == "$oldcert" ]]
+          "$tools/aapt" dump badging "$RUNNER_TEMP/confluence-public-233.apk" | grep -F "package: name='com.somniel.confluence' versionCode='233'"
+          "$tools/aapt" dump badging "$RUNNER_TEMP/confluence-held-native.apk" | grep -F "package: name='com.somniel.confluence' versionCode='237'"
+          "$tools/aapt" dump permissions "$RUNNER_TEMP/confluence-public-233.apk" > "$RUNNER_TEMP/confluence-old-permissions.txt"
+          "$tools/aapt" dump permissions "$RUNNER_TEMP/confluence-held-native.apk" > "$RUNNER_TEMP/confluence-new-permissions.txt"
+          cmp "$RUNNER_TEMP/confluence-old-permissions.txt" "$RUNNER_TEMP/confluence-new-permissions.txt"
+          sha256sum "$RUNNER_TEMP/confluence-held-native.apk"
+          python3 - <<'PY'
+          import zipfile,pathlib,os
+          p=pathlib.Path(os.environ['RUNNER_TEMP'])/'confluence-held-native.apk'
+          with zipfile.ZipFile(p) as z:
+            assert z.read('assets/native-somniel-login.html')==pathlib.Path('android/app/src/main/assets/native-somniel-login.html').read_bytes()
+            assert {'lib/arm64-v8a/libconfluence_mobile.so'}<set(z.namelist())
+            assert not any(n.startswith('lib/x86_64/') for n in z.namelist())
+          print('Existing signer/package, unchanged permissions, exact static panel and production ARM64 size profile verified.')
+          PY
+      - name: Disposable browser fixture; separate ephemeral debug signer, no network permission
+        run: |
+          set -euo pipefail
+          bash tests/fixtures/confluence-native-browser/build.sh
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Actual public ARM64 predecessor upgrade and native provider dispatch
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: bash tests/native-signed-identity.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: confluence-held-accessibility-evidence
+          path: ${{ runner.temp }}/confluence-held-evidence/*.json
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        with:
+          name: confluence-held-qualified-native-apk
+          path: ${{ runner.temp }}/confluence-held-native.apk
+          if-no-files-found: error
