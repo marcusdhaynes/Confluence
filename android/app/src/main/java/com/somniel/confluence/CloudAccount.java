@@ -13,10 +13,10 @@ import java.util.*;
 final class CloudAccount {
     static final String PROJECT="https://tbrqqjrzknhdnwcpkqro.supabase.co";
     static final String KEY="sb_publishable_BlALANbrrBPf_0IHiuL7HQ_55P6XiTS";
-    interface Transport {Object post(String path,JSONObject body,String token)throws Exception;}
+    interface Transport {Object post(String path,JSONObject body,String token)throws Exception;default Object get(String path,String token)throws Exception{throw new IOException("Account verification unavailable");}}
     private final Transport transport;
     private String access,refresh;private long expires;
-    CloudAccount(){this(CloudAccount::https);}
+    CloudAccount(){this(new Transport(){public Object post(String path,JSONObject body,String token)throws Exception{return https(path,body,token);}public Object get(String path,String token)throws Exception{return https(path,null,token);}});}
     CloudAccount(Transport t){transport=t;}
     static JSONObject obj(String... pairs)throws JSONException{
         JSONObject o=new JSONObject();for(int i=0;i<pairs.length;i+=2)o.put(pairs[i],pairs[i+1]);return o;
@@ -25,10 +25,11 @@ final class CloudAccount {
         HttpsURLConnection c=(HttpsURLConnection)new URL(PROJECT+path).openConnection();
         try{
             c.setConnectTimeout(10000);c.setReadTimeout(10000);c.setInstanceFollowRedirects(false);c.setUseCaches(false);
-            c.setRequestMethod("POST");c.setDoOutput(true);c.setRequestProperty("apikey",KEY);c.setRequestProperty("Content-Type","application/json");c.setRequestProperty("Cache-Control","no-store");
+            if(body==null&&!"/auth/v1/user".equals(path))throw new IOException("Invalid account verification request");
+            c.setRequestMethod(body==null?"GET":"POST");c.setDoOutput(body!=null);c.setRequestProperty("apikey",KEY);c.setRequestProperty("Content-Type","application/json");c.setRequestProperty("Cache-Control","no-store");
             if(token!=null)c.setRequestProperty("Authorization","Bearer "+token);
-            byte[] data=body.toString().getBytes(StandardCharsets.UTF_8);c.setFixedLengthStreamingMode(data.length);
-            try(OutputStream out=c.getOutputStream()){out.write(data);}
+            if(body!=null){byte[] data=body.toString().getBytes(StandardCharsets.UTF_8);c.setFixedLengthStreamingMode(data.length);
+            try(OutputStream out=c.getOutputStream()){out.write(data);}}
             int code=c.getResponseCode();if(code<200||code>=300)throw new IOException("Account request failed ("+code+")");
             try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
                 byte[] buf=new byte[4096];int n;while((n=in.read(buf))!=-1){if(out.size()+n>1048576)throw new IOException("Response too large");out.write(buf,0,n);}
@@ -47,6 +48,22 @@ final class CloudAccount {
     synchronized void signIn(String email,String password)throws Exception{
         clear();if(email.trim().isEmpty()||password.isEmpty())throw new IOException("Enter email and password");
         set(transport.post("/auth/v1/token?grant_type=password",obj("email",email.trim(),"password",password),null));
+    }
+    synchronized void exchangeNativeCode(String code,String verifier)throws Exception{
+        clear();
+        try{
+            if(code==null||!code.matches("[A-Za-z0-9._~+/=-]{1,2048}")||verifier==null||!verifier.matches("[A-Za-z0-9_-]{43}"))throw new IOException("Invalid sign-in return");
+            Object response=transport.post("/auth/v1/token?grant_type=pkce",obj("auth_code",code,"code_verifier",verifier),null);
+            if(!(response instanceof JSONObject))throw new IOException("Invalid session");
+            JSONObject session=(JSONObject)response;Object token=session.opt("access_token");
+            if(!(token instanceof String)||((String)token).isEmpty()||((String)token).length()>32768||((String)token).matches(".*\\s.*"))throw new IOException("Invalid session");
+            Object verified=transport.get("/auth/v1/user",(String)token);
+            if(!(verified instanceof JSONObject))throw new IOException("Unverified account");
+            String uid=id(((JSONObject)verified).getString("id"));
+            JSONObject claimed=session.optJSONObject("user");
+            if(claimed!=null&&!uid.equals(id(claimed.getString("id"))))throw new IOException("Account identity mismatch");
+            set(response);
+        }catch(Exception e){clear();throw e;}
     }
     synchronized void signOut()throws Exception{
         String previous=access;clear();if(previous!=null)transport.post("/auth/v1/logout?scope=local",new JSONObject(),previous);

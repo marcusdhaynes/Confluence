@@ -27,6 +27,7 @@ public final class MainActivity extends Activity {
     private ImageView screen;private TextureView video;private FrameLayout display;private CheckBox mutual,control,audio,gamepad,sync;private LinearLayout setup,root;private Button arm,fullscreen;private boolean immersive;private volatile SurfaceTexture texture;
     private byte[] hostCert;private Session active;private File certFile,keyFile;
     private final CloudAccount account=new CloudAccount();private boolean cloudBusy,destroyed;private long cloudUntil;private Button cloud;private ScrollView scroll;private boolean tv,foreground;private int cloudEpoch;private LinearLayout playbackControls;private android.hardware.input.InputManager inputManager;private int padDevice=-1;private AlertDialog approval;
+    private NativeLoginPanel loginPanel;private NativeOAuthFlow.Result nativeReturn;
     private static final int OPEN=11,EXPORT=12;
     private TextView text(String s){TextView t=new TextView(this);t.setText(s);t.setTextColor(Color.WHITE);if(tv)t.setTextSize(18);return t;}
     private Button button(String title,Runnable action){Button b=new Button(this);b.setText(title);if(tv)TvUi.button(b);b.setOnClickListener(v->action.run());return b;}
@@ -50,7 +51,7 @@ public final class MainActivity extends Activity {
         scroll=new ScrollView(this);if(tv)scroll.setFillViewport(true);scroll.addView(setup);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,3));
         address=input("Host IPv4:port",false);token=input("64-character pairing token",true);
         cloud=button("Cloud devices / invitations",this::cloudMenu);cloud.setTag("cloud");setup.addView(cloud);
-        if(!tv)setup.addView(button("Host Android screen",()->startActivity(new Intent(this,HostActivity.class))));
+        if(!tv)setup.addView(button("Host Android screen",()->{NativeOAuthFlow.SHARED.cancel();startActivity(new Intent(this,HostActivity.class));}));
         address.setTag("address");token.setTag("token");setup.addView(address);setup.addView(token);
         choose=button("Choose trusted host certificate (.der)",()->pick(false));setup.addView(choose);
         if(tv)setup.addView(button("Enter host public DER hex",this::manualPin));
@@ -94,6 +95,7 @@ public final class MainActivity extends Activity {
         setContentView(root);
         if(tv){for(int i=0;i<setup.getChildCount();i++){View v=setup.getChildAt(i);if(v instanceof CheckBox){((CheckBox)v).setTextSize(18);v.setMinimumHeight(TvUi.dp(this,48));}if(v.isFocusable()&&v.getLayoutParams() instanceof LinearLayout.LayoutParams){LinearLayout.LayoutParams p=(LinearLayout.LayoutParams)v.getLayoutParams();p.bottomMargin=TvUi.dp(this,6);}}TvUi.wire(setup,false);TvUi.wire(playbackControls,true);cloud.requestFocus();}
         inputManager=(android.hardware.input.InputManager)getSystemService(INPUT_SERVICE);
+        acceptNativeReturn(getIntent());
     }
     private String armLabel(boolean armed){return tv?(armed?"Release remote input":"Arm remote input"):(armed?"Release touch":"Arm touch");}
     private void manualPin(){
@@ -137,11 +139,9 @@ public final class MainActivity extends Activity {
     }
     private void cloudMenu(){
         if(!account.signedIn()){
-            LinearLayout fields=new LinearLayout(this);fields.setOrientation(LinearLayout.VERTICAL);
-            EditText email=input("Account email",false),password=input("Password",true);fields.addView(email);fields.addView(password);
-            new AlertDialog.Builder(this).setTitle("Confluence account").setView(fields).setNegativeButton("Cancel",null)
-                .setPositiveButton("Sign in",(d,w)->{String e=email.getText().toString(),p=password.getText().toString();password.setText("");
-                    clearLoaded();cloudWork(()->{account.signIn(e,p);return true;},v->{status.setText("Signed in");cloudMenu();});}).show();
+            if(cloudBusy||active!=null||destroyed||!foreground)return;
+            try{if(loginPanel!=null)loginPanel.close();loginPanel=NativeLoginPanel.show(this,tv,this::startNativeOAuth);}
+            catch(Exception e){status.setText("Somniel Login unavailable. Reopen Cloud devices to retry.");}
             return;
         }
         new AlertDialog.Builder(this).setTitle("Cloud devices").setItems(new String[]{"Register this phone","Find host invitations","Sign out"},(d,w)->{
@@ -159,6 +159,39 @@ public final class MainActivity extends Activity {
             }else{clearLoaded();cloudWork(()->{account.signOut();return true;},v->status.setText("Signed out"));}
         }).show();
     }
+    private void startNativeOAuth(String provider){
+        if(tv||cloudBusy||active!=null||destroyed||!foreground)return;
+        clearLoaded();
+        cloudWork(()->NativeProviderPolicy.fetch().enabled(provider),enabled->{
+            if(!enabled){status.setText("This sign-in provider is unavailable. Reopen Somniel Login.");return;}
+            try{
+                Uri launch=NativeOAuthFlow.SHARED.begin(provider,SystemClock.elapsedRealtime());
+                Intent browser=new Intent(Intent.ACTION_VIEW,launch).addCategory(Intent.CATEGORY_BROWSABLE);
+                status.setText("Complete sign-in in your system browser, then return to Confluence.");
+                startActivity(browser);
+            }catch(Exception failure){NativeOAuthFlow.SHARED.cancel();status.setText("No compatible browser or sign-in is unavailable. Try again.");}
+        });
+    }
+    private void acceptNativeReturn(Intent intent){
+        if(intent==null||!Intent.ACTION_VIEW.equals(intent.getAction()))return;
+        NativeOAuthFlow.Result result=NativeOAuthFlow.SHARED.consume(intent.getData(),SystemClock.elapsedRealtime());
+        // Never preserve a returned code in Activity intent state.
+        setIntent(new Intent(this,MainActivity.class));
+        if(result==null||destroyed||active!=null||cloudBusy)return;
+        nativeReturn=result;finishNativeReturn();
+    }
+    private void finishNativeReturn(){
+        if(!foreground||nativeReturn==null)return;
+        NativeOAuthFlow.Result result=nativeReturn;nativeReturn=null;
+        if(destroyed||active!=null||cloudBusy)return;
+        if(result.cancelled){status.setText("Sign-in cancelled. Reopen Somniel Login to try again.");return;}
+        clearLoaded();
+        cloudWork(()->{account.exchangeNativeCode(result.code,result.verifier);return true;},v->{
+            status.setText("Signed in. Device registration and host approval are still required.");
+            cloudMenu();
+        });
+    }
+    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);acceptNativeReturn(intent);}
     private void approveInvite(CloudAccount.Invite invite){
         new AlertDialog.Builder(this).setTitle("Confirm host fingerprint").setMessage("Confirm independently before claiming this one-time invitation:\n\n"+invite.fp)
             .setNegativeButton("Cancel",null).setPositiveButton("Claim",(d,w)->cloudWork(()->account.claim(invite,localCert()),c->{
@@ -168,7 +201,7 @@ public final class MainActivity extends Activity {
                 long until=cloudUntil;token.postDelayed(()->{if(cloudUntil==until){clearLoaded();status.setText("Invitation cleared; request another if needed.");}},20000);
             })).show();
     }
-    @Override protected void onDestroy(){destroyed=true;if(!cloudBusy)account.clear();super.onDestroy();}
+    @Override protected void onDestroy(){destroyed=true;NativeOAuthFlow.SHARED.cancel();nativeReturn=null;if(loginPanel!=null)loginPanel.close();if(!cloudBusy)account.clear();super.onDestroy();}
     private void exportIdentity(){
         try{
             if(!certFile.isFile()&&!keyFile.isFile()&&NativeClient.generate(certFile.getAbsolutePath(),keyFile.getAbsolutePath())!=0)throw new IOException("Identity creation failed");
@@ -188,6 +221,7 @@ public final class MainActivity extends Activity {
     private void clearLoaded(){if(cloudUntil!=0){cloudUntil=0;token.setText("");hostCert=null;hostLabel.setText("No trusted host certificate selected");}unlockInvite();}
     private void unlockInvite(){address.setEnabled(true);token.setEnabled(true);mutual.setEnabled(true);if(tv)TvUi.wire(setup,false);}
     private void confirm(){
+        NativeOAuthFlow.SHARED.cancel();nativeReturn=null;
         if(active!=null||cloudBusy||!foreground||approval!=null)return;
         if(cloudUntil!=0&&SystemClock.elapsedRealtime()>=cloudUntil){clearLoaded();status.setText("Invitation expired locally; request a fresh invitation");return;}
         String endpoint=address.getText().toString().trim(),secret=token.getText().toString().trim();
@@ -329,10 +363,10 @@ public final class MainActivity extends Activity {
         public void onInputDeviceRemoved(int id){lost(id);}
         private void lost(int id){if(id==padDevice){padDevice=-1;if(active!=null){active.input.resetController();arm.setText(armLabel(false));}}}
     };
-    @Override protected void onStart(){super.onStart();foreground=true;if(inputManager!=null)inputManager.registerInputDeviceListener(devices,null);}
+    @Override protected void onStart(){super.onStart();foreground=true;if(inputManager!=null)inputManager.registerInputDeviceListener(devices,null);finishNativeReturn();}
     @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(!focused&&active!=null){active.input.release();arm.setText(armLabel(false));}}
     private void stop(){if(active!=null){active.input.release();active.stop.set(true);status.setText("Disconnecting…");disconnect.setEnabled(false);screen.setImageDrawable(null);}}
-    @Override protected void onStop(){foreground=false;cloudEpoch++;if(approval!=null)approval.dismiss();stop();clearLoaded();token.setText("");relayKey.setText("");if(!cloudBusy)account.clear();if(inputManager!=null)inputManager.unregisterInputDeviceListener(devices);padDevice=-1;super.onStop();}
+    @Override protected void onStop(){foreground=false;cloudEpoch++;if(loginPanel!=null){loginPanel.close();loginPanel=null;}if(approval!=null)approval.dismiss();stop();clearLoaded();token.setText("");relayKey.setText("");if(!cloudBusy)account.clear();if(inputManager!=null)inputManager.unregisterInputDeviceListener(devices);padDevice=-1;super.onStop();}
     private static final class Session{
         final AtomicBoolean stop=new AtomicBoolean(),posted=new AtomicBoolean();
         final AtomicReference<byte[]> encoded=new AtomicReference<>();
