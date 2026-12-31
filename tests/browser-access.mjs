@@ -1,6 +1,9 @@
 import {chromium,firefox,webkit} from 'playwright';
 import assert from 'node:assert/strict';
-const launch=engine=>engine.launch({headless:true,...(engine===chromium?{args:['--autoplay-policy=no-user-gesture-required','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']}: {})});
+// GitHub's disposable macOS runner cannot resolve its local mDNS-only ICE candidates across browser engines.
+// Only the explicit synthetic WebKit CI fixture opts out of Chromium host mDNS hiding; real browser settings and all actual connection/frame/lease/revocation assertions stay unchanged.
+const syntheticMacDirectIce=process.env.CI==='true'&&process.platform==='darwin'&&process.env.CONFLUENCE_GUEST_BROWSER==='webkit'&&process.env.CONFLUENCE_SYNTHETIC_MACOS_DIRECT_ICE==='1';
+const launch=engine=>engine.launch({headless:true,...(engine===chromium?{args:['--autoplay-policy=no-user-gesture-required','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream',...(syntheticMacDirectIce?['--disable-features=WebRtcHideLocalIpsWithMdns']:[])]}: {})});
 const browser=await launch(chromium);
 const guestEngine=({chromium,firefox,webkit})[process.env.CONFLUENCE_GUEST_BROWSER||'chromium'];
 assert.ok(guestEngine,'Unknown guest browser');
