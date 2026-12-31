@@ -7,7 +7,7 @@ const browser=await chromium.launch({headless:true});
 try {
  for(const [id,provider] of [['google','google'],['telegram','custom:telegram']]){
   const context=await browser.newContext({serviceWorkers:'block'});
-  let authorize,exchange;
+  let authorize,exchange,exchangeCount=0,refreshCount=0;
   await context.route(origin+'/**',async route=>{
    const u=new URL(route.request().url());
    if(u.pathname==='/Somniel/somniel-login/provider-availability.json')return route.fulfill({json:{schemaVersion:1,disabled:[],enabledCustom:['custom:telegram']}});
@@ -25,12 +25,13 @@ try {
    if(u.pathname==='/auth/v1/settings')return json({external:{google:true}});
    if(u.pathname==='/auth/v1/authorize'){
     authorize=u;assert.equal(u.searchParams.get('redirect_to'),home);assert.equal(u.searchParams.get('provider'),provider);assert.equal(u.searchParams.get('code_challenge_method'),'s256');
-    return route.fulfill({status:302,headers:{...headers,location:home+'?code=synthetic-'+id}});
+    return route.fulfill({status:200,headers,contentType:'text/html',body:'<!doctype html><script>location.replace('+JSON.stringify(home+'?code=synthetic-'+id)+')</script>'});
    }
    if(u.pathname==='/auth/v1/token'&&u.searchParams.get('grant_type')==='pkce'){
-    exchange=req.postDataJSON();assert.equal(exchange.auth_code,'synthetic-'+id);assert.equal(createHash('sha256').update(exchange.code_verifier).digest('base64url'),authorize.searchParams.get('code_challenge'));
+    exchangeCount++;exchange=req.postDataJSON();assert.equal(exchange.auth_code,'synthetic-'+id);assert.equal(createHash('sha256').update(exchange.code_verifier).digest('base64url'),authorize.searchParams.get('code_challenge'));
     return json({access_token:'synthetic-access',refresh_token:'synthetic-refresh',expires_in:3600});
    }
+   if(u.pathname==='/auth/v1/token'&&u.searchParams.get('grant_type')==='refresh_token'){refreshCount++;assert.equal(req.postDataJSON().refresh_token,'synthetic-refresh');return json({access_token:'synthetic-access-rotated',refresh_token:'synthetic-refresh-rotated',expires_in:3600});}
    if(u.pathname==='/auth/v1/user')return json({id:'synthetic-owner',email:'synthetic@example.invalid'});
    if(u.pathname==='/rest/v1/somniel_usernames')return json([{username:'synthetic'}]);
    return json([]);
@@ -42,11 +43,15 @@ try {
    await button.waitFor({state:'visible'});
    await page.waitForFunction(id=>!document.getElementById('oauth-'+id).disabled,id);
    await button.click();
-   for(let i=0;i<100&&!exchange;i++)await page.waitForTimeout(100);
+   for(let i=0;i<150&&!exchange;i++)await page.waitForTimeout(100);
    await page.waitForFunction(()=>!location.search.includes('code='),null,{timeout:15000});
    assert.ok(exchange,'actual hosted app exchanged code');assert.ok(authorize);
    assert.equal(new URL(page.url()).origin+new URL(page.url()).pathname,home);
-   console.log('PASS actual hosted Confluence '+id+' button and synthetic PKCE callback; no real identity or messaging accessed');
+   await page.waitForFunction(()=>sessionStorage.getItem('confluence.session.v1')==='synthetic-refresh');
+   await page.reload();
+   await page.waitForFunction(()=>sessionStorage.getItem('confluence.session.v1')==='synthetic-refresh-rotated');
+   assert.equal(exchangeCount,1);assert.equal(refreshCount,1);
+   console.log('PASS actual hosted Confluence '+id+' button, single synthetic PKCE callback and persisted reload; no real identity or messaging accessed');
   }finally{await context.close();}
  }
 }finally{await browser.close();}
