@@ -5,13 +5,14 @@ mkdirSync('screenshots',{recursive:true});
 const browser=await chromium.launch({headless:true});
 try{
  const page=await browser.newPage({viewport:{width:1648,height:928},reducedMotion:'reduce'});const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.route('https://marcusdhaynes.github.io/Somniel/somniel-login/provider-availability.json*',route=>route.fulfill({headers:{'access-control-allow-origin':'*'},json:{schemaVersion:1,disabled:[],enabledCustom:['custom:telegram']}}));
  const calls=[];const session={access_token:'test-access',refresh_token:'test-refresh',expires_in:3600};
  await page.route('https://*.supabase.co/**',async route=>{
   const req=route.request(),url=new URL(req.url()),headers={'access-control-allow-origin':'*','access-control-allow-headers':'apikey,authorization,content-type','access-control-allow-methods':'GET,POST,OPTIONS'};
   if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
   const body=req.method()==='POST'?req.postDataJSON():null;calls.push({path:url.pathname,grant:url.searchParams.get('grant_type'),body});
   let result=[];
-  if(url.pathname==='/auth/v1/settings')result={external:{google:true,github:true,discord:false,facebook:true,'custom:telegram':true,'custom:snapchat':false}};
+  if(url.pathname==='/auth/v1/settings')result={external:{google:true,github:true,discord:false,facebook:true,'custom:snapchat':false}};
   else if(url.pathname==='/auth/v1/signup')result={id:'test-user'};
   else if(url.pathname==='/auth/v1/token')result=session;
   else if(url.pathname==='/auth/v1/logout')result={};

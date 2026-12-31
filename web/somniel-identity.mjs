@@ -2,6 +2,19 @@
 export const PROJECT='https://tbrqqjrzknhdnwcpkqro.supabase.co';
 export const PUBLIC_KEY="sb_publishable_BlALANbrrBPf_0IHiuL7HQ_55P6XiTS";
 export const SOCIAL_PROVIDERS=Object.freeze(['apple','google','azure','github','custom:amazon','facebook','twitter','linkedin_oidc','custom:tiktok','custom:reddit','custom:snapchat','custom:telegram','custom:line','discord','twitch']);
+export const PROVIDER_AVAILABILITY_URL='https://marcusdhaynes.github.io/Somniel/somniel-login/provider-availability.json';
+const unavailableProviders=()=>Object.fromEntries(SOCIAL_PROVIDERS.map(p=>[p,false]));
+export function parseProviderAvailability(raw){
+ if(typeof raw!=='string'||raw.length>8192)throw Error('Invalid sign-in policy.');
+ const p=JSON.parse(raw);
+ // This schema is a flat object of a version and two arrays of known strings.
+ // Counting property tokens also rejects duplicate keys that JSON.parse collapses.
+ if(!p||typeof p!=='object'||Array.isArray(p)||Object.keys(p).sort().join(',')!=='disabled,enabledCustom,schemaVersion'||(raw.match(/"(?:[^"\\]|\\.)*"\s*:/g)||[]).length!==3||p.schemaVersion!==1)throw Error('Invalid sign-in policy.');
+ // Syntactically valid future IDs are ignored by older clients, not a reason to disable all their known providers.
+ const valid=(values,custom)=>Array.isArray(values)&&values.length<=64&&new Set(values).size===values.length&&values.every(id=>typeof id==='string'&&/^(?:custom:)?[a-z][a-z0-9_-]{0,47}$/.test(id)&&(!custom||id.startsWith('custom:')));
+ if(!valid(p.disabled,false)||!valid(p.enabledCustom,true))throw Error('Invalid sign-in policy.');
+ return p;
+}
 export function oauthURL(provider,redirectTo,challenge,{ownerConsent=false}={}){
  if(!SOCIAL_PROVIDERS.includes(provider))throw Error('Unsupported sign-in provider.');
  if(typeof challenge!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(challenge))throw Error('Invalid authentication challenge.');
@@ -22,7 +35,19 @@ export class SomnielIdentity {
   async restoreWith(refresh){const gen=this.#generation;try{const data=await this.request('/auth/v1/token?grant_type=refresh_token',{refresh_token:refresh});if(gen!==this.#generation)return false;this.#set(data);return true;}catch(e){if(gen===this.#generation)this.clear();throw e;}}
   async exchangeCode(code,verifier){this.clear();const gen=this.#generation;const data=await this.request('/auth/v1/token?grant_type=pkce',{auth_code:code,code_verifier:verifier});if(gen!==this.#generation)throw Error('Sign-in cancelled.');this.#set(data);}
   get signedIn(){return !!this.#token;}
-  async providers(){const response=await this.fetcher(PROJECT+'/auth/v1/settings',{headers:{apikey:PUBLIC_KEY},cache:'no-store',credentials:'omit',signal:AbortSignal.timeout(10000)});if(!response.ok)throw Error('Sign-in options could not be loaded.');const data=await response.json();return Object.fromEntries(SOCIAL_PROVIDERS.map(p=>[p,data.external?.[p]===true]));}
+  async providers(){
+    // No persistent, in-memory or browser-cached positive result: a policy edit applies on the next panel open or authorization preflight.
+    try{
+      const stamp=this.clock();if(!Number.isSafeInteger(stamp)||stamp<0)throw Error('Invalid clock.');
+      const policyURL=PROVIDER_AVAILABILITY_URL+'?v='+String(stamp);
+      const options={cache:'no-store',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(10000)};
+      const [settings,policy]=await Promise.all([this.fetcher(PROJECT+'/auth/v1/settings',{...options,headers:{apikey:PUBLIC_KEY}}),this.fetcher(policyURL,options)]);
+      if(!settings.ok||!policy.ok||(settings.url&&settings.url!==PROJECT+'/auth/v1/settings')||(policy.url&&policy.url!==policyURL))throw Error('Sign-in options could not be loaded.');
+      const data=await settings.json(),p=parseProviderAvailability(await policy.text());
+      if(!data?.external||typeof data.external!=='object'||Array.isArray(data.external))throw Error('Invalid authentication settings.');
+      return Object.fromEntries(SOCIAL_PROVIDERS.map(id=>[id,!p.disabled.includes(id)&&(id.startsWith('custom:')?p.enabledCustom.includes(id):data.external[id]===true)]));
+    }catch{return unavailableProviders();}
+  }
   async request(path,body,token=null){
     const headers={apikey:PUBLIC_KEY,'Content-Type':'application/json'};
     if(token)headers.Authorization='Bearer '+token;
